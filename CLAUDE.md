@@ -3744,6 +3744,21 @@ Rules the tests pin, each verified by reinstating the bug:
 6. **A restored backup is pushed up**, rather than waiting for a seed that only
    runs when a listener is first attached.
 
+**Sync status for these collections, and Reconnect** (November 2026). Until
+then only favourites had a status line. A session's edits sat in the recording
+iPad's offline queue for an evening while Settings showed the grey favourites
+"Checking…" and said nothing about sessions; the iPhone signed in later showed
+the list from before the edits, and only signing out and in again (which
+restarts the Firestore connection) moved the queue. `sync.js` now tracks every
+record write as pending until the server acknowledges it, or until a server
+snapshot holds that version (a delete: no longer holds the document). The
+pending set is persisted (`localStorage.recordsUnsynced`) so a relaunch does not
+claim all is well. Deletes are tracked and reported too; they used to end in
+`.catch(console.error)`. Settings shows it (`js/recordSyncStatus.mjs`) and offers
+**Reconnect** (`reconnectSync`: `disableNetwork` → `enableNetwork`, then re-push
+anything refused, read from this device's copy via the collection's `getLocal`).
+A retry never clears a pending session because a lenient read returned `[]`.
+
 `enableMultiTabIndexedDbPersistence` is enabled in `firebase.js` so a launch
 reads from disk and the server sends only what changed — without it, every
 launch re-downloads up to 5000 sighting documents. It is never awaited and never
