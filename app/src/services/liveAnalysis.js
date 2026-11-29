@@ -901,13 +901,18 @@ class LiveAnalysisService {
                 // sessionId is deliberately left untouched, which is what makes
                 // this session resumable rather than finished — see clear().
                 //
-                // Awaited (unlike _maybeSaveSessionSnapshot's fire-and-forget
-                // calls) so it is ORDERED before finish()'s own finalizing
-                // write to the same record: finish() pauses first, and without
-                // this await the two writes could land out of order, with this
-                // one's endedAt:null overwriting finish()'s endedAt and
-                // silently un-finalizing the session.
-                if (flush) await this._persistSession();
+                // QUEUED here, not awaited (November 2026). Every save goes
+                // through _saveChain in the order it was called, so this one
+                // is still ORDERED before finish()'s own finalizing write —
+                // finish() only calls _persistSession() after this promise
+                // resolves, i.e. after this line has queued. What it must not
+                // do is make the Pause button wait for the write: late in a
+                // long session the save rewrites every stored session plus a
+                // resume state of several MB, behind any checkpoint already in
+                // flight, and Pause sat spinning for that long on the
+                // recording iPad. The result is reported through saveState
+                // ('saving' → 'saved' / 'error'), which the session bar shows.
+                if (flush) this._persistSession();
             } finally {
                 eventBus.$emit('liveAnalysisStopped');
                 this._stopPromise = null;

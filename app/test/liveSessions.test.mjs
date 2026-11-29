@@ -789,6 +789,28 @@ async function run() {
             'the session must end up finalized, not reverted to open by a late-landing flush');
     });
 
+    await test('Pause returns once the microphone is released, without waiting for a slow save', async () => {
+        // Field report: Pause spun for a long time on the recording iPad late
+        // in a session — it waited for a save that rewrites every stored
+        // session and several MB of resume state.
+        const { service, store } = await loadService();
+        await service.start(10, 5);
+        play(service, 1, 0, 6);
+        await service._maybeSaveSessionSnapshot();
+        const callsBefore = store.__upsertCalls;
+
+        store.__setDelays([200]);
+        const started = Date.now();
+        await service.pause();
+        assert.ok(Date.now() - started < 150, 'Pause did not wait for the 200 ms write');
+        assert.equal(service.isRunning, false);
+        assert.equal(service.saveState, 'saving', 'the save is still in flight, and says so');
+
+        await service._saveChain;
+        assert.equal(store.__upsertCalls, callsBefore + 1, 'and it still lands');
+        assert.equal(service.saveState, 'saved');
+    });
+
     await test("stop() flushes the tail tune's current endSeconds even without a new edge", async () => {
         const { service, store } = await loadService();
         await service.start(10, 5);
@@ -806,6 +828,7 @@ async function run() {
             'the stored copy is stale until something forces a re-serialize');
 
         await service.stop();
+        await service._saveChain;
         assert.equal(store.__sessions[0].tunes[0].endSeconds, savedEndBefore + 100,
             "stop() re-serializes the CURRENT detections regardless of the edge tracker");
     });
