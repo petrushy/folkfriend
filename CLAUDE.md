@@ -3610,12 +3610,15 @@ as `stop()` left them. Only the new `clear()` ends a session and nulls the id.
 
 Three details that are easy to get wrong:
 
-- **`stop()` awaits its own flush.** `_maybeSaveSessionSnapshot` only writes on a
-  tune *change*, so the tail tune's `endSeconds` is stale by however long it kept
-  playing; `stop()` re-serialises the current detections. It has to be *awaited*
-  rather than fire-and-forget because `clear()` calls `stop()` and then makes its
-  own finalizing write to the same record — unordered, the slow one lands last
-  and silently un-finalizes the session. Caught by mutation-testing the fix.
+- **`stop()` queues its own flush, and does not wait for it** (changed November
+  2026). `_maybeSaveSessionSnapshot` only writes on a tune *change*, so the tail
+  tune's `endSeconds` is stale by however long it kept playing; `stop()`
+  re-serialises the current detections. It must be *queued* before `stop()`
+  resolves, because `finish()` calls `stop()` and then makes its own finalizing
+  write to the same record; `_saveChain` keeps them in call order. It used to be
+  *awaited* as well, which made Pause spin on the recording iPad late in a long
+  session (every stored session plus several MB of resume state, behind any
+  checkpoint in flight). The result shows through `saveState`.
 - **Resume/Finish are offered on `sessionId`, not on `detections.length`.** The
   service resumes an empty session exactly as it resumes a populated one, so
   gating the button on having caught a tune made it lie: stopping before
