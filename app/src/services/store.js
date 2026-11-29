@@ -263,6 +263,53 @@ function remoteWins(remote, local) {
     return canonicalRecord(remote) > canonicalRecord(local);
 }
 
+// ---- Tunes removed from a session on another device ----------------------
+//
+// A session's tune list is REBUILT, on the device capturing it, from that
+// device's own window matches on every save — so a tune removed on another
+// device came straight back at the next save, with a newer stamp that won
+// everywhere (November 2026). Comparing lists cannot fix that: a copy edited
+// on one device lacks the tunes the other has heard since, and reading those
+// as removals would delete real tunes.
+//
+// So a removal is a record of its own, `removedTunes: [{ tuneId, startSeconds,
+// endSeconds }]`, kept on the session for good. It is a union across devices
+// (never lost by a merge, whichever copy wins), and every save drops the tunes
+// it names: same tune, overlapping the removed span. A tune heard again LATER
+// in the evening does not overlap and is kept.
+//
+// The same match is inlined in liveAnalysis.js (_removedByTombstone), whose
+// test harnesses load it with a fixed import list. Keep the two in step.
+export function tuneMatchesRemoval(tune, removal) {
+    if (!tune || !removal || tune.tuneId == null || String(tune.tuneId) !== String(removal.tuneId)) return false;
+    const start = Number(tune.startSeconds) || 0;
+    const end = Number.isFinite(Number(tune.endSeconds)) ? Number(tune.endSeconds) : start;
+    return start <= Number(removal.endSeconds) && end >= Number(removal.startSeconds);
+}
+
+const removalKey = r => `${r.tuneId}@${r.startSeconds}-${r.endSeconds}`;
+
+function unionRemovals(...lists) {
+    const byKey = new Map();
+    for (const list of lists) {
+        for (const r of Array.isArray(list) ? list : []) {
+            if (r && r.tuneId != null && Number.isFinite(Number(r.startSeconds))) byKey.set(removalKey(r), r);
+        }
+    }
+    return [...byKey.values()];
+}
+
+// The record with every removal from both copies applied. `changed` says
+// whether that differs from `record` as it was.
+function withRemovals(record, ...others) {
+    const removedTunes = unionRemovals(record.removedTunes, ...others.map(o => o && o.removedTunes));
+    const tunes = (record.tunes || []).filter(t => !removedTunes.some(r => tuneMatchesRemoval(t, r)));
+    const changed = removedTunes.length !== unionRemovals(record.removedTunes).length ||
+        tunes.length !== (record.tunes || []).length;
+    if (!removedTunes.length && !('removedTunes' in record)) return { record, changed: false };
+    return { record: { ...record, tunes, removedTunes }, changed };
+}
+
 // A synced value is untrusted: another device, an older build or a hand-edited
 // backup may have written anything. Anything not an integer in range is 0.
 export const MAX_TRANSPOSE = 12;
@@ -1693,9 +1740,12 @@ class Store {
             // knows nothing of the plan, so a plan already stored is kept
             // unless the caller says otherwise. Merged here, inside the write
             // queue, so a plan edit that landed a moment ago is what is kept.
-            const merged = index >= 0 && !('plan' in record) && 'plan' in sessions[index]
+            const withPlan = index >= 0 && !('plan' in record) && 'plan' in sessions[index]
                 ? { ...record, plan: sessions[index].plan }
                 : record;
+            // Removals made anywhere are kept and applied, so the live
+            // service's rebuilt list cannot bring a removed tune back.
+            const merged = withRemovals(withPlan, index >= 0 ? sessions[index] : null).record;
             if (index === -1) sessions.unshift(merged);
             else sessions[index] = merged;
             sessions.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
@@ -1756,7 +1806,10 @@ class Store {
         const record = await this._withRecords(KEY_LIVE_SESSIONS, sessions => {
             const index = sessions.findIndex(s => s.id === sessionID);
             if (index < 0) throw new Error('This session was deleted. Your changes have not been saved.');
-            const updated = { ...sessions[index], ...patch, id: sessionID, updatedAt: nextUpdatedAt(sessions[index].updatedAt) };
+            const updated = withRemovals(
+                { ...sessions[index], ...patch, id: sessionID, updatedAt: nextUpdatedAt(sessions[index].updatedAt) },
+                sessions[index],
+            ).record;
             sessions[index] = updated;
             return { write: true, records: sessions, value: updated };
         }, 'liveSessionsChanged');
@@ -1872,17 +1925,33 @@ class Store {
     // cache. That is how edits made on a device whose sync had stalled were
     // thrown away the moment it reconnected (November 2026). The newer local
     // copy is then pushed by the versioned seed in sync.js.
-    _mergeRemoteRecords(key, upserts, removals, { sortBy, cap, event, versioned = false }) {
+    //
+    // `combine(winner, other)` (sessions) lets the losing copy contribute what
+    // must never be lost by a merge — removed tunes. It returns the record to
+    // keep and whether it differs from the winner; one that does is restamped
+    // above both copies and pushed, so every device converges on it.
+    async _mergeRemoteRecords(key, upserts, removals, { sortBy, cap, event, versioned = false, combine = null, syncName = null }) {
         // Through the same per-key chain as the local mutations: a snapshot
         // arriving from another device while this one is mid-save is exactly
         // the interleaving that loses a write.
-        return this._withRecords(key, records => {
+        const toPush = [];
+        await this._withRecords(key, records => {
             const byID = new Map(records.map(r => [String(r.id), r]));
             for (const record of upserts || []) {
                 if (!record || record.id == null) continue;
                 const local = byID.get(String(record.id));
-                if (versioned && local && !remoteWins(record, local)) continue;
-                byID.set(String(record.id), record);
+                const remoteWon = !(versioned && local && !remoteWins(record, local));
+                let kept = remoteWon ? record : local;
+                if (combine && local) {
+                    const other = remoteWon ? local : record;
+                    const result = combine(kept, other);
+                    if (result.changed) {
+                        kept = { ...result.record, updatedAt: nextUpdatedAt(Math.max(
+                            Number(record.updatedAt) || 0, Number(local.updatedAt) || 0)) };
+                        toPush.push(kept);
+                    }
+                }
+                byID.set(String(record.id), kept);
             }
             for (const id of removals || []) byID.delete(String(id));
 
@@ -1892,6 +1961,7 @@ class Store {
 
             return { write: true, records: merged };
         }, event);
+        if (toPush.length && syncName) this._syncPushMany(syncName, toPush);
     }
 
     _subscribeRecordCollections(uid) {
@@ -1924,8 +1994,15 @@ class Store {
                 applyRemote: async (upserts, removals) => {
                     await this._mergeRemoteRecords(
                         KEY_LIVE_SESSIONS, upserts, removals,
-                        { sortBy: 'startedAt', cap: Infinity, event: 'liveSessionsChanged', versioned: true },
+                        {
+                            sortBy: 'startedAt', cap: Infinity, event: 'liveSessionsChanged', versioned: true,
+                            combine: (winner, other) => withRemovals(winner, other), syncName: 'liveSessions',
+                        },
                     );
+                    // The device capturing a session holds its tune list in
+                    // memory and must drop what another device removed.
+                    const ids = (upserts || []).map(r => r && String(r.id)).filter(Boolean);
+                    if (ids.length) eventBus.$emit('liveSessionsRemoteMerged', ids);
                     // A session deleted on another device arrives as a removal
                     // here, never through deleteLiveSession() — so without this
                     // its recording stays on the device that made it, for ever.

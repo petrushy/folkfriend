@@ -1915,8 +1915,13 @@ export default {
                 return;
             }
             if (this.viewMode === 'history') {
+                const removed = this.savedDetections.find(d => d.id === id);
                 this.savedDetections = this.savedDetections.filter(d => d.id !== id);
-                return this.saveSessionEdit({ tunes: this.savedTunes() });
+                // A marker as well as the shorter list: the device capturing
+                // this session rebuilds its list from its own matches, and only
+                // the marker stops it putting the tune back (store.js,
+                // "Tunes removed from a session on another device").
+                return this.saveSessionEdit({ tunes: this.savedTunes(), removedTunes: this._removalsFor(removed ? [removed] : []) });
             }
             liveAnalysisService.removeDetection(id);
             this._syncLiveFromService();
@@ -2178,9 +2183,23 @@ export default {
                 alternatives: d.alternatives || [],
             }));
         },
+        // Each removed row as a marker, under the tune id it is STORED with.
+        _removalsFor(detections) {
+            return (detections || []).filter(d => d && (d.selectedTuneId ?? d.tuneId) != null).map(d => ({
+                tuneId: d.selectedTuneId ?? d.tuneId,
+                startSeconds: Number(d.startSeconds) || 0,
+                endSeconds: Number.isFinite(Number(d.endSeconds)) ? Number(d.endSeconds) : Number(d.startSeconds) || 0,
+            }));
+        },
         async saveSessionEdit(patch) {
             const id = this.selectedSession.id;
-            this.pendingSessionPatch = { id, patch: { ...(this.pendingSessionPatch ? this.pendingSessionPatch.patch : {}), ...patch } };
+            const previous = this.pendingSessionPatch && this.pendingSessionPatch.id === id ? this.pendingSessionPatch.patch : {};
+            const merged = { ...previous, ...patch };
+            // Two removals before the first save lands: keep both markers.
+            if (previous.removedTunes || patch.removedTunes) {
+                merged.removedTunes = [...(previous.removedTunes || []), ...(patch.removedTunes || [])];
+            }
+            this.pendingSessionPatch = { id, patch: merged };
             return this.retrySessionEdit();
         },
         async retrySessionEdit() {
@@ -2214,8 +2233,9 @@ export default {
         async clearSessionTunes() {
             if (!window.confirm('Remove all tunes from this session? The session and its name will be kept.')) return;
             if (this.viewMode === 'history') {
+                const removedTunes = this._removalsFor(this.savedDetections);
                 this.savedDetections = [];
-                return this.saveSessionEdit({ tunes: [] });
+                return this.saveSessionEdit({ tunes: [], removedTunes });
             }
             await liveAnalysisService.clearTunes();
             this._syncLiveFromService();

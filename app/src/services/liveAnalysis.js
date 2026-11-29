@@ -235,6 +235,61 @@ class LiveAnalysisService {
             this.micIssue = '';
             eventBus.$emit('liveAnalysisMicState', { healthy: true, reason: '' });
         });
+        // Another device removed tunes from (or renamed) the session this one
+        // is capturing. See _applyRemoteEdits.
+        eventBus.$on('liveSessionsRemoteMerged', ids => {
+            if (this.sessionId && (ids || []).includes(String(this.sessionId))) {
+                this._applyRemoteEdits().catch(e => console.warn('Could not apply edits from another device:', e && e.message));
+            }
+        });
+    }
+
+    // The tune list here is rebuilt from this device's own window matches on
+    // every save, so an edit made on another device is lost unless it is
+    // applied to THEM — the next checkpoint would otherwise push the old list
+    // with a newer stamp, and it would win everywhere (November 2026: tunes
+    // removed on the iPhone came back from the recording iPad). Removals are
+    // read from the stored record's markers (store.js, "Tunes removed from a
+    // session on another device"), never inferred from what the other list
+    // lacks: that list predates the tunes heard here since.
+    async _applyRemoteEdits() {
+        const sessionId = this.sessionId;
+        const record = (await store.getLiveSessionsStrict()).find(s => s.id === sessionId);
+        if (!record || this.sessionId !== sessionId) return;
+        let changed = this._dropRemoved(record.removedTunes);
+        if (record.customName && record.name && record.name !== this.sessionName) {
+            this.sessionName = record.name;
+            this.customName = true;
+            changed = true;
+        }
+        if (changed) eventBus.$emit('liveAnalysisUpdate', this.detections);
+    }
+
+    // Drops every detection a removal marker names, by its window matches so a
+    // re-cluster cannot bring it back. Returns whether anything went.
+    _dropRemoved(removals) {
+        if (!Array.isArray(removals) || !removals.length) return false;
+        let dropped = false;
+        // Each removal re-clusters, which renumbers the rows: look again.
+        for (let guard = 0; guard < 500; guard++) {
+            const target = this.detections.find(d => removals.some(r => this._removedByTombstone(d, r)));
+            if (!target) break;
+            const before = this.detections.length;
+            this.removeDetection(target.id);
+            dropped = true;
+            // Nothing went (its matches are not this tune's id): stop rather than spin.
+            if (this.detections.length >= before) break;
+        }
+        return dropped;
+    }
+
+    // Same rule as store.js tuneMatchesRemoval (inlined: this file's test
+    // harnesses load it with a fixed import list). Keep the two in step.
+    _removedByTombstone(tune, removal) {
+        if (!tune || !removal || tune.tuneId == null || String(tune.tuneId) !== String(removal.tuneId)) return false;
+        const start = Number(tune.startSeconds) || 0;
+        const end = Number.isFinite(Number(tune.endSeconds)) ? Number(tune.endSeconds) : start;
+        return start <= Number(removal.endSeconds) && end >= Number(removal.startSeconds);
     }
 
     // True when a session exists but the microphone is released — the state
@@ -1676,6 +1731,8 @@ class LiveAnalysisService {
         // step it was recorded with.
         if (this.options && this._windowMatches.length) {
             this._recluster();
+            // Removals made on another device while this one was closed.
+            this._dropRemoved(record.removedTunes);
         } else {
             this.detections = (record.tunes || []).map((tune, index) => ({
                 ...tune,
