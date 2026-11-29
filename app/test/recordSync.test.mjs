@@ -783,6 +783,95 @@ async function run() {
         assert.deepEqual(await store.getLiveSessions(), []);
     });
 
+    await test('a removal survives the capturing device rebuilding its full list', async () => {
+        // The recording device saves its whole list, rebuilt from its own
+        // matches, on every checkpoint — removed tune included.
+        const { store } = await signedInStore();
+        await store.upsertLiveSession({ id: 's1', startedAt: 1, tunes: [
+            { tuneId: 1, startSeconds: 0, endSeconds: 60 },
+            { tuneId: 2, startSeconds: 60, endSeconds: 70 },
+        ] });
+        await store.updateLiveSession('s1', {
+            tunes: [{ tuneId: 1, startSeconds: 0, endSeconds: 60 }],
+            removedTunes: [{ tuneId: 2, startSeconds: 60, endSeconds: 70 }],
+        });
+
+        await store.upsertLiveSession({ id: 's1', startedAt: 1, tunes: [
+            { tuneId: 1, startSeconds: 0, endSeconds: 60 },
+            { tuneId: 2, startSeconds: 60, endSeconds: 80 },
+            { tuneId: 2, startSeconds: 900, endSeconds: 960 },
+        ] });
+
+        const [stored] = await store.getLiveSessions();
+        assert.deepEqual(stored.tunes.map(t => [t.tuneId, t.startSeconds]), [[1, 0], [2, 900]],
+            'the removed hearing stays gone; the same tune heard again later is kept');
+        assert.equal(stored.removedTunes.length, 1);
+    });
+
+    await test('a rename elsewhere keeps the removal markers', async () => {
+        const { store } = await signedInStore();
+        await store.upsertLiveSession({ id: 's1', startedAt: 1, tunes: [], removedTunes: [{ tuneId: 2, startSeconds: 1, endSeconds: 2 }] });
+        await store.updateLiveSession('s1', { name: 'Tuesday', customName: true });
+        assert.equal((await store.getLiveSessions())[0].removedTunes.length, 1);
+    });
+
+    await test('a NEWER copy without a removal marker cannot undo it here, and the fix is pushed', async () => {
+        // The iPhone removed a tune; the iPad, capturing, saved its list again
+        // (newer stamp) before it had heard of the removal.
+        const { store, sync } = await signedInStore();
+        await applyRemote(sync, 'liveSessions', [{ id: 's1', startedAt: 1, updatedAt: 100, tunes: [
+            { tuneId: 1, startSeconds: 0, endSeconds: 60 }, { tuneId: 2, startSeconds: 60, endSeconds: 70 },
+        ] }], []);
+        await store.updateLiveSession('s1', {
+            tunes: [{ tuneId: 1, startSeconds: 0, endSeconds: 60 }],
+            removedTunes: [{ tuneId: 2, startSeconds: 60, endSeconds: 70 }],
+        });
+        const editStamp = (await store.getLiveSessions())[0].updatedAt;
+        sync.__reset();
+
+        await applyRemote(sync, 'liveSessions', [{ id: 's1', startedAt: 1, updatedAt: editStamp + 50, tunes: [
+            { tuneId: 1, startSeconds: 0, endSeconds: 60 }, { tuneId: 2, startSeconds: 60, endSeconds: 75 },
+            { tuneId: 3, startSeconds: 80, endSeconds: 140 },
+        ] }], []);
+
+        const [stored] = await store.getLiveSessions();
+        assert.deepEqual(stored.tunes.map(t => t.tuneId), [1, 3], 'the new tune arrives, the removed one does not');
+        assert.ok(stored.updatedAt > editStamp + 50, 'stamped above both copies');
+        const pushed = sync.__records.filter(r => r.op === 'push' && r.name === 'liveSessions');
+        assert.equal(pushed.length, 1, 'and pushed, so the other devices converge on it');
+        assert.equal(pushed[0].record.removedTunes.length, 1);
+    });
+
+    await test('an OLDER copy carrying a removal still applies it', async () => {
+        const { store, sync } = await signedInStore();
+        await applyRemote(sync, 'liveSessions', [{ id: 's1', startedAt: 1, updatedAt: 500, tunes: [
+            { tuneId: 1, startSeconds: 0, endSeconds: 60 }, { tuneId: 2, startSeconds: 60, endSeconds: 70 },
+        ] }], []);
+        sync.__reset();
+        await applyRemote(sync, 'liveSessions', [{ id: 's1', startedAt: 1, updatedAt: 400, tunes: [],
+            removedTunes: [{ tuneId: 2, startSeconds: 60, endSeconds: 70 }] }], []);
+        const [stored] = await store.getLiveSessions();
+        assert.deepEqual(stored.tunes.map(t => t.tuneId), [1], 'the newer list is kept, minus the removal');
+        assert.equal(sync.__records.filter(r => r.op === 'push').length, 1);
+    });
+
+    await test('a merge with nothing to combine pushes nothing', async () => {
+        const { sync } = await signedInStore();
+        await applyRemote(sync, 'liveSessions', [{ id: 's1', startedAt: 1, updatedAt: 100, tunes: [] }], []);
+        sync.__reset();
+        await applyRemote(sync, 'liveSessions', [{ id: 's1', startedAt: 1, updatedAt: 200, tunes: [{ tuneId: 1 }] }], []);
+        assert.equal(sync.__records.length, 0, 'no echo loop between devices');
+    });
+
+    await test('the capturing device is told which sessions another device changed', async () => {
+        const { sync } = await signedInStore();
+        const events = await import(path.join(tmpDir, 'fake-eventbus.mjs'));
+        events.__reset();
+        await applyRemote(sync, 'liveSessions', [{ id: 's1', startedAt: 1, updatedAt: 1, tunes: [] }], []);
+        const e = events.__events.find(x => x.name === 'liveSessionsRemoteMerged');
+        assert.deepEqual(e && e.payload, ['s1']);
+    });
+
     await test('a session deleted on another device takes its recording with it', async () => {
         // Audio cleanup lived only in deleteLiveSession(). A remote removal
         // arrives through _mergeRemoteRecords instead, so the recording — the

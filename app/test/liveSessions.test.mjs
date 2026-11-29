@@ -1514,6 +1514,68 @@ async function run() {
         await service.stop();
     });
 
+    console.log('\nliveAnalysis.js — edits made on another device');
+
+    await test('a tune removed on another device leaves the capturing device for good', async () => {
+        // November 2026: tunes removed on the iPhone came back, because the
+        // recording iPad rebuilt its list from its own matches on every save.
+        const { service, store } = await loadService();
+        await service.start(10, 5);
+        play(service, 1, 0, 6);
+        play(service, 2, 30, 3);
+        await service._persistSession();
+        const removed = service.detections.find(d => d.tuneId === 2);
+        store.__sessions[0].removedTunes = [{ tuneId: 2, startSeconds: removed.startSeconds, endSeconds: removed.endSeconds }];
+
+        await service._applyRemoteEdits();
+
+        assert.deepEqual(service.detections.map(d => d.tuneId), [1]);
+        service._recluster();
+        assert.deepEqual(service.detections.map(d => d.tuneId), [1], 'its matches went too, so a re-cluster cannot bring it back');
+        await service.stop();
+    });
+
+    await test('a removal does not take a later hearing of the same tune', async () => {
+        const { service, store } = await loadService();
+        await service.start(10, 5);
+        play(service, 2, 0, 3);
+        play(service, 1, 15, 6);
+        play(service, 2, 300, 6);
+        await service._persistSession();
+        const first = service.detections[0];
+        store.__sessions[0].removedTunes = [{ tuneId: 2, startSeconds: first.startSeconds, endSeconds: first.endSeconds }];
+        await service._applyRemoteEdits();
+        assert.deepEqual(service.detections.map(d => d.tuneId), [1, 2]);
+        await service.stop();
+    });
+
+    await test('a name given on another device is adopted, not overwritten by the next save', async () => {
+        const { service, store } = await loadService();
+        await service.start(10, 5);
+        await service._persistSession();
+        Object.assign(store.__sessions[0], { name: 'The Cobblestone, Tuesday', customName: true });
+        await service._applyRemoteEdits();
+        assert.equal(service.sessionName, 'The Cobblestone, Tuesday');
+        await service._persistSession();
+        assert.equal(store.__sessions[0].name, 'The Cobblestone, Tuesday');
+        await service.stop();
+    });
+
+    await test('removals made while this device was closed are applied when it restores', async () => {
+        const { service, store } = await loadService();
+        await service.start(10, 5);
+        play(service, 1, 0, 6);
+        play(service, 2, 30, 3);
+        await service._persistSession();
+        const removed = service.detections.find(d => d.tuneId === 2);
+        await service.stop();
+        store.__sessions[0].removedTunes = [{ tuneId: 2, startSeconds: removed.startSeconds, endSeconds: removed.endSeconds }];
+
+        const fresh = await loadService({ keepStore: true });
+        await fresh.service.restoreOpenSession();
+        assert.deepEqual(fresh.service.detections.map(d => d.tuneId), [1]);
+    });
+
     console.log('\nliveAnalysis.js — surviving a reload');
 
     await test('an unfinished session is restored without opening the microphone', async () => {
