@@ -69,14 +69,27 @@ export function doc(db, ...segments) { return { path: segments.join('/') }; }
 export function collection(db, ...segments) { return { path: segments.join('/') }; }
 export function serverTimestamp() { return '__ts__'; }
 
+// A single write resolves when the SERVER acknowledges it, so offline it
+// never does. __holdWrites() models that: writes made after it wait until the
+// returned release() is called. __failCommits() refuses them, as for batches.
+let __held = null;
+export function __holdWrites() {
+    let release;
+    __held = new Promise(r => { release = r; });
+    return () => { __held = null; release(); };
+}
+const __settle = () => __commitError ? Promise.reject(__commitError) : (__held || Promise.resolve());
 export function setDoc(ref, data) {
     __writes.push({ op: 'set', path: ref.path, data });
-    return Promise.resolve();
+    return __settle();
 }
 export function deleteDoc(ref) {
     __writes.push({ op: 'delete', path: ref.path });
-    return Promise.resolve();
+    return __settle();
 }
+export const __network = [];
+export function disableNetwork() { __network.push('off'); return Promise.resolve(); }
+export function enableNetwork() { __network.push('on'); return Promise.resolve(); }
 export function writeBatch() {
     const ops = [];
     __batches.push(ops);
@@ -114,6 +127,8 @@ export function onSnapshot(ref, ...args) {
 }
 export function __reset() {
     __commitError = null;
+    __held = null;
+    __network.length = 0;
     __listeners.length = 0;
     __writes.length = 0;
     __batches.length = 0;
@@ -448,6 +463,139 @@ async function run() {
         await sync.pushFavouriteRecords('u9', [{ id: '1', updatedAt: 1, item: { result: { settingID: '1' } } }]);
         assert.ok(events.__events.some(e => e.name === 'syncError' && /favourites/.test(e.payload)),
             'the user is told');
+    });
+
+
+    console.log('\nsync.js — counting session changes the account has not confirmed');
+
+    const sessPath = 'users/u1/liveSessions';
+    const sessionListener = firestore => firestore.__listeners.find(l => l.path === sessPath && l.active);
+    const subscribeSessions = (sync, getLocal = async () => []) => sync.subscribeCollection('u1', 'liveSessions', {
+        applyRemote: async () => {}, getLocal,
+    });
+
+    await test('a session save is pending until the server acknowledges it', async () => {
+        // The field failure: the recording iPad's saves sat in the offline
+        // queue all evening and nothing anywhere said so.
+        const { sync, firestore } = await loadSync();
+        const release = firestore.__holdWrites();
+        const write = sync.pushRecord('u1', 'liveSessions', { id: 's1', updatedAt: 5, tunes: [] });
+        assert.equal(sync.getRecordsSyncState().pending, 1);
+        assert.deepEqual(sync.getRecordsSyncState().pendingByCollection, { liveSessions: 1 });
+        release();
+        await write;
+        assert.equal(sync.getRecordsSyncState().pending, 0);
+    });
+
+    await test('a refused session write stays counted, with the reason', async () => {
+        const { sync, firestore } = await loadSync();
+        firestore.__failCommits('permission-denied');
+        await sync.pushRecord('u1', 'liveSessions', { id: 's1', updatedAt: 5 });
+        const state = sync.getRecordsSyncState();
+        assert.equal(state.pending, 1);
+        assert.equal(state.lastError, 'permission-denied');
+    });
+
+    await test('a refused delete is counted and reported, not swallowed', async () => {
+        const { sync, firestore } = await loadSync();
+        const events = await import(path.join(tmpDir, 'fake-eventbus.mjs'));
+        events.__reset();
+        firestore.__failCommits('permission-denied');
+        await sync.deleteRecord('u1', 'liveSessions', 's1');
+        await sync.deleteRecords('u1', 'liveSessions', ['s2']);
+        assert.equal(sync.getRecordsSyncState().pending, 2);
+        assert.ok(events.__events.some(e => e.name === 'syncError'), 'the user is told');
+    });
+
+    await test('the count survives a relaunch, and only the server\'s copy at that version clears it', async () => {
+        const stored = JSON.stringify([['liveSessions/s1', { name: 'liveSessions', id: 's1', updatedAt: 10, deleted: false }]]);
+        const { sync, firestore } = await loadSync({ storage: { recordsUnsynced: stored } });
+        assert.equal(sync.getRecordsSyncState().pending, 1, 'a relaunch does not claim all is well');
+        subscribeSessions(sync);
+        const listener = sessionListener(firestore);
+
+        await listener.onNext(snapshot([{ id: 's1', updatedAt: 10 }], { fromCache: true }));
+        assert.equal(sync.getRecordsSyncState().pending, 1, 'the cache confirms nothing');
+        await listener.onNext(snapshot([{ id: 's1', updatedAt: 10 }], { pendingWrites: true }));
+        assert.equal(sync.getRecordsSyncState().pending, 1, 'nor does our own write echoed back');
+        await listener.onNext(snapshot([{ id: 's1', updatedAt: 9 }]));
+        assert.equal(sync.getRecordsSyncState().pending, 1, 'nor an older version on the server');
+        await listener.onNext(snapshot([{ id: 's1', updatedAt: 10 }]));
+        assert.equal(sync.getRecordsSyncState().pending, 0);
+    });
+
+    await test('a pending delete clears once the server no longer holds the document', async () => {
+        const stored = JSON.stringify([['liveSessions/s1', { name: 'liveSessions', id: 's1', updatedAt: 0, deleted: true }]]);
+        const { sync, firestore } = await loadSync({ storage: { recordsUnsynced: stored } });
+        subscribeSessions(sync);
+        const listener = sessionListener(firestore);
+        await listener.onNext(snapshot([{ id: 's1', updatedAt: 3 }]));
+        assert.equal(sync.getRecordsSyncState().pending, 1, 'still on the server: not deleted yet');
+        await listener.onNext(snapshot([], { changes: [removal('s1')] }));
+        assert.equal(sync.getRecordsSyncState().pending, 0);
+    });
+
+    await test('the status knows whether the server has answered for each collection', async () => {
+        const { sync, firestore } = await loadSync();
+        subscribeSessions(sync);
+        assert.deepEqual(sync.getRecordsSyncState().serverSeen, []);
+        await sessionListener(firestore).onNext(snapshot([], { fromCache: true }));
+        assert.deepEqual(sync.getRecordsSyncState().serverSeen, [], 'a cache answer is not the server');
+        await sessionListener(firestore).onNext(snapshot([]));
+        assert.deepEqual(sync.getRecordsSyncState().serverSeen, ['liveSessions']);
+    });
+
+    await test('a dead session listener is reported per collection, and cleared by a new subscription', async () => {
+        const { sync, firestore } = await loadSync();
+        subscribeSessions(sync);
+        sessionListener(firestore).onError({ code: 'unavailable', message: 'gone' });
+        assert.deepEqual(sync.getRecordsSyncState().listenerErrors, { liveSessions: 'unavailable' });
+        assert.deepEqual(sync.getRecordsSyncState().listening, []);
+        subscribeSessions(sync);
+        assert.deepEqual(sync.getRecordsSyncState().listenerErrors, {});
+    });
+
+    await test('Reconnect restarts the connection and re-sends a refused session from this device\'s own copy', async () => {
+        const { sync, firestore } = await loadSync();
+        subscribeSessions(sync, async () => [{ id: 's1', updatedAt: 12, tunes: ['now'] }]);
+        firestore.__failCommits('unavailable');
+        await sync.pushRecord('u1', 'liveSessions', { id: 's1', updatedAt: 11, tunes: ['then'] });
+        firestore.__failCommits(null);
+        firestore.__writes.length = 0;
+
+        await sync.reconnectSync();
+
+        assert.deepEqual(firestore.__network, ['off', 'on']);
+        const sent = firestore.__writes.filter(w => w.path === `${sessPath}/s1`);
+        assert.equal(sent.length, 1);
+        assert.deepEqual(sent[0].data.tunes, ['now'], 'the session as it is NOW, not as it was refused');
+        assert.equal(sync.getRecordsSyncState().pending, 0);
+        assert.equal(sync.getRecordsSyncState().lastError, null);
+    });
+
+    await test('a retry whose local read came back empty does not quietly clear the count', async () => {
+        // getLocal for sessions is lenient and answers [] on a failed read.
+        const { sync, firestore } = await loadSync();
+        subscribeSessions(sync, async () => []);
+        firestore.__failCommits('unavailable');
+        await sync.pushRecord('u1', 'liveSessions', { id: 's1', updatedAt: 11 });
+        firestore.__failCommits(null);
+        await sync.retryRecords();
+        assert.equal(sync.getRecordsSyncState().pending, 1);
+    });
+
+    await test('a session deleted here while its save was pending is sent as a delete', async () => {
+        const { sync, firestore } = await loadSync();
+        subscribeSessions(sync, async () => [{ id: 'other' }]);
+        firestore.__failCommits('unavailable');
+        await sync.pushRecord('u1', 'liveSessions', { id: 's1', updatedAt: 11 });
+        await sync.deleteRecord('u1', 'liveSessions', 's1');
+        firestore.__failCommits(null);
+        firestore.__writes.length = 0;
+        firestore.__batches.length = 0;
+        await sync.retryRecords();
+        assert.deepEqual(firestore.__writes.map(w => [w.op, w.path]), [['delete', `${sessPath}/s1`]]);
+        assert.equal(sync.getRecordsSyncState().pending, 0);
     });
 
     console.log('\nstore.js — what each change pushes');

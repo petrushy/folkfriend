@@ -1,5 +1,5 @@
 import {
-    doc, collection, setDoc, deleteDoc, writeBatch, onSnapshot,
+    doc, collection, setDoc, deleteDoc, writeBatch, onSnapshot, disableNetwork, enableNetwork,
 } from 'firebase/firestore';
 import { firestore as db } from './firebase.js';
 import eventBus from '@/eventBus';
@@ -268,6 +268,145 @@ function toPlain(items) {
 // summaries; here a delete is a deleted document and the listener reports it.
 export const SYNCED_COLLECTIONS = ['places', 'sightings', 'liveSessions', 'tuneSets'];
 
+
+// ---- Sync status of the record collections ------------------------------
+//
+// Sessions, places, sightings and sets had NO status at all (November 2026),
+// and that is how an evening's edits went missing in plain sight: the iPad
+// recording the session lost its connection to Firestore, every save after
+// that sat in the SDK's offline queue, and the only light in Settings was the
+// favourites one — which said "Checking…" in grey and nothing about sessions.
+// The iPhone signed in later and showed the list from before the edits, with
+// nothing on either device saying why.
+//
+// Same rule as favourites: a write is PENDING from the moment it is pushed
+// until the server confirms it, by the write's own acknowledgement or by a
+// server snapshot (not cache, no pending local writes) holding that version
+// or newer — or, for a delete, not holding the document at all. Persisted, so
+// a relaunch does not claim everything is fine while the queue still waits.
+const RECORDS_PENDING_KEY = 'recordsUnsynced';
+const recSync = {
+    pending: new Map(),        // `${name}/${id}` -> { name, id, updatedAt, deleted }
+    lastError: null,           // code of the last refused write, until one succeeds
+    listenerErrors: new Map(), // name -> code
+    listening: new Set(),      // names with a live listener
+    serverSeen: new Set(),     // names that have had a server snapshot this session
+    confirmedAt: 0,
+};
+const recLocal = new Map();    // name -> getLocal, for retry
+const recUid = new Map();      // name -> uid of the live listener, for retry
+
+(function loadRecordsPending() {
+    try {
+        const raw = JSON.parse(globalThis.localStorage.getItem(RECORDS_PENDING_KEY) || '[]');
+        for (const [key, entry] of raw) if (entry && entry.name) recSync.pending.set(key, entry);
+    } catch (e) { /* nothing persisted, or no localStorage */ }
+})();
+
+function emitRecordSync() {
+    try {
+        globalThis.localStorage.setItem(RECORDS_PENDING_KEY, JSON.stringify([...recSync.pending]));
+    } catch (e) { /* the in-memory count still works */ }
+    eventBus.$emit('recordsSyncState', getRecordsSyncState());
+}
+
+const pendingKey = (name, id) => `${name}/${id}`;
+
+export function getRecordsSyncState() {
+    const pendingByCollection = {};
+    for (const entry of recSync.pending.values()) {
+        pendingByCollection[entry.name] = (pendingByCollection[entry.name] || 0) + 1;
+    }
+    return {
+        pending: recSync.pending.size,
+        pendingByCollection,
+        lastError: recSync.lastError,
+        listenerErrors: Object.fromEntries(recSync.listenerErrors),
+        listening: [...recSync.listening],
+        serverSeen: [...recSync.serverSeen],
+        confirmedAt: recSync.confirmedAt,
+    };
+}
+
+function markRecordPending(name, id, updatedAt, deleted) {
+    const key = pendingKey(name, id);
+    const prev = recSync.pending.get(key);
+    const stamp = Number(updatedAt) || 0;
+    // A newer write replaces an older pending one, and a delete always
+    // replaces an upsert (it is the later act); an older one never lowers it.
+    if (!prev || deleted || stamp >= (Number(prev.updatedAt) || 0)) {
+        recSync.pending.set(key, { name, id: String(id), updatedAt: stamp, deleted: Boolean(deleted) });
+    }
+}
+
+// Confirmed at `updatedAt` or newer (an upsert), or confirmed gone (a delete).
+function confirmRecord(name, id, { updatedAt = 0, deleted = false } = {}) {
+    const key = pendingKey(name, id);
+    const entry = recSync.pending.get(key);
+    if (!entry || entry.deleted !== deleted) return false;
+    if (!deleted && (Number(entry.updatedAt) || 0) > (Number(updatedAt) || 0)) return false;
+    recSync.pending.delete(key);
+    return true;
+}
+
+// For tests: start from a clean slate.
+export function __resetRecordsSyncState() {
+    recSync.pending.clear();
+    recSync.listenerErrors.clear();
+    recSync.listening.clear();
+    recSync.serverSeen.clear();
+    recLocal.clear();
+    recUid.clear();
+    Object.assign(recSync, { lastError: null, confirmedAt: 0 });
+}
+
+// Restarts the connection to Firestore without signing out. A stalled stream
+// — a long background on iOS, a network change behind a captive portal — is
+// what "sign out and sign in again" was really fixing, and it costs the user
+// nothing to do here. The SDK re-sends its queued writes on reconnect, and
+// whatever the queue does not hold (a write the server REFUSED) is pushed
+// again from this device's own copy.
+export async function reconnectSync() {
+    try {
+        await disableNetwork(db);
+    } finally {
+        await enableNetwork(db);
+    }
+    await retryRecords();
+}
+
+// Re-pushes every pending record from what this device holds NOW. A pending
+// delete goes up as a delete. A pending upsert whose record is gone here is
+// forgotten only when the local read clearly worked (returned something), so
+// a failed lenient read cannot quietly clear the count.
+export async function retryRecords() {
+    const byName = new Map();
+    for (const entry of recSync.pending.values()) {
+        if (!byName.has(entry.name)) byName.set(entry.name, []);
+        byName.get(entry.name).push(entry);
+    }
+    for (const [name, entries] of byName) {
+        const uid = recUid.get(name);
+        const getLocal = recLocal.get(name);
+        if (!uid || !getLocal) continue;
+        const deletes = entries.filter(e => e.deleted).map(e => e.id);
+        if (deletes.length) await deleteRecords(uid, name, deletes);
+        const upserts = entries.filter(e => !e.deleted);
+        if (!upserts.length) continue;
+        let local;
+        try { local = await getLocal(); } catch (e) { continue; }
+        const byID = new Map((local || []).filter(r => r && r.id != null).map(r => [String(r.id), r]));
+        const records = [];
+        for (const e of upserts) {
+            const record = byID.get(e.id);
+            if (record) records.push(record);
+            else if (byID.size) recSync.pending.delete(pendingKey(name, e.id));
+        }
+        if (records.length) await pushRecords(uid, name, records);
+    }
+    emitRecordSync();
+}
+
 // Firestore rejects a batch over 500 operations.
 const BATCH_LIMIT = 400;
 
@@ -311,6 +450,12 @@ function recordRef(uid, name, id) {
 // everything the cache happens to be missing straight back up.
 export function subscribeCollection(uid, name, { applyRemote, getLocal, versioned = false }) {
     let seeded = false;
+    recSync.listening.add(name);
+    recSync.listenerErrors.delete(name);
+    recSync.serverSeen.delete(name);
+    recLocal.set(name, getLocal);
+    recUid.set(name, uid);
+    emitRecordSync();
 
     // includeMetadataChanges: see subscribeFavourites — without it a warm
     // cache means the server snapshot is never delivered and the seed never runs.
@@ -325,6 +470,7 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
                 if (change.type === 'removed') removals.push(change.doc.id);
                 else upserts.push(change.doc.data());
             }
+            if (!snap.metadata.fromCache) confirmFromServerSnapshot(name, snap);
 
             if (upserts.length || removals.length) {
                 // The store's writes are strict now, so a failed merge rejects
@@ -363,13 +509,60 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
         console.error(`[folkfriend sync] ${name} listener failed:`, err.code, err.message, err);
         reportSyncProblem(`listen:${name}`,
             `Could not read ${name} from your account (${err.code || 'unknown'}).`);
+        recSync.listenerErrors.set(name, err.code || 'unknown');
+        recSync.listening.delete(name);
+        emitRecordSync();
     });
-    return () => { active = false; unsubscribe(); };
+    return () => {
+        active = false;
+        unsubscribe();
+        recSync.listening.delete(name);
+        recSync.serverSeen.delete(name);
+        recLocal.delete(name);
+        recUid.delete(name);
+        emitRecordSync();
+    };
+}
+
+// A server snapshot holds the whole collection as the account has it, so it
+// settles every pending write of that collection, including ones persisted
+// from before a relaunch whose acknowledgement this page never saw. A
+// document still carrying this device's pending writes is our own echo and
+// confirms nothing.
+function confirmFromServerSnapshot(name, snap) {
+    const firstServer = !recSync.serverSeen.has(name);
+    recSync.serverSeen.add(name);
+    const docs = new Map(snap.docs.map(d => [String(d.id), d]));
+    let confirmed = false;
+    for (const entry of [...recSync.pending.values()]) {
+        if (entry.name !== name) continue;
+        const d = docs.get(entry.id);
+        if (entry.deleted) {
+            if (!d) confirmed = confirmRecord(name, entry.id, { deleted: true }) || confirmed;
+            continue;
+        }
+        if (!d || (d.metadata && d.metadata.hasPendingWrites)) continue;
+        const data = d.data() || {};
+        confirmed = confirmRecord(name, entry.id, { updatedAt: data.updatedAt }) || confirmed;
+    }
+    if (firstServer || confirmed) {
+        recSync.confirmedAt = Date.now();
+        emitRecordSync();
+    }
 }
 
 export function pushRecord(uid, name, record) {
     if (!record || record.id == null) return Promise.resolve();
-    return setDoc(recordRef(uid, name, record.id), toPlain(record)).catch(e => {
+    markRecordPending(name, record.id, record.updatedAt, false);
+    emitRecordSync();
+    return setDoc(recordRef(uid, name, record.id), toPlain(record)).then(() => {
+        confirmRecord(name, record.id, { updatedAt: record.updatedAt });
+        recSync.lastError = null;
+        recSync.confirmedAt = Date.now();
+        emitRecordSync();
+    }, e => {
+        recSync.lastError = (e && e.code) || (e && e.message) || 'unknown';
+        emitRecordSync();
         // A rejected write here is usually the security rules refusing the
         // document's shape, which is otherwise completely silent: the local
         // copy saved fine and every view reads that, so the app looks perfect
@@ -382,31 +575,69 @@ export function pushRecord(uid, name, record) {
 
 export async function pushRecords(uid, name, records) {
     const usable = (records || []).filter(r => r && r.id != null);
+    for (const record of usable) markRecordPending(name, record.id, record.updatedAt, false);
+    if (usable.length) emitRecordSync();
     for (let i = 0; i < usable.length; i += BATCH_LIMIT) {
+        const slice = usable.slice(i, i + BATCH_LIMIT);
         const batch = writeBatch(db);
-        for (const record of usable.slice(i, i + BATCH_LIMIT)) {
+        for (const record of slice) {
             batch.set(recordRef(uid, name, record.id), toPlain(record));
         }
-        await batch.commit().catch(e => {
+        await batch.commit().then(() => {
+            for (const record of slice) confirmRecord(name, record.id, { updatedAt: record.updatedAt });
+            recSync.lastError = null;
+            recSync.confirmedAt = Date.now();
+        }, e => {
             console.error(`[folkfriend sync] could not push a batch of ${name}:`, e && e.code, e);
+            recSync.lastError = (e && e.code) || (e && e.message) || 'unknown';
             reportSyncProblem(`push:${name}`,
                 `Could not sync ${name} to your account (${(e && e.code) || 'unknown'}).`);
         });
+        emitRecordSync();
     }
 }
 
+// Deletes are tracked and reported like every other write. They used to end
+// in `.catch(console.error)`, so a refused delete left the record on every
+// other device with nothing on screen to say so.
 export function deleteRecord(uid, name, id) {
     if (id == null) return Promise.resolve();
-    return deleteDoc(recordRef(uid, name, id)).catch(console.error);
+    markRecordPending(name, id, 0, true);
+    emitRecordSync();
+    return deleteDoc(recordRef(uid, name, id)).then(() => {
+        confirmRecord(name, id, { deleted: true });
+        recSync.lastError = null;
+        recSync.confirmedAt = Date.now();
+        emitRecordSync();
+    }, e => {
+        console.error(`[folkfriend sync] could not delete ${name}/${id}:`, e && e.code, e);
+        recSync.lastError = (e && e.code) || (e && e.message) || 'unknown';
+        reportSyncProblem(`push:${name}`,
+            `Could not sync a deletion to your account (${recSync.lastError}).`);
+        emitRecordSync();
+    });
 }
 
 export async function deleteRecords(uid, name, ids) {
     const usable = (ids || []).filter(id => id != null);
+    for (const id of usable) markRecordPending(name, id, 0, true);
+    if (usable.length) emitRecordSync();
     for (let i = 0; i < usable.length; i += BATCH_LIMIT) {
+        const slice = usable.slice(i, i + BATCH_LIMIT);
         const batch = writeBatch(db);
-        for (const id of usable.slice(i, i + BATCH_LIMIT)) {
+        for (const id of slice) {
             batch.delete(recordRef(uid, name, id));
         }
-        await batch.commit().catch(console.error);
+        await batch.commit().then(() => {
+            for (const id of slice) confirmRecord(name, id, { deleted: true });
+            recSync.lastError = null;
+            recSync.confirmedAt = Date.now();
+        }, e => {
+            console.error(`[folkfriend sync] could not delete a batch of ${name}:`, e && e.code, e);
+            recSync.lastError = (e && e.code) || (e && e.message) || 'unknown';
+            reportSyncProblem(`push:${name}`,
+                `Could not sync a deletion to your account (${recSync.lastError}).`);
+        });
+        emitRecordSync();
     }
 }

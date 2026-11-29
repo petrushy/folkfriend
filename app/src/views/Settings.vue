@@ -319,6 +319,41 @@
                         Retry
                     </v-btn>
                 </v-row>
+                <!-- Sessions, places, hearings and sets: their own line,
+                     because the favourites one says nothing about them, and a
+                     session list that silently stopped syncing is exactly what
+                     this exists to show. -->
+                <v-row
+                    align="center"
+                    class="px-2 mb-3 recordsSyncStatus"
+                    :class="`recordsSync-${recordsSync.level}`"
+                >
+                    <v-icon
+                        left
+                        :color="syncColour(recordsSync.level)"
+                    >
+                        {{ syncIcon(recordsSync.level) }}
+                    </v-icon>
+                    <span>{{ recordsSync.text }}</span>
+                </v-row>
+                <!-- Restarts the connection without signing out: a stalled
+                     connection is what signing out and in again used to fix. -->
+                <v-row
+                    v-if="recordsSync.reconnect || favouritesSync.retry || favouritesSync.level === 'unknown'"
+                    class="px-2 mb-3"
+                >
+                    <v-btn
+                        small
+                        outlined
+                        :loading="reconnectingSync"
+                        @click="reconnectSync"
+                    >
+                        <v-icon left>
+                            {{ icons.cloudSync }}
+                        </v-icon>
+                        Reconnect
+                    </v-btn>
+                </v-row>
                 <v-btn
                     :loading="signingOut"
                     @click="signOut"
@@ -1028,6 +1063,8 @@ import { instrumentItems } from '@/js/instruments.mjs';
 import utils from '@/js/utils.js';
 import { fetchDatasetsManifest } from '@/services/tuneIndexNetwork.js';
 import { describeFavouriteSync } from '@/js/favouriteSyncStatus.mjs';
+import { describeRecordSync } from '@/js/recordSyncStatus.mjs';
+import { getRecordsSyncState, reconnectSync as reconnectFirestore } from '@/services/sync.js';
 import {
     MODELS as AI_MODELS,
     DEFAULT_MODEL as DEFAULT_AI_MODEL,
@@ -1097,6 +1134,8 @@ export default {
         favouriteCount: null,
         onlineNow: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
         retryingFavouritesSync: false,
+        recordsSyncState: getRecordsSyncState(),
+        reconnectingSync: false,
         signingIn: false,
         signingOut: false,
         authError: null,
@@ -1142,6 +1181,7 @@ export default {
             google: mdiGoogle,
             import: mdiImport,
             logout: mdiLogout,
+            cloudSync: mdiCloudSyncOutline,
             iosShare: mdiExportVariant,
             iosAddToHomeScreen: mdiPlusBoxOutline,
             checkCircle: mdiCheckCircleOutline,
@@ -1180,12 +1220,13 @@ export default {
             return describeFavouriteSync(this.favouritesSyncState, options);
         },
         favouritesSyncColour() {
-            return { ok: 'success', pending: 'warning', error: 'error' }[this.favouritesSync.level] || 'grey';
+            return this.syncColour(this.favouritesSync.level);
         },
         favouritesSyncIcon() {
-            if (this.favouritesSync.level === 'ok') return mdiCloudCheckOutline;
-            if (this.favouritesSync.level === 'error') return mdiAlertCircleOutline;
-            return mdiCloudSyncOutline;
+            return this.syncIcon(this.favouritesSync.level);
+        },
+        recordsSync() {
+            return describeRecordSync(this.recordsSyncState, { online: this.onlineNow });
         },
         instrumentItems() {
             return instrumentItems(this.userSettings.instrumentShift);
@@ -1385,6 +1426,8 @@ export default {
         eventBus.$on('authStateChanged', this._onAuthStateChanged);
         this._onFavouritesSync = state => { this.favouritesSyncState = state; this._refreshFavouriteCount(); };
         eventBus.$on('favouritesSyncState', this._onFavouritesSync);
+        this._onRecordsSync = state => { this.recordsSyncState = state; };
+        eventBus.$on('recordsSyncState', this._onRecordsSync);
         this._onFavouritesChanged = () => this._refreshFavouriteCount();
         eventBus.$on('syncComplete', this._onFavouritesChanged);
         this._onOnlineChange = () => { this.onlineNow = navigator.onLine !== false; };
@@ -1430,6 +1473,7 @@ export default {
     beforeDestroy() {
         eventBus.$off('authStateChanged', this._onAuthStateChanged);
         eventBus.$off('favouritesSyncState', this._onFavouritesSync);
+        eventBus.$off('recordsSyncState', this._onRecordsSync);
         eventBus.$off('syncComplete', this._onFavouritesChanged);
         window.removeEventListener('online', this._onOnlineChange);
         window.removeEventListener('offline', this._onOnlineChange);
@@ -1449,6 +1493,29 @@ export default {
                 this.favouriteCount = (await store.getFavouritesStrict()).length;
             } catch (e) {
                 this.favouriteCount = null;
+            }
+        },
+
+        syncColour(level) {
+            return { ok: 'success', pending: 'warning', error: 'error' }[level] || 'grey';
+        },
+        syncIcon(level) {
+            if (level === 'ok') return mdiCloudCheckOutline;
+            if (level === 'error') return mdiAlertCircleOutline;
+            return mdiCloudSyncOutline;
+        },
+
+        async reconnectSync() {
+            this.reconnectingSync = true;
+            try {
+                await reconnectFirestore();
+                await store.retryFavouritesSync();
+            } catch (e) {
+                console.error('reconnect sync', e);
+            } finally {
+                this.reconnectingSync = false;
+                this.recordsSyncState = getRecordsSyncState();
+                this._refreshFavouritesSync();
             }
         },
 
