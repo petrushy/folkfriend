@@ -253,6 +253,16 @@ const KEY_OPEN_LIVE_SESSION = 'openLiveSession';
 // derived from, and that device could then never replace it.
 const nextUpdatedAt = previous => Math.max(Date.now(), (Number(previous) || 0) + 1);
 
+// Whether an incoming synced record should replace the local copy: newer
+// `updatedAt`, or the same stamp and the larger canonical form. sync.js's
+// versioned seed pushes on exactly the converse, so the two never disagree.
+function remoteWins(remote, local) {
+    const r = Number(remote.updatedAt) || 0;
+    const l = Number(local.updatedAt) || 0;
+    if (r !== l) return r > l;
+    return canonicalRecord(remote) > canonicalRecord(local);
+}
+
 // A synced value is untrusted: another device, an older build or a hand-edited
 // backup may have written anything. Anything not an integer in range is 0.
 export const MAX_TRANSPOSE = 12;
@@ -1853,14 +1863,26 @@ class Store {
     // records to stay within it, and pushing that as authoritative would delete
     // another device's history — so only ids Firestore actually reported as
     // removed are removed here, and the cap is applied afterwards, locally.
-    _mergeRemoteRecords(key, upserts, removals, { sortBy, cap, event }) {
+    //
+    // `versioned` (sessions): an incoming copy replaces the local one only if
+    // it is NEWER by `updatedAt`, ties broken by the same canonical ordering
+    // sync.js seeds with, so two devices always agree on the winner. Without
+    // it, any copy arriving replaced the local one, older or not — and one
+    // does arrive on every sign-in, from the server or from Firestore's own
+    // cache. That is how edits made on a device whose sync had stalled were
+    // thrown away the moment it reconnected (November 2026). The newer local
+    // copy is then pushed by the versioned seed in sync.js.
+    _mergeRemoteRecords(key, upserts, removals, { sortBy, cap, event, versioned = false }) {
         // Through the same per-key chain as the local mutations: a snapshot
         // arriving from another device while this one is mid-save is exactly
         // the interleaving that loses a write.
         return this._withRecords(key, records => {
             const byID = new Map(records.map(r => [String(r.id), r]));
             for (const record of upserts || []) {
-                if (record && record.id != null) byID.set(String(record.id), record);
+                if (!record || record.id == null) continue;
+                const local = byID.get(String(record.id));
+                if (versioned && local && !remoteWins(record, local)) continue;
+                byID.set(String(record.id), record);
             }
             for (const id of removals || []) byID.delete(String(id));
 
@@ -1897,11 +1919,12 @@ class Store {
                 ),
             }),
             subscribeCollection(uid, 'liveSessions', {
+                versioned: true,
                 getLocal: () => this.getLiveSessions(),
                 applyRemote: async (upserts, removals) => {
                     await this._mergeRemoteRecords(
                         KEY_LIVE_SESSIONS, upserts, removals,
-                        { sortBy: 'startedAt', cap: Infinity, event: 'liveSessionsChanged' },
+                        { sortBy: 'startedAt', cap: Infinity, event: 'liveSessionsChanged', versioned: true },
                     );
                     // A session deleted on another device arrives as a removal
                     // here, never through deleteLiveSession() — so without this

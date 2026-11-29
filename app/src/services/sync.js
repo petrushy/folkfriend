@@ -352,9 +352,13 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
                 const local = await getLocal();
                 const remoteIDs = new Set(snap.docs.map(d => d.id));
                 const remote = new Map(snap.docs.map(d => [d.id, d.data()]));
+                // Versioned: push what the account lacks OR holds older. A
+                // missing stamp counts as 0 here and in the store's merge
+                // (remoteWins), so the two always pick the same winner.
+                const stamp = x => Number(x && x.updatedAt) || 0;
                 const missing = (local || []).filter(r => r && r.id && (versioned
-                    ? !remote.has(String(r.id)) || r.updatedAt > remote.get(String(r.id)).updatedAt ||
-                        (r.updatedAt === remote.get(String(r.id)).updatedAt && canonicalRecord(r) > canonicalRecord(remote.get(String(r.id))))
+                    ? !remote.has(String(r.id)) || stamp(r) > stamp(remote.get(String(r.id))) ||
+                        (stamp(r) === stamp(remote.get(String(r.id))) && canonicalRecord(r) > canonicalRecord(remote.get(String(r.id))))
                     : !remoteIDs.has(String(r.id))));
                 if (missing.length) await pushRecords(uid, name, missing);
             }

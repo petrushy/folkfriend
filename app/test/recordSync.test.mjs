@@ -299,6 +299,25 @@ async function run() {
 
     // --- half 2: store.js, against a fake sync layer ------------------------
 
+    await test('a versioned seed pushes a session edited here while signed out, and only that one', async () => {
+        const { sync, firestore } = await loadSync();
+        sync.subscribeCollection('u1', 'liveSessions', {
+            versioned: true,
+            applyRemote: async () => {},
+            getLocal: async () => [
+                { id: 'edited', startedAt: 1, updatedAt: 200, tunes: [] },
+                { id: 'same', startedAt: 2, updatedAt: 50, tunes: [] },
+                { id: 'older-here', startedAt: 3, updatedAt: 10, tunes: [] },
+            ],
+        });
+        await firestore.__listeners[0].onNext(snapshot([
+            { id: 'edited', startedAt: 1, updatedAt: 100, tunes: [{ tuneId: 9 }] },
+            { id: 'same', startedAt: 2, updatedAt: 50, tunes: [] },
+            { id: 'older-here', startedAt: 3, updatedAt: 20, tunes: [] },
+        ]));
+        assert.deepEqual(firestore.__writes.map(w => w.path), ['users/u1/liveSessions/edited']);
+    });
+
     console.log('\nsync.js — favourites, one document each');
 
     const favPath = 'users/u1/favourites';
@@ -710,6 +729,58 @@ async function run() {
         const sessions = await store.getLiveSessions();
         assert.equal(sessions.length, 1);
         assert.equal(sessions[0].tunes[0].title, 'The Kesh');
+    });
+
+    await test('an OLDER copy of a session never replaces a newer edit made here', async () => {
+        // The field case: tunes removed on the recording iPad while its sync
+        // had stalled; on reconnect the account's older copy, with the short
+        // tunes still in it, arrived and replaced the edited list.
+        const { store, sync } = await signedInStore();
+        await applyRemote(sync, 'liveSessions', [
+            { id: 's1', startedAt: 1, updatedAt: 100, tunes: [{ tuneId: 1 }, { tuneId: 2 }] },
+        ], []);
+        const edited = await store.updateLiveSession('s1', { tunes: [{ tuneId: 1 }] });
+        assert.ok(edited.updatedAt > 100);
+
+        await applyRemote(sync, 'liveSessions', [
+            { id: 's1', startedAt: 1, updatedAt: 100, tunes: [{ tuneId: 1 }, { tuneId: 2 }] },
+        ], []);
+
+        const [stored] = await store.getLiveSessions();
+        assert.deepEqual(stored.tunes, [{ tuneId: 1 }], 'the removal survives');
+    });
+
+    await test('a NEWER copy of a session replaces the local one', async () => {
+        const { store, sync } = await signedInStore();
+        await applyRemote(sync, 'liveSessions', [{ id: 's1', startedAt: 1, updatedAt: 100, tunes: [{ tuneId: 1 }, { tuneId: 2 }] }], []);
+        await applyRemote(sync, 'liveSessions', [{ id: 's1', startedAt: 1, updatedAt: 200, tunes: [{ tuneId: 2 }] }], []);
+        const [stored] = await store.getLiveSessions();
+        assert.deepEqual(stored.tunes, [{ tuneId: 2 }]);
+    });
+
+    await test('equal stamps are settled by content, the same way on both devices', async () => {
+        const a = { id: 's1', startedAt: 1, updatedAt: 100, tunes: [{ tuneId: 1 }] };
+        const b = { id: 's1', startedAt: 1, updatedAt: 100, tunes: [{ tuneId: 2 }] };
+        const settle = async (local, remote) => {
+            const { store, sync } = await signedInStore();
+            await applyRemote(sync, 'liveSessions', [local], []);
+            await applyRemote(sync, 'liveSessions', [remote], []);
+            return (await store.getLiveSessions())[0].tunes[0].tuneId;
+        };
+        assert.equal(await settle(a, b), await settle(b, a), 'both devices keep the same copy');
+    });
+
+    await test('sessions are subscribed versioned, so a newer local copy is pushed up', async () => {
+        const { sync } = await signedInStore();
+        const sub = sync.__subs.find(s => s.name === 'liveSessions' && s.active);
+        assert.equal(sub.handlers.versioned, true);
+    });
+
+    await test('a remote removal still removes a session, whatever its version', async () => {
+        const { store, sync } = await signedInStore();
+        await applyRemote(sync, 'liveSessions', [{ id: 's1', startedAt: 1, updatedAt: 100, tunes: [] }], []);
+        await applyRemote(sync, 'liveSessions', [], ['s1']);
+        assert.deepEqual(await store.getLiveSessions(), []);
     });
 
     await test('a session deleted on another device takes its recording with it', async () => {

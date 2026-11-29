@@ -3744,6 +3744,17 @@ Rules the tests pin, each verified by reinstating the bug:
 6. **A restored backup is pushed up**, rather than waiting for a seed that only
    runs when a listener is first attached.
 
+**Sessions merge by version, not by arrival** (November 2026). Every
+incoming session used to replace the local copy, older or not, and the seed
+only pushed sessions the account lacked entirely. So edits made while sync had
+stalled (or while signed out) were overwritten by the account's older copy the
+moment the device reconnected, and never sent. Sessions now merge like sets:
+newer `updatedAt` wins, ties broken by canonical content (`remoteWins` in
+store.js, the converse of sync.js's versioned seed — they must agree), and the
+versioned seed pushes any local copy newer than the account's on every server
+snapshot. A missing stamp is 0 on both sides. Places and sightings are still
+unversioned (they carry no `updatedAt`).
+
 `enableMultiTabIndexedDbPersistence` is enabled in `firebase.js` so a launch
 reads from disk and the server sends only what changed — without it, every
 launch re-downloads up to 5000 sighting documents. It is never awaited and never
