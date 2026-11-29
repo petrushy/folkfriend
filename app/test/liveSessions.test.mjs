@@ -367,7 +367,14 @@ const recorder = {
 };
 export default recorder;`;
 
+// stop() QUEUES its save rather than waiting for it, so the previous test's
+// last write can still be in flight when the next test starts — and land in
+// the shared fake store after it was reset, e.g. overwriting the resume state
+// a restore test just wrote. Drain it before building another instance.
+let previousService = null;
+
 async function loadService({ keepStore = false } = {}) {
+    if (previousService) await previousService._saveChain.catch(() => {});
     await mkdir(serviceTmpDir, { recursive: true });
     await loadSessionAnalysisModule();
 
@@ -417,6 +424,7 @@ async function loadService({ keepStore = false } = {}) {
 
     const mod = await import(`${path.join(serviceTmpDir, 'liveAnalysis.mjs')}?v=${Math.random()}`);
     const service = mod.default;
+    previousService = service;
 
     const recorder = await import(path.join(serviceTmpDir, 'fake-recorder.mjs'));
     recorder.__reset();
