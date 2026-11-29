@@ -3759,6 +3759,17 @@ claim all is well. Deletes are tracked and reported too; they used to end in
 anything refused, read from this device's copy via the collection's `getLocal`).
 A retry never clears a pending session because a lenient read returned `[]`.
 
+**Sessions merge by version, not by arrival** (November 2026). Every
+incoming session used to replace the local copy, older or not, and the seed
+only pushed sessions the account lacked entirely. So edits made while sync had
+stalled (or while signed out) were overwritten by the account's older copy the
+moment the device reconnected, and never sent. Sessions now merge like sets:
+newer `updatedAt` wins, ties broken by canonical content (`remoteWins` in
+store.js, the converse of sync.js's versioned seed — they must agree), and the
+versioned seed pushes any local copy newer than the account's on every server
+snapshot. A missing stamp is 0 on both sides. Places and sightings are still
+unversioned (they carry no `updatedAt`).
+
 `enableMultiTabIndexedDbPersistence` is enabled in `firebase.js` so a launch
 reads from disk and the server sends only what changed — without it, every
 launch re-downloads up to 5000 sighting documents. It is never awaited and never
