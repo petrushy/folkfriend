@@ -3773,6 +3773,24 @@ versioned seed pushes any local copy newer than the account's on every server
 snapshot. A missing stamp is 0 on both sides. Places and sightings are still
 unversioned (they carry no `updatedAt`).
 
+**A tune removed on one device stays removed on the device capturing the
+session** (November 2026). The capturing device rebuilds its tune list from
+its own window matches on every save and pushed it with a newer stamp, so a
+removal made elsewhere came back within a minute and won everywhere. A list
+diff cannot fix it (the other copy lacks the tunes heard since), so a removal
+is a marker on the session, `removedTunes: [{ tuneId, startSeconds,
+endSeconds }]`: written by the view on a stored session's ✕ and "Clear tune
+list"; unioned and applied by `upsertLiveSession` / `updateLiveSession`
+(`withRemovals`, store.js); combined by the merge even when the copy carrying
+it loses on version, with the result restamped above both and pushed; and
+applied to the capturing device's window matches on `liveSessionsRemoteMerged`
+and at restore (`liveAnalysis._applyRemoteEdits` / `_dropRemoved`). Match rule:
+same tune id, overlapping span, so a later hearing of the same tune is kept.
+It is inlined twice (`tuneMatchesRemoval`, `_removedByTombstone`) because both
+files' harnesses load them with fixed import lists. A custom name given
+elsewhere is adopted the same way. ⚠️ A *correction* (choosing another tune
+for a row) made elsewhere is still overwritten by the capturing device.
+
 `enableMultiTabIndexedDbPersistence` is enabled in `firebase.js` so a launch
 reads from disk and the server sends only what changed — without it, every
 launch re-downloads up to 5000 sighting documents. It is never awaited and never

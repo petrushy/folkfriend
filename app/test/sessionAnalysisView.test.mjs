@@ -940,6 +940,38 @@ await test('removing and renaming a saved session persist without changing live 
     assert.equal(live.default.isRunning, true);
 });
 
+await test('removing a stored tune leaves a marker, so the capturing device drops it too', async () => {
+    const { vm, settle, store } = await mountView();
+    await settle();
+    store.__liveSessions.push({ id: 'old', startedAt: 1000, tunes: [
+        { tuneId: 2, settingId: '20', title: 'Kept', startSeconds: 0, endSeconds: 60 },
+        { tuneId: 3, settingId: '30', title: 'Wrong', startSeconds: 60, endSeconds: 70 },
+    ] });
+    await vm.refreshPastSessions();
+    vm.selectSession('old');
+    await vm.removeDetection(vm.activeDetections[1].id);
+    const edit = store.__calls.filter(c => c.op === 'edit').pop();
+    assert.deepEqual(edit.patch.removedTunes, [{ tuneId: 3, startSeconds: 60, endSeconds: 70 }]);
+});
+
+await test('two removals before the first save lands keep both markers', async () => {
+    const { vm, settle, store } = await mountView();
+    await settle();
+    store.__liveSessions.push({ id: 'old', startedAt: 1000, tunes: [
+        { tuneId: 2, title: 'A', startSeconds: 0, endSeconds: 60 },
+        { tuneId: 3, title: 'B', startSeconds: 60, endSeconds: 70 },
+        { tuneId: 4, title: 'C', startSeconds: 70, endSeconds: 80 },
+    ] });
+    await vm.refreshPastSessions();
+    vm.selectSession('old');
+    store.__setFailEdit(true);
+    await vm.removeDetection(vm.activeDetections[1].id);
+    await vm.removeDetection(vm.activeDetections[1].id);
+    store.__setFailEdit(false);
+    await vm.retrySessionEdit();
+    assert.deepEqual(store.__liveSessions[0].removedTunes.map(r => r.tuneId), [3, 4]);
+});
+
 await test('a failed historical edit keeps the edited list for retry', async () => {
     const { vm, settle, store } = await mountView();
     await settle();
