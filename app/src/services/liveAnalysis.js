@@ -26,8 +26,9 @@ import eventBus from '@/eventBus.js';
 const REJECT_COOLDOWN_SECONDS = 120;
 
 // The record button's level display: silence to a loud tune, in dBFS RMS.
-// Same span the volume meter uses for its LEDs, so the two agree.
-const CAPTURE_LEVEL_FLOOR_DB = -50;
+// Same span the volume meter uses for its LEDs (js/volumeMeter.mjs), so the
+// two agree. Inlined because test harnesses load this file with fixed imports.
+const CAPTURE_LEVEL_FLOOR_DB = -65;
 const CAPTURE_LEVEL_CEIL_DB = -5;
 
 // How long an edit or a still-playing tune waits before the session is written

@@ -546,7 +546,7 @@ await test('the record button shows the level being RECORDED, a whole-session re
     recorder.muted = false;
     mic.currentLevel = Math.pow(10, -5 / 20);
     assert.equal(service.recordingLevel(), 1, 'loud');
-    mic.currentLevel = Math.pow(10, -27.5 / 20);
+    mic.currentLevel = Math.pow(10, -35 / 20);
     assert.ok(Math.abs(service.recordingLevel() - 0.5) < 1e-9, 'mid-scale on the meter\'s dB range');
     mic.currentLevel = 0;
     assert.equal(service.recordingLevel(), 0, 'recording, but no sound arriving');
