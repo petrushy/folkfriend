@@ -1508,8 +1508,11 @@ export default {
         async reconnectSync() {
             this.reconnectingSync = true;
             try {
+                // Restarting the connection is local and quick; the re-sent
+                // writes are not waited for (they wait for the server, which
+                // on poor signal is minutes). The status lines follow them.
                 await reconnectFirestore();
-                await store.retryFavouritesSync();
+                store.retryFavouritesSync().catch(e => console.error('retry favourites sync', e));
             } catch (e) {
                 console.error('reconnect sync', e);
             } finally {

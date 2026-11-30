@@ -99,7 +99,9 @@ export function writeBatch() {
         commit() {
             if (__commitError) return Promise.reject(__commitError);
             for (const o of ops) __writes.push(o);
-            return Promise.resolve();
+            // Held like a single write: a batch, too, resolves only when the
+            // server acknowledges it.
+            return __held || Promise.resolve();
         },
     };
 }
@@ -615,6 +617,117 @@ async function run() {
         await sync.retryRecords();
         assert.deepEqual(firestore.__writes.map(w => [w.op, w.path]), [['delete', `${sessPath}/s1`]]);
         assert.equal(sync.getRecordsSyncState().pending, 0);
+    });
+
+    console.log('\nsync.js — reconnecting by itself, without ever getting in the way');
+
+    const MIN = 60_000;
+    const withNavigator = async (nav, fn) => {
+        const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+        Object.defineProperty(globalThis, 'navigator', { value: nav, configurable: true, writable: true });
+        try { return await fn(); } finally {
+            if (had) Object.defineProperty(globalThis, 'navigator', had); else delete globalThis.navigator;
+        }
+    };
+    const stalledSession = async () => {
+        const { sync, firestore } = await loadSync();
+        subscribeSessions(sync);
+        await sessionListener(firestore).onNext(snapshot([]));   // the server answered once
+        firestore.__holdWrites();                                // ...and then went quiet
+        sync.pushRecord('u1', 'liveSessions', { id: 's1', updatedAt: 5 });
+        firestore.__network.length = 0;
+        return { sync, firestore, t0: Date.now() };
+    };
+
+    await test('a quiet connection with nothing outstanding is left alone, however long', async () => {
+        const { sync, firestore } = await loadSync();
+        subscribeSessions(sync);
+        await sessionListener(firestore).onNext(snapshot([]));
+        assert.equal(sync.checkAutoReconnect(Date.now() + 120 * MIN), false);
+        assert.deepEqual(firestore.__network, []);
+    });
+
+    await test('an unacknowledged write reconnects after a minute, then backs off to every five', async () => {
+        const { sync, firestore, t0 } = await stalledSession();
+        assert.equal(sync.checkAutoReconnect(t0 + 30_000), false, 'not before a minute');
+        const attempts = [];
+        for (let t = t0; t <= t0 + 30 * MIN; t += 15_000) {
+            if (sync.checkAutoReconnect(t)) attempts.push(Math.round((t - t0) / MIN * 4) / 4);
+        }
+        // 1, then +2, +4, then every 5 minutes.
+        assert.deepEqual(attempts.slice(0, 6), [1, 3, 7, 12, 17, 22]);
+        await new Promise(r => setTimeout(r, 0));
+        assert.ok(firestore.__network.includes('off') && firestore.__network.includes('on'));
+    });
+
+    await test('a word from the server resets the backoff', async () => {
+        const { sync, firestore, t0 } = await stalledSession();
+        assert.equal(sync.checkAutoReconnect(t0 + MIN), true);
+        assert.equal(sync.checkAutoReconnect(t0 + 3 * MIN), true);   // backoff now 4 min
+        await sessionListener(firestore).onNext(snapshot([{ id: 's2', updatedAt: 1 }]));
+        const answered = Date.now();
+        sync.pushRecord('u1', 'liveSessions', { id: 's3', updatedAt: 1 });
+        assert.equal(sync.checkAutoReconnect(answered + 30_000), false);
+        assert.equal(sync.checkAutoReconnect(Math.max(answered, t0 + 3 * MIN) + MIN), true, 'back to one minute');
+    });
+
+    await test('offline, it never tries — there is nothing to reconnect to', async () => {
+        const { sync, firestore, t0 } = await stalledSession();
+        await withNavigator({ onLine: false }, () => {
+            assert.equal(sync.checkAutoReconnect(t0 + 60 * MIN), false);
+        });
+        assert.deepEqual(firestore.__network, []);
+    });
+
+    await test('a fresh launch carrying old unsynced changes is given a minute first', async () => {
+        const stored = JSON.stringify([['liveSessions/s1', { name: 'liveSessions', id: 's1', updatedAt: 1, deleted: false, since: 1 }]]);
+        const { sync } = await loadSync({ storage: { recordsUnsynced: stored } });
+        subscribeSessions(sync);
+        const t0 = Date.now();
+        assert.equal(sync.checkAutoReconnect(t0 + 1000), false, 'waiting since yesterday is not a stall of this connection');
+        assert.equal(sync.checkAutoReconnect(t0 + MIN), true);
+    });
+
+    await test('a listener the server never answered counts as waiting', async () => {
+        const { sync } = await loadSync();
+        subscribeSessions(sync);
+        assert.equal(sync.checkAutoReconnect(Date.now() + MIN), true);
+    });
+
+    await test('an unacknowledged upload does not hold back changes from the other device', async () => {
+        // Poor signal: the seed's write is never acknowledged. Snapshots that
+        // arrive after it must still be applied.
+        const { sync, firestore } = await loadSync();
+        const applied = [];
+        firestore.__holdWrites();
+        sync.subscribeCollection('u1', 'liveSessions', {
+            applyRemote: async upserts => { applied.push(...upserts.map(r => r.id)); },
+            getLocal: async () => [{ id: 'only-here', startedAt: 1 }],
+        });
+        const listener = sessionListener(firestore);
+        // Both under a deadline: a chain held by the upload hangs on the FIRST
+        // snapshot, with no timer pending, and node would simply exit 0.
+        const within = (p, what) => Promise.race([p,
+            new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} was held back`)), 200))]);
+        await within(listener.onNext(snapshot([{ id: 'a', startedAt: 2 }])), 'the first snapshot');
+        await within(listener.onNext(snapshot([{ id: 'b', startedAt: 3 }], {
+            changes: [{ type: 'added', doc: { id: 'b', data: () => ({ id: 'b', startedAt: 3 }), metadata: {} } }],
+        })), 'the second snapshot');
+        assert.deepEqual(applied, ['a', 'b']);
+    });
+
+    await test('Reconnect returns at once on poor signal, without waiting for the re-sent writes', async () => {
+        const { sync, firestore } = await loadSync();
+        subscribeSessions(sync, async () => [{ id: 's1', updatedAt: 2 }]);
+        firestore.__failCommits('unavailable');
+        await sync.pushRecord('u1', 'liveSessions', { id: 's1', updatedAt: 2 });
+        firestore.__failCommits(null);
+        firestore.__holdWrites();
+        await Promise.race([
+            sync.reconnectSync(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Reconnect waited for the server')), 200)),
+        ]);
+        assert.equal(sync.getRecordsSyncState().pending, 1, 'still waiting, and saying so');
     });
 
     console.log('\nstore.js — what each change pushes');
