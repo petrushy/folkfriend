@@ -80,6 +80,8 @@ const env = {
     gumConstraints: [],
     // What the fake device reports back from track.getSettings().
     appliedSettings: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: 48000 },
+    // What the fake device reports as track.label.
+    trackLabel: '',
 };
 
 class FakeTrack {
@@ -92,6 +94,7 @@ class FakeTrack {
         this.enabled = true;
         this._listeners = {};
         this._applied = applied;
+        this.label = env.trackLabel;
         this.clones = [];
     }
     // A cloned track shares the microphone but carries its OWN enabled flag.
@@ -240,6 +243,7 @@ function resetEnv() {
     env.gumHeld = [];
     env.visibility = 'visible';
     env.appliedSettings = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: 48000 };
+    env.trackLabel = '';
     env.gumConstraints = [];
     env.visibilityListeners = [];
 }
@@ -409,6 +413,14 @@ await test('what the device actually applied is recorded, not what was asked', a
         'a browser that will not say must not be shown as "off"');
     assert.equal(mic.appliedAudioSettings.sampleRate, 44100);
 
+    await mic.stopContinuous();
+});
+
+await test('the input device\'s name is recorded, so a Bluetooth takeover can be shown', async () => {
+    const { mic } = await loadMic();
+    env.trackLabel = 'AirPods Pro';
+    await mic.startContinuous(10);
+    assert.equal(mic.appliedAudioSettings.label, 'AirPods Pro');
     await mic.stopContinuous();
 });
 

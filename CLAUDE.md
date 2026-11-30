@@ -5017,6 +5017,18 @@ installed iPhone app there is no console to check without a Mac and a cable.
 **What iOS actually applies here is still unmeasured**; that readout is how to
 find out on the device that matters.
 
+**Which microphone is in use is shown there too** (November 2026). A
+connected Bluetooth headset can take over as the input, and on iOS that puts
+the phone on the hands-free profile: narrowband audio with the headset's own
+voice processing, which detection does badly on. Nothing else on screen said
+so. `appliedAudioSettings.label` records `track.label` ("iPhone Microphone",
+"AirPods Pro"), and `js/micInput.mjs` calls it Bluetooth when the name looks
+like a headset OR the rate is ≤ 16 kHz (the hands-free rate, which catches a
+headset with an unrecognisable name). Settings then says to disconnect it.
+Choosing the input from the app (`deviceId`) is not built: whether iOS honours
+it while a headset is connected is unknown. ⚠️ The label wording on iOS and
+the rate a headset reports are not yet checked on a device.
+
 Things that are easy to get wrong here, and how they're handled:
 
 - **Never re-acquire while backgrounded.** It would fail, or snatch the mic back
