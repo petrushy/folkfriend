@@ -640,6 +640,29 @@ html[data-theme="warm"] .theme--light.v-text-field--solo > .v-input__control > .
 html[data-theme="warm"] .theme--light.v-divider {
     border-color: var(--ff-border) !important;
 }
+/* Snackbars (the "new version — Reload" banner, sync errors…) are always
+   a dark v-sheet in Vuetify, so the surface rule above caught them too:
+   white-on-white in Light, and the page's own ground in Dim and Dark. A
+   snackbar must stand out from the page, so it is inverted against it:
+   Vuetify's dark grey on the light themes, the theme's text colour as its
+   ground on the dark ones. */
+.v-snack__wrapper.theme--dark.v-sheet {
+    background-color: #333333 !important;
+    color: #ffffff;
+}
+html[data-theme="dim"] .v-snack__wrapper.theme--dark.v-sheet,
+html[data-theme="dark"] .v-snack__wrapper.theme--dark.v-sheet {
+    background-color: var(--ff-text) !important;
+    color: var(--ff-bg);
+}
+.v-snack__wrapper .v-snack__content,
+.v-snack__wrapper .v-snack__action .v-btn,
+.v-snack__wrapper .v-icon {
+    color: inherit !important;
+}
+.v-snack__wrapper .v-snack__action .v-btn {
+    font-weight: 700;
+}
 .MainLogoWrap {
     position: relative;
     height: 90%;
