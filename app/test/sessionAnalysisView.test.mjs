@@ -1644,6 +1644,26 @@ await test('a row shows the sets that already hold ANY setting of its tune', asy
     assert.deepEqual(vm.setsForRow(vm.activeDetections[1]), []);
 });
 
+await test('a set holding the whole run is named on the run header, not on each row', async () => {
+    const { vm, settle, store } = await mountView({ indexLoaded: true });
+    await settle();
+    const e = id => ({ result: { settingID: 's' + id, setting: { tune_id: id } } });
+    store.__tuneSets.push({ id: 'r10', name: 'Reels 10', entries: [e(1), e(2)] });
+    store.__tuneSets.push({ id: 'k', name: 'Kesh sets', entries: [e(1)] });
+    await vm.loadTuneSets();
+    store.__liveSessions.push(pausedEvening());
+    await vm.refreshPastSessions();
+    vm.selectSession('eve');
+    const [first, second] = vm.detectionRuns;
+    assert.deepEqual(first.commonSets, [{ id: 'r10', name: 'Reels 10' }]);
+    assert.deepEqual(second.commonSets, []);
+    assert.equal(first.number, null, 'a saved run is called by its set name, not a number');
+    assert.equal(second.number, 1, 'so the unnamed runs are numbered without a gap');
+    assert.deepEqual(vm.setsForRow(first.rows[0], first), [{ id: 'k', name: 'Kesh sets' }],
+        'the row keeps only the sets the header does not name');
+    assert.deepEqual(vm.setsForRow(first.rows[1], first), []);
+});
+
 await rm(tmpDir, { recursive: true, force: true });
 
 console.log(`\n${passed} passed, ${failed} failed`);

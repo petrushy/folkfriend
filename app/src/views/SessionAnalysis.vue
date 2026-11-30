@@ -687,8 +687,26 @@
                                             :aria-label="'Select set ' + run.number + ' for a set'"
                                             @input="toggleRunSelected(run)"
                                         />
-                                        <span class="caption font-weight-medium">Set {{ run.number }} · {{ run.rows.length }} tunes</span>
+                                        <!-- A run already saved as a set is called
+                                             by that set's name(s), not a number. -->
+                                        <template v-if="run.commonSets.length">
+                                            <v-chip
+                                                v-for="set in run.commonSets"
+                                                :key="set.id"
+                                                small
+                                                outlined
+                                                :title="'Saved as the set ' + set.name"
+                                                :to="{ name: 'sets', query: { setID: set.id } }"
+                                            >
+                                                {{ set.name }}
+                                            </v-chip>
+                                            <span class="caption font-weight-medium">· {{ run.rows.length }} tunes</span>
+                                        </template>
+                                        <span v-else class="caption font-weight-medium">Set {{ run.number }} · {{ run.rows.length }} tunes</span>
+                                        <!-- Hidden once saved: saving again would
+                                             only make a second copy of the set. -->
                                         <v-btn
+                                            v-if="!run.commonSets.length"
                                             x-small
                                             text
                                             color="primary"
@@ -753,14 +771,14 @@
                                         or: {{ rivalOptionFor(detection).title }}
                                     </button>
                                     <div
-                                        v-if="setsForRow(detection).length"
+                                        v-if="setsForRow(detection, run).length"
                                         class="d-flex flex-wrap align-center mt-1"
                                         style="gap: 4px;"
                                         aria-label="Sets that already contain this tune"
                                     >
                                         <span class="caption text--secondary">In sets:</span>
                                         <v-chip
-                                            v-for="set in setsForRow(detection)"
+                                            v-for="set in setsForRow(detection, run)"
                                             :key="set.id"
                                             x-small
                                             outlined
@@ -944,7 +962,7 @@ import { listManifests, playbackReadManifest, reclaimOrphans } from '@/services/
 import { openLiveView } from '@/services/liveView.js';
 import { saveImportedSession } from '@/services/sessionImport.js';
 import { groupIntoRuns, selectionKey, setNameFromSession } from '@/js/sessionSets.mjs';
-import { indexSetsByTune } from '@/js/setMembership.mjs';
+import { indexSetsByTune, setsCommonToTunes } from '@/js/setMembership.mjs';
 import {
     defaultImportStart, fromDateTimeLocal, nameFromFileName, toDateTimeLocal,
 } from '@/js/sessionImport.mjs';
@@ -1178,8 +1196,11 @@ export default {
             let number = 0;
             return groupIntoRuns(rows, { windowSeconds }).map(run => {
                 const runRows = rows.slice(run.start, run.end + 1);
-                return { key: selectionKey(runRows[0]), rows: runRows,
-                         number: runRows.length > 1 ? ++number : null };
+                const commonSets = setsCommonToTunes(this.setsByTune,
+                    runRows.map(r => r.selectedTuneId || r.tuneId));
+                // Only unnamed runs are numbered, so the numbers have no gaps.
+                return { key: selectionKey(runRows[0]), rows: runRows, commonSets,
+                         number: runRows.length > 1 && !commonSets.length ? ++number : null };
             });
         },
         selectableRows() { return this.activeDetections.filter(this.canUseInSet); },
@@ -2503,9 +2524,12 @@ export default {
             const rest = this.selectedRowKeys.filter(k => !keys.includes(k));
             this.selectedRowKeys = this.runSelectionState(run) === 'all' ? rest : [...rest, ...keys];
         },
-        setsForRow(row) {
+        // A row's sets, less those its run's header already names.
+        setsForRow(row, run) {
             const tuneID = row.selectedTuneId || row.tuneId;
-            return (tuneID && this.setsByTune[String(tuneID)]) || [];
+            const sets = (tuneID && this.setsByTune[String(tuneID)]) || [];
+            const shown = run && run.commonSets ? run.commonSets : [];
+            return shown.length ? sets.filter(set => !shown.some(s => s.id === set.id)) : sets;
         },
         async loadTuneSets() {
             try { this.tuneSets = await store.getTuneSets(); }

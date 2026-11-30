@@ -35,3 +35,13 @@ export function indexSetsByTune(sets) {
     }
     return result;
 }
+
+// The sets holding EVERY tune of a run (a set the session played), from an
+// indexSetsByTune index, in the first tune's order. A run of one tune has no
+// common sets: a single tune in a set says nothing about the run. The session
+// table shows these once on the run's header instead of on every row.
+export function setsCommonToTunes(byTune, tuneIDs) {
+    if (!tuneIDs || tuneIDs.length < 2 || tuneIDs.some(id => id == null)) return [];
+    const lists = tuneIDs.map(id => byTune[String(id)] || []);
+    return lists[0].filter(set => lists.every(list => list.some(s => s.id === set.id)));
+}
