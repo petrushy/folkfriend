@@ -20,12 +20,10 @@
 
 <script>
 import micService from '@/services/mic.js';
+import { meterReading, ledBand } from '@/js/volumeMeter.mjs';
 
-// LED meter polled at ~1s. RMS is mapped to LED count via a dB scale so the
-// indicator behaves naturally across quiet field recording and louder sources.
-// -50 dB → 0 LEDs, -5 dB → 8 LEDs.
-const DB_FLOOR = -50;
-const DB_CEIL = -5;
+// LED meter polled at ~1s. The RMS is mapped to LEDs on a dB scale; the scale,
+// and why its floor is where it is, is in js/volumeMeter.mjs.
 
 // Peak amplitude at which the input is at or within a hair of full scale.
 // -0.1 dBFS: below this a sample is simply loud, at it the converter has
@@ -49,7 +47,7 @@ export default {
         label: { type: Boolean, default: true },
     },
     data() {
-        return { ledCount: 0, clipHold: 0 };
+        return { ledCount: 0, faint: false, clipHold: 0 };
     },
     watch: {
         active(val) {
@@ -59,7 +57,8 @@ export default {
     },
     computed: {
         ariaLabel() {
-            return `Microphone input level, ${this.ledCount} of 8` +
+            const level = this.faint ? 'very quiet' : `${this.ledCount} of 8`;
+            return `Microphone input level, ${level}` +
                 (this.clipping ? ', clipping' : '');
         },
         clipping() { return this.clipHold > 0; },
@@ -85,6 +84,7 @@ export default {
                 this._timer = null;
             }
             this.ledCount = 0;
+            this.faint = false;
             this.clipHold = 0;
         },
         _tick() {
@@ -95,21 +95,16 @@ export default {
             const peak = micService.getPeakLevel ? micService.getPeakLevel() : 0;
             if (peak >= CLIP_PEAK) this.clipHold = CLIP_HOLD_TICKS;
             else if (this.clipHold > 0) this.clipHold--;
-            if (rms <= 0) {
-                this.ledCount = 0;
-                return;
-            }
-            const db = 20 * Math.log10(rms);
-            const fraction = (db - DB_FLOOR) / (DB_CEIL - DB_FLOOR);
-            const n = Math.round(fraction * 8);
-            this.ledCount = Math.max(0, Math.min(8, n));
+            const { lit, faint } = meterReading(rms);
+            this.ledCount = lit;
+            this.faint = faint;
         },
         ledClass(i) {
-            const lit = i <= this.ledCount;
-            if (!lit) return 'led--off';
-            if (i <= 4) return 'led--low';
-            if (i <= 6) return 'led--mid';
-            return 'led--high';
+            if (i <= this.ledCount) return `led--${ledBand(i)}`;
+            // Something is arriving, just below the bottom of the scale: show
+            // that, so "quiet" does not look the same as "dead".
+            if (i === 1 && this.faint) return 'led--faint';
+            return 'led--off';
         },
     },
 };
@@ -145,6 +140,7 @@ export default {
 }
 .led--off { background: var(--ff-border, #e0e0e0); }
 .led--low { background: #4caf50; }
+.led--faint { background: rgba(76, 175, 80, 0.35); }
 .led--mid { background: #ffc107; }
 .led--high { background: #f44336; }
 </style>
