@@ -134,6 +134,8 @@ export function subscribeFavourites(uid, { applyRemote, seed, retry }) {
     favSync.listenerError = null;
     favSync.serverSeen = false;
     emitFavSync();
+    favSync.listeningSince = Date.now();
+    startAutoReconnect();
 
     // includeMetadataChanges is REQUIRED. With the offline cache warm, the
     // server's answer usually changes no document — it only flips
@@ -159,6 +161,7 @@ export function subscribeFavourites(uid, { applyRemote, seed, retry }) {
             const local = change.doc.metadata && change.doc.metadata.hasPendingWrites;
             if (fromServer && !local && confirmFavourite(data.id, data.updatedAt)) confirmed = true;
         }
+        if (fromServer) noteServerContact();
         if (fromServer && (!favSync.serverSeen || confirmed)) {
             favSync.serverSeen = true;
             favSync.confirmedAt = Date.now();
@@ -203,6 +206,7 @@ export function subscribeFavourites(uid, { applyRemote, seed, retry }) {
         if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('online', onOnline);
         favSync.listening = false;
         emitFavSync();
+        stopAutoReconnectIfIdle();
     };
 }
 
@@ -217,7 +221,8 @@ export async function pushFavouriteRecords(uid, docs) {
         const id = String(d.id);
         const prev = favSync.pending.get(id);
         if (!prev || (Number(d.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
-            favSync.pending.set(id, { updatedAt: Number(d.updatedAt) || 0, deleted: Boolean(d.deleted) });
+            favSync.pending.set(id, { updatedAt: Number(d.updatedAt) || 0, deleted: Boolean(d.deleted),
+                since: (prev && prev.since) || Date.now() });
         }
     }
     emitFavSync();
@@ -232,6 +237,7 @@ export async function pushFavouriteRecords(uid, docs) {
             for (const d of slice) confirmFavourite(d.id, d.updatedAt);
             favSync.lastError = null;
             favSync.confirmedAt = Date.now();
+            noteServerContact();
         } catch (e) {
             console.error('[folkfriend sync] could not push favourites:', e && e.code, e);
             favSync.lastError = (e && e.code) || (e && e.message) || 'unknown';
@@ -291,6 +297,7 @@ const recSync = {
     listenerErrors: new Map(), // name -> code
     listening: new Set(),      // names with a live listener
     serverSeen: new Set(),     // names that have had a server snapshot this session
+    listeningSince: new Map(), // name -> when its listener was attached
     confirmedAt: 0,
 };
 const recLocal = new Map();    // name -> getLocal, for retry
@@ -335,7 +342,11 @@ function markRecordPending(name, id, updatedAt, deleted) {
     // A newer write replaces an older pending one, and a delete always
     // replaces an upsert (it is the later act); an older one never lowers it.
     if (!prev || deleted || stamp >= (Number(prev.updatedAt) || 0)) {
-        recSync.pending.set(key, { name, id: String(id), updatedAt: stamp, deleted: Boolean(deleted) });
+        // `since` is when this record started waiting, kept across newer
+        // writes of it: a record saved every minute is still waiting since
+        // the first unacknowledged save.
+        const since = (prev && prev.since) || Date.now();
+        recSync.pending.set(key, { name, id: String(id), updatedAt: stamp, deleted: Boolean(deleted), since });
     }
 }
 
@@ -355,9 +366,118 @@ export function __resetRecordsSyncState() {
     recSync.listenerErrors.clear();
     recSync.listening.clear();
     recSync.serverSeen.clear();
+    recSync.listeningSince.clear();
     recLocal.clear();
     recUid.clear();
     Object.assign(recSync, { lastError: null, confirmedAt: 0 });
+}
+
+// ---- Reconnecting by itself ---------------------------------------------
+//
+// Reconnect fixes a stalled connection, but only if someone notices the status
+// line — and the place this matters is a pub, mid-session, on poor signal.
+// So the app reconnects on its own, under rules chosen so that a poor or
+// absent network costs nothing and is never made worse:
+//
+//   • Only while WAITING on the account: writes not yet confirmed, or a
+//     listener the server has not answered since it was attached. A quiet
+//     connection with nothing outstanding is healthy, however long it has
+//     been silent — snapshots only arrive when something changes.
+//   • Only after STALL_MS with no word from the server, then backing off
+//     (doubling to MAX_BACKOFF_MS: 1, 2, 4, then every 5 minutes), reset the
+//     moment the server answers. A slow network gets one restart every few
+//     minutes at most, never a storm.
+//   • Never while offline (nothing to reconnect to) or hidden (iOS suspends
+//     the page; the foreground return is checked instead).
+//   • Fire and forget. Nothing anywhere waits for it, and capture, saving and
+//     everything the app shows run from this device's own storage regardless.
+const STALL_MS = 60_000;
+// Five minutes at most between attempts. A restart only reopens the
+// connection, so it is cheap even on bad signal, and waiting longer on a
+// connection that has silently died is the failure this exists to prevent.
+const MAX_BACKOFF_MS = 5 * 60_000;
+const CHECK_INTERVAL_MS = 30_000;
+const autoSync = {
+    timer: null,
+    startedAt: 0,      // first listener attached this session
+    lastServerAt: 0,   // last acknowledgement or server snapshot
+    lastAttemptAt: 0,
+    backoffMs: STALL_MS,
+    attempts: 0,
+};
+
+function noteServerContact(now = Date.now()) {
+    autoSync.lastServerAt = now;
+    autoSync.backoffMs = STALL_MS;
+}
+
+// When the app started waiting on the account, or null if it is not.
+function waitingSince() {
+    const times = [];
+    for (const entry of recSync.pending.values()) times.push(Number(entry.since) || autoSync.startedAt);
+    for (const entry of favSync.pending.values()) times.push(Number(entry.since) || autoSync.startedAt);
+    for (const name of recSync.listening) {
+        if (!recSync.serverSeen.has(name)) times.push(recSync.listeningSince.get(name) || autoSync.startedAt);
+    }
+    if (favSync.listening && !favSync.serverSeen) times.push(favSync.listeningSince || autoSync.startedAt);
+    return times.length ? Math.min(...times) : null;
+}
+
+function online() {
+    return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
+function visible() {
+    return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+}
+
+// One look, at `now`. Returns whether it reconnected. Exported for tests.
+export function checkAutoReconnect(now = Date.now()) {
+    if (!online() || !visible()) return false;
+    const since = waitingSince();
+    if (since == null) return false;
+    // Measured from the latest of: when the wait began, when the listeners
+    // were attached (a fresh launch is not a stall), the last word from the
+    // server, and the last attempt.
+    const quietSince = Math.max(since, autoSync.startedAt, autoSync.lastServerAt, autoSync.lastAttemptAt);
+    if (now - quietSince < autoSync.backoffMs) return false;
+    autoSync.lastAttemptAt = now;
+    autoSync.backoffMs = Math.min(autoSync.backoffMs * 2, MAX_BACKOFF_MS);
+    autoSync.attempts++;
+    console.info(`[folkfriend sync] no word from the account for ${Math.round((now - quietSince) / 1000)} s; reconnecting`);
+    reconnectSync().catch(e => console.warn('[folkfriend sync] automatic reconnect failed:', e && e.message));
+    return true;
+}
+
+const onWake = () => checkAutoReconnect();
+
+function startAutoReconnect() {
+    if (!autoSync.startedAt) autoSync.startedAt = Date.now();
+    if (autoSync.timer || typeof setInterval === 'undefined') return;
+    autoSync.timer = setInterval(onWake, CHECK_INTERVAL_MS);
+    // Never what keeps a process (a test runner) alive.
+    if (autoSync.timer && autoSync.timer.unref) autoSync.timer.unref();
+    if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', onWake);
+    if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', onWake);
+}
+
+function stopAutoReconnectIfIdle() {
+    if (recSync.listening.size || favSync.listening) return;
+    if (autoSync.timer) clearInterval(autoSync.timer);
+    autoSync.timer = null;
+    if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('online', onWake);
+    if (typeof document !== 'undefined' && document.removeEventListener) document.removeEventListener('visibilitychange', onWake);
+    Object.assign(autoSync, { startedAt: 0, lastServerAt: 0, lastAttemptAt: 0, backoffMs: STALL_MS });
+}
+
+export function getAutoReconnectState() {
+    return { ...autoSync, timer: undefined };
+}
+
+// For tests.
+export function __resetAutoReconnect() {
+    if (autoSync.timer) clearInterval(autoSync.timer);
+    Object.assign(autoSync, { timer: null, startedAt: 0, lastServerAt: 0, lastAttemptAt: 0, backoffMs: STALL_MS, attempts: 0 });
 }
 
 // Restarts the connection to Firestore without signing out. A stalled stream
@@ -390,7 +510,11 @@ export async function retryRecords() {
         const getLocal = recLocal.get(name);
         if (!uid || !getLocal) continue;
         const deletes = entries.filter(e => e.deleted).map(e => e.id);
-        if (deletes.length) await deleteRecords(uid, name, deletes);
+        // Not awaited, here or below: a write resolves only when the server
+        // acknowledges it, and on a poor connection that is minutes — the
+        // Reconnect button would spin for all of them. The writes are queued
+        // by the SDK the moment they are made; the status line follows them.
+        if (deletes.length) deleteRecords(uid, name, deletes);
         const upserts = entries.filter(e => !e.deleted);
         if (!upserts.length) continue;
         let local;
@@ -402,7 +526,7 @@ export async function retryRecords() {
             if (record) records.push(record);
             else if (byID.size) recSync.pending.delete(pendingKey(name, e.id));
         }
-        if (records.length) await pushRecords(uid, name, records);
+        if (records.length) pushRecords(uid, name, records);
     }
     emitRecordSync();
 }
@@ -455,7 +579,9 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
     recSync.serverSeen.delete(name);
     recLocal.set(name, getLocal);
     recUid.set(name, uid);
+    recSync.listeningSince.set(name, Date.now());
     emitRecordSync();
+    startAutoReconnect();
 
     // includeMetadataChanges: see subscribeFavourites — without it a warm
     // cache means the server snapshot is never delivered and the seed never runs.
@@ -506,7 +632,11 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
                     ? !remote.has(String(r.id)) || stamp(r) > stamp(remote.get(String(r.id))) ||
                         (stamp(r) === stamp(remote.get(String(r.id))) && canonicalRecord(r) > canonicalRecord(remote.get(String(r.id))))
                     : !remoteIDs.has(String(r.id))));
-                if (missing.length) await pushRecords(uid, name, missing);
+                // Not awaited: this runs inside the chain that applies every
+                // later snapshot, and a write's promise waits for the SERVER.
+                // On a poor connection that held back changes arriving from the
+                // other device behind an upload that had not been acknowledged.
+                if (missing.length) pushRecords(uid, name, missing);
             }
         }).catch(e => reportSyncProblem(`merge:${name}`, `Could not sync ${name}: ${e.message}`));
     }, err => {
@@ -524,7 +654,9 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
         recSync.serverSeen.delete(name);
         recLocal.delete(name);
         recUid.delete(name);
+        recSync.listeningSince.delete(name);
         emitRecordSync();
+        stopAutoReconnectIfIdle();
     };
 }
 
@@ -534,6 +666,7 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
 // document still carrying this device's pending writes is our own echo and
 // confirms nothing.
 function confirmFromServerSnapshot(name, snap) {
+    noteServerContact();
     const firstServer = !recSync.serverSeen.has(name);
     recSync.serverSeen.add(name);
     const docs = new Map(snap.docs.map(d => [String(d.id), d]));
@@ -562,6 +695,7 @@ export function pushRecord(uid, name, record) {
     return setDoc(recordRef(uid, name, record.id), toPlain(record)).then(() => {
         confirmRecord(name, record.id, { updatedAt: record.updatedAt });
         recSync.lastError = null;
+        noteServerContact();
         recSync.confirmedAt = Date.now();
         emitRecordSync();
     }, e => {
@@ -590,6 +724,7 @@ export async function pushRecords(uid, name, records) {
         await batch.commit().then(() => {
             for (const record of slice) confirmRecord(name, record.id, { updatedAt: record.updatedAt });
             recSync.lastError = null;
+            noteServerContact();
             recSync.confirmedAt = Date.now();
         }, e => {
             console.error(`[folkfriend sync] could not push a batch of ${name}:`, e && e.code, e);
@@ -611,6 +746,7 @@ export function deleteRecord(uid, name, id) {
     return deleteDoc(recordRef(uid, name, id)).then(() => {
         confirmRecord(name, id, { deleted: true });
         recSync.lastError = null;
+        noteServerContact();
         recSync.confirmedAt = Date.now();
         emitRecordSync();
     }, e => {
@@ -635,6 +771,7 @@ export async function deleteRecords(uid, name, ids) {
         await batch.commit().then(() => {
             for (const id of slice) confirmRecord(name, id, { deleted: true });
             recSync.lastError = null;
+            noteServerContact();
             recSync.confirmedAt = Date.now();
         }, e => {
             console.error(`[folkfriend sync] could not delete a batch of ${name}:`, e && e.code, e);

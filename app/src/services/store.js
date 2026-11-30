@@ -681,7 +681,9 @@ class Store {
             // than useless.
             else forgetPendingFavourite(id);
         }
-        await pushFavouriteRecords(this.currentUser.uid, docs);
+        // Not awaited: a write waits for the SERVER, and on poor signal the
+        // Retry button would spin for minutes. The status line follows it.
+        pushFavouriteRecords(this.currentUser.uid, docs);
         return docs.length;
     }
 

@@ -3762,6 +3762,26 @@ claim all is well. Deletes are tracked and reported too; they used to end in
 anything refused, read from this device's copy via the collection's `getLocal`).
 A retry never clears a pending session because a lenient read returned `[]`.
 
+**It reconnects by itself, and a poor network never blocks anything**
+(November 2026). Sessions happen where signal is bad, so the rule is: no
+network or a bad one must not affect any function. `sync.js` reconnects on its
+own (`checkAutoReconnect`, a 30 s check plus the `online` and
+`visibilitychange` events) only while WAITING on the account (unconfirmed
+writes, or a listener the server has not answered) and only after a minute
+with no word from the server, backing off 1 → 2 → 4 → then every 5 minutes,
+reset by any server contact. Never offline, never while hidden, never in the
+first minute after the listeners attach (a launch carrying yesterday's
+unsynced changes is not a stall). A quiet connection with nothing outstanding
+is left alone however long it is silent.
+
+Nothing awaits a server acknowledgement any more, because on poor signal
+that is minutes: the seed's upload used to be awaited inside the chain that
+applies snapshots (holding back changes from the other device), and Reconnect
+and Retry awaited the re-sent writes (spinning). The status lines follow the
+writes instead. The test fake's batch commits are held by `__holdWrites()` like
+single writes; before that, the "upload does not hold back snapshots" test
+could not fail.
+
 **Sessions merge by version, not by arrival** (November 2026). Every
 incoming session used to replace the local copy, older or not, and the seed
 only pushed sessions the account lacked entirely. So edits made while sync had
