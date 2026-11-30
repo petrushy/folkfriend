@@ -409,6 +409,10 @@ class MicService {
                 autoGainControl: settings.autoGainControl,
                 sampleRate: settings.sampleRate,
                 channelCount: settings.channelCount,
+                // Which input this is ("iPhone Microphone", "AirPods Pro"),
+                // so Settings can say when a Bluetooth headset has taken
+                // over. Empty when the browser will not say.
+                label: typeof track.label === 'string' ? track.label : '',
             };
             console.debug('Microphone audio processing applied:', this.appliedAudioSettings);
         } catch (e) {

@@ -105,6 +105,21 @@
             <!-- Asking for a constraint and getting it are different things,
                  and on an installed iPhone app there is no console to check
                  without a Mac and a cable. -->
+            <!-- A connected Bluetooth headset can take over as the input, and
+                 on iOS that means narrowband hands-free audio that detection
+                 does badly on, with nothing else on screen saying so. -->
+            <p v-if="appliedAudioSettings" class="caption text--secondary mb-1 pl-2">
+                <strong>Microphone in use:</strong>
+                {{ micInput.name || 'not reported by this browser' }}.
+                <span v-if="micInput.bluetooth" class="micInputWarning">
+                    This looks like a Bluetooth headset
+                    <span v-if="micInput.narrowband">
+                        in hands-free mode ({{ appliedAudioSettings.sampleRate }} Hz)
+                    </span>
+                    — detection works much better with the phone's own microphone.
+                    Disconnect the headset (or turn Bluetooth off) and listen again.
+                </span>
+            </p>
             <p class="caption text--secondary mb-0 pl-2">
                 <strong>Audio processing actually applied:</strong>
                 <span v-if="!appliedAudioSettings">
@@ -1049,6 +1064,7 @@ import { THEMES, THEME_LABELS, THEME_DESCRIPTIONS } from '@/js/theme.mjs';
 import { applyTheme } from '@/services/theme.js';
 import store, { KNOWN_DATASETS } from '@/services/store.js';
 import { datasetDisplayName, DATASET_DESCRIPTIONS } from '@/js/source.mjs';
+import { describeMicInput } from '@/js/micInput.mjs';
 import ffBackend from '@/services/backend.js';
 import geoService from '@/services/geo.js';
 import micService from '@/services/mic.js';
@@ -1215,6 +1231,9 @@ export default {
         clearAiDialog: false,
     }),
     computed: {
+        micInput() {
+            return describeMicInput(this.appliedAudioSettings);
+        },
         favouritesSync() {
             const options = { total: this.favouriteCount, online: this.onlineNow };
             return describeFavouriteSync(this.favouritesSyncState, options);
@@ -1988,6 +2007,10 @@ export default {
 </script>
 
 <style scoped>
+.micInputWarning {
+    display: block;
+    color: var(--v-warning-base, #e65100);
+}
 .themeChoice :deep(.v-radio) {
     margin-bottom: 12px;
     align-items: flex-start;
