@@ -1256,8 +1256,13 @@ results, all through the one `AddToSessionDialog` (`showAddToSession`).
   `https://folkfriend-petrush-fork.web.app` (verified by decoding it with
   macOS CoreImage; the old one encoded http://folkfriend.app).
 - **A favourite can carry the user's own name** (`FavouriteItem.customName`,
-  `store.setFavouriteCustomName`), set on the Tune page ("Your name for this
-  tune…" in a starred setting's menu), where it becomes the title with the
+  `store.setFavouriteCustomName`), set on the Tune page from the pencil
+  beside the title (also still "Your name for this tune…" in a starred
+  setting's sets menu, which is where nobody found it). The pencil renames
+  the setting whose name is shown, else a starred one, else the opened one,
+  which saving a name stars, since the name lives on the favourite
+  (`renameTarget` — a COMPUTED; as a method it handed the dialog a function,
+  `tuneRename.test.mjs`). It becomes the title with the
   database name first among the aliases. It syncs per favourite like
   `tempo`; the database name stays in `result.displayName`, shown in
   Favourites as "(also …)" on the title line. Favourites sorts by and filters

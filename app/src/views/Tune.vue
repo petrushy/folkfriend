@@ -1,7 +1,21 @@
 <template>
     <v-container v-if="name" class="viewContainerWrapper">
-        <h1 class="my-2">
+        <h1 class="my-2 tuneTitle">
             {{ tuneCustomName || name }}
+            <!-- Your own name for the tune. It used to be reachable only from
+                 the bottom of a starred setting's sets menu, where nobody
+                 looked for it. -->
+            <v-btn
+                v-if="renameTarget"
+                icon
+                small
+                class="renameButton ml-1"
+                title="Your name for this tune"
+                aria-label="Your name for this tune"
+                @click="openRename(renameTarget)"
+            >
+                <v-icon small color="grey darken-1">{{ icons.pencil }}</v-icon>
+            </v-btn>
         </h1>
 
         <!-- The alternative names are OUTLINED chips on a row of their own:
@@ -77,6 +91,10 @@
                     <p class="caption text--secondary mb-2">
                         Database name: {{ name }}. It stays as the alternative, and searching and
                         session plans know the tune by both.
+                    </p>
+                    <p v-if="renameDialog.willStar" class="caption text--secondary mb-2">
+                        Your name is kept with your favourites, so saving one also stars
+                        {{ renameDialog.settingLabel }}.
                     </p>
                     <v-text-field
                         v-model="renameDialog.value"
@@ -374,6 +392,7 @@ import {
     mdiPlay,
     mdiPause,
     mdiCrosshairsGps,
+    mdiPencilOutline,
     mdiPlaylistMusic,
     mdiPlaylistPlus,
 } from '@mdi/js';
@@ -459,7 +478,7 @@ export default {
             favouritedSettings: {},
             // settingID -> the user's own name for that favourite.
             customNames: {},
-            renameDialog: { open: false, settingID: null, value: '', saving: false },
+            renameDialog: { open: false, settingID: null, value: '', saving: false, setting: null, willStar: false, settingLabel: '' },
             // setting_id -> semitones. Saved with the favourite (and so synced);
             // for a tune that is not starred it is simply this visit's choice.
             transposeBySetting: {},
@@ -497,6 +516,7 @@ export default {
                 play: mdiPlay,
                 pause: mdiPause,
                 follow: mdiCrosshairsGps,
+                pencil: mdiPencilOutline,
             },
         };
     },
@@ -508,6 +528,21 @@ export default {
             if (wanted) return wanted;
             const any = this.settings.find(s => this.customNames[String(s.setting_id)]);
             return any ? this.customNames[String(any.setting_id)] : '';
+        },
+        // The setting the title's pencil renames. The name lives on a starred
+        // setting, so: the one whose name is shown; else the one opened, if
+        // starred; else any starred one; else the one opened (or the first),
+        // which saving a name will star.
+        renameTarget() {
+            if (!this.settings.length) return null;
+            const byID = id => this.settings.find(s => String(s.setting_id) === String(id));
+            const named = (this.settingID && this.customNames[String(this.settingID)] && byID(this.settingID)) ||
+                this.settings.find(s => this.customNames[String(s.setting_id)]);
+            if (named) return named;
+            const opened = this.settingID ? byID(this.settingID) : null;
+            if (opened && this.favouritedSettings[opened.setting_id]) return opened;
+            const starred = this.settings.find(s => this.favouritedSettings[s.setting_id]);
+            return starred || opened || this.settings[0];
         },
         setMemberships() { return indexSetsBySetting(this.tuneSets); },
         instrumentItems() {
@@ -718,13 +753,23 @@ export default {
             this.renameDialog = {
                 open: true, settingID: settingData.setting_id, saving: false,
                 value: this.customNames[String(settingData.setting_id)] || '',
+                setting: settingData,
+                willStar: !this.favouritedSettings[settingData.setting_id],
+                settingLabel: `the ${settingData.dance} in ${String(settingData.mode || '').slice(0, 4)}`,
             };
         },
         async saveRename() {
             if (this.renameDialog.saving) return;
             this.renameDialog.saving = true;
             try {
-                await store.setFavouriteCustomName(this.renameDialog.settingID, this.renameDialog.value || '');
+                const value = String(this.renameDialog.value || '').trim();
+                if (!this.favouritedSettings[this.renameDialog.settingID]) {
+                    // Nothing to clear on a setting that is not starred, and
+                    // a name needs the favourite to live on: star it first.
+                    if (!value) { this.renameDialog.open = false; return; }
+                    await this._star(this.renameDialog.setting);
+                }
+                await store.setFavouriteCustomName(this.renameDialog.settingID, value);
                 this.renameDialog.open = false;
                 await this.loadCustomNames();
             } finally {
@@ -1083,18 +1128,24 @@ export default {
                 this.$set(this.favouritedSettings, sid, false);
                 this.$set(this.settingTags, sid, []);
             } else {
-                const pending = this.transposeFor(settingData);
-                store.addFavourite({
-                    settingID: sid,
-                    setting: settingData,
-                    displayName: this.displayName,
-                }).then(() => {
-                    // Keep a transposition chosen before starring.
-                    if (pending) store.setFavouriteTranspose(sid, pending);
-                });
-                this.$set(this.favouritedSettings, sid, true);
-                store.getTagsForSetting(sid).then(tags => this.$set(this.settingTags, sid, tags));
+                this._star(settingData);
             }
+        },
+        // Resolves once the favourite is stored, for a caller (the rename)
+        // that must write to it next.
+        _star(settingData) {
+            const sid = settingData.setting_id;
+            const pending = this.transposeFor(settingData);
+            this.$set(this.favouritedSettings, sid, true);
+            store.getTagsForSetting(sid).then(tags => this.$set(this.settingTags, sid, tags));
+            return store.addFavourite({
+                settingID: sid,
+                setting: settingData,
+                displayName: this.displayName,
+            }).then(() => {
+                // Keep a transposition chosen before starring.
+                if (pending) store.setFavouriteTranspose(sid, pending);
+            });
         },
         scoreAdjusted(settingData) {
             return this.transposeFor(settingData) !== 0 || this.instrumentShift !== 0;
