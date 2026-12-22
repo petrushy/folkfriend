@@ -236,6 +236,29 @@
                 <v-icon>{{ transportIcons.next }}</v-icon>
             </v-btn>
             <span class="footerClock">{{ formatSecondsAsDuration(recordingSeconds) }}</span>
+            <div v-if="recordingSpeed" class="recordingSpeed">
+                <v-btn
+                    text
+                    small
+                    class="px-1 recordingSpeedLabel"
+                    :aria-label="`Playback speed ${recordingSpeed.percent}%. Reset to normal speed`"
+                    :disabled="recordingSpeed.percent === 100"
+                    @click="transport('speed', 100)"
+                >
+                    Speed {{ recordingSpeed.percent }}%
+                </v-btn>
+                <v-slider
+                    :key="recordingSpeed.key"
+                    :value="recordingSpeed.percent"
+                    :min="recordingSpeed.min"
+                    :max="recordingSpeed.max"
+                    :step="recordingSpeed.step"
+                    dense
+                    hide-details
+                    aria-label="Playback speed"
+                    @input="transport('speed', $event)"
+                />
+            </div>
             <v-btn
                 v-if="!recording.playing"
                 small
@@ -325,6 +348,11 @@ export default {
         recordingSeconds: {
             type: Number,
             default: 0,
+        },
+        // { percent, min, max, step, key }: the player's speed control.
+        recordingSpeed: {
+            type: Object,
+            default: null,
         },
         micStarting: {
             type: Boolean,
@@ -1178,6 +1206,21 @@ export default {
     padding: 6px max(12px, env(safe-area-inset-right, 12px)) max(6px, env(safe-area-inset-bottom, 6px)) max(12px, env(safe-area-inset-left, 12px));
     border-top: 1px solid var(--ff-border, rgba(0, 0, 0, 0.08));
     background: var(--ff-overlay, rgba(255, 255, 255, 0.92));
+}
+
+.recordingSpeed {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 260px;
+    max-width: 360px;
+}
+
+/* Fixed, so the slider does not shift as the number changes width. */
+.recordingSpeedLabel {
+    min-width: 96px !important;
+    text-transform: none;
+    letter-spacing: normal;
 }
 
 .listenBtn {

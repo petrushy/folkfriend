@@ -133,7 +133,20 @@ try {
     assert.ok(!(await overlayText()).includes('Listen with microphone'));
     assert.ok(await evaluate(`!document.querySelector('.liveScoreOverlay .rejectBtn, .liveScoreOverlay .captureBtn, .liveScoreOverlay .freshnessLed')`), 'no microphone controls');
     assert.ok(await evaluate(`document.documentElement.scrollWidth <= window.innerWidth`), 'fits a phone');
+    // Down three steps on the slider, and it reaches the audio with its pitch kept.
+    const speed = () => evaluate(`(() => { const a = document.querySelector('audio'); return [a.playbackRate, a.preservesPitch]; })()`);
+    await evaluate(`document.querySelector('.recordingSpeed [role=slider]').focus()`);
+    for (let i = 0; i < 3; i++) {
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+    }
+    await until(() => shows('Speed 85%'), 'slower');
+    assert.deepEqual(await speed(), [0.85, true]);
     await shot('folkfriend-live-view-recording.png');
+    await evaluate(`document.querySelector('.recordingSpeedLabel').click()`);
+    await until(() => shows('Speed 100%'), 'normal speed again');
+    assert.deepEqual(await speed(), [1, true]);
+    console.log('✓ The tune can be slowed down, and put back to normal speed');
     console.log('✓ A playing recording is shown from the session\'s tune list, with no microphone');
 
     await until(() => shows('Fixture tune 1', 'Between tunes'), 'the gap between tunes');
