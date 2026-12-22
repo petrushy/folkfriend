@@ -18,6 +18,18 @@
                     <!-- What to play next: tunes commonly played in a set
                          with this one. Hidden for tunes with no set data. -->
                     <SetPartnersButton v-if="target" class="backgroundBtn" :tuneID="target.tuneId" :title="target.title" />
+                    <!-- The way on to the tune's ordinary page. -->
+                    <button
+                        v-if="target"
+                        class="tunePageBtn"
+                        title="All versions — close the live view and open this tune's page"
+                        aria-label="All versions: open this tune's page"
+                        @click="openTunePage"
+                    >
+                        <v-icon color="grey darken-1">
+                            {{ tunePageIcon }}
+                        </v-icon>
+                    </button>
                     <button
                         v-if="target"
                         class="freezeBtn"
@@ -135,16 +147,6 @@
                     <span v-if="target && chordVersion" class="chordFlag">
                         version with chords
                     </span>
-                    <!-- The way on to the tune's ordinary page. Text, not one
-                         more icon in the row above. -->
-                    <button
-                        v-if="target"
-                        class="pageLinkBtn"
-                        title="Close the live view and open this tune's page"
-                        @click="openTunePage"
-                    >
-                        All versions ›
-                    </button>
                 </div>
             </div>
             <button class="exitFollowBtn" title="Exit (Esc)" @click="$emit('close')">
@@ -227,7 +229,7 @@
 </template>
 
 <script>
-import { mdiStar, mdiStarOutline, mdiPin, mdiPinOutline, mdiThumbDownOutline, mdiRecordCircleOutline, mdiRecordRec, mdiCrosshairsGps } from '@mdi/js';
+import { mdiStar, mdiStarOutline, mdiPin, mdiPinOutline, mdiThumbDownOutline, mdiRecordCircleOutline, mdiRecordRec, mdiCrosshairsGps, mdiOpenInNew } from '@mdi/js';
 import ffBackend from '@/services/backend.js';
 import eventBus from '@/eventBus.js';
 import store from '@/services/store.js';
@@ -325,6 +327,7 @@ export default {
             frozenIcon: mdiPin,
             unfrozenIcon: mdiPinOutline,
             rejectIcon: mdiThumbDownOutline,
+            tunePageIcon: mdiOpenInNew,
             captureOnIcon: mdiRecordRec,
             captureOffIcon: mdiRecordCircleOutline,
             // Read from the service, which owns the capture — the overlay
@@ -863,6 +866,7 @@ export default {
 }
 
 .rejectBtn,
+.tunePageBtn,
 .freezeBtn,
 .autoCenterBtn {
     display: inline-flex;
@@ -1049,17 +1053,6 @@ export default {
     max-width: 14em;
     overflow: hidden;
     text-overflow: ellipsis;
-}
-
-.pageLinkBtn {
-    color: var(--v-primary-base, #1565c0);
-    background: transparent;
-    font-size: inherit;
-    line-height: 1.6;
-    white-space: nowrap;
-    /* A taller touch target without a taller row. */
-    padding: 8px 4px;
-    margin: -8px -4px;
 }
 
 .emptyState {
