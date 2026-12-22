@@ -136,6 +136,8 @@ export const mdiFastForward15 = 'mdiFastForward15';
 export const mdiSkipPrevious = 'mdiSkipPrevious';
 export const mdiSkipNext = 'mdiSkipNext';
 export const mdiMicrophone = 'mdiMicrophone';
+export const mdiRepeat = 'mdiRepeat';
+export const mdiRepeatOff = 'mdiRepeatOff';
 `;
 const FAKE_SESSION_ANALYSIS = `export function formatSecondsAsClock(s) { return String(s); }
 export function formatSecondsAsDuration(s) { return String(s); }`;

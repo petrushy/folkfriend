@@ -81,7 +81,7 @@ export function clearLastShown() { __state.cleared++; }
 const FAKE_PLAYER_HOST = `
 export const playerHost = {};
 export const __player = { calls: [], currentSeconds: 61.7, error: '' };
-for (const name of ['pause', 'togglePlay', 'seekBy', 'skipTune', 'setPlaybackRate']) {
+for (const name of ['pause', 'togglePlay', 'seekBy', 'skipTune', 'setPlaybackRate', 'toggleLoop']) {
     __player[name] = (...args) => {
         __player.calls.push([name, ...args]);
         if (name === 'pause') playerHost.playback.playing = false;
@@ -440,7 +440,8 @@ await test('the overlay\'s controls reach the player', async () => {
     vm.onTransport({ action: 'seek', value: -15 });
     vm.onTransport({ action: 'skip', value: 1 });
     vm.onTransport({ action: 'speed', value: 70 });
-    assert.deepEqual(host.__player.calls, [['togglePlay'], ['seekBy', -15], ['skipTune', 1], ['setPlaybackRate', 0.7]]);
+    vm.onTransport({ action: 'loop' });
+    assert.deepEqual(host.__player.calls, [['togglePlay'], ['seekBy', -15], ['skipTune', 1], ['setPlaybackRate', 0.7], ['toggleLoop']]);
 });
 
 await test('the status names what playback is doing', async () => {

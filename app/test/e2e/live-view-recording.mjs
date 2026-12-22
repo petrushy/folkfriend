@@ -149,6 +149,16 @@ try {
     console.log('✓ The tune can be slowed down, and put back to normal speed');
     console.log('✓ A playing recording is shown from the session\'s tune list, with no microphone');
 
+    // Tune One ends at 8 s: looped, the playhead goes back instead of on.
+    const at = () => evaluate(`document.querySelector('audio').currentTime`);
+    assert.ok(await press('Loop the current tune'), 'the loop button');
+    await until(async () => (await at()) > 7, 'the end of the tune');
+    await until(async () => (await at()) < 3, 'the loop going round');
+    assert.ok(await shows('Fixture tune 1', 'Playing'));
+    await shot('folkfriend-live-view-loop.png');
+    assert.ok(await press('Stop looping Fixture tune 1'), 'the button turns it off');
+    console.log('✓ The current tune loops until the button is tapped again');
+
     await until(() => shows('Fixture tune 1', 'Between tunes'), 'the gap between tunes');
     await until(() => shows('Fixture tune 2', 'Playing'), 'the next tune');
     console.log('✓ It keeps the last tune between tunes and changes by itself');
