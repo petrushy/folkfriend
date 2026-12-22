@@ -1174,6 +1174,23 @@ await test('a seek never runs off either end of the recording', async () => {
 // What the tune list reads; the label is for the mini player and has its own case.
 const transport = ({ playing, detectionId }) => ({ playing, detectionId });
 
+await test('running out of recording is reported as ended; pausing and seeking are not', async () => {
+    const vm = await mountPlayer({
+        totalSeconds: 10, tracks: [{ index: 0, startSeconds: 0 }],
+        segments: [{ index: 0, trackIndex: 0, startSeconds: 0, durationSeconds: 10 }],
+    });
+    vm.segmentIndex = 0;
+    vm._clipEndSeconds = 10;
+    vm.playing = true;
+    vm.onPause();
+    assert.equal(vm.playbackState.ended, false);
+    await vm.onEnded();
+    assert.equal(vm.playbackState.ended, true);
+    assert.equal(vm.playbackState.playing, false);
+    await vm.__realPlayFrom(2, { autoplay: false });
+    assert.equal(vm.playbackState.ended, false);
+});
+
 await test('playbackState names the tune under the playhead, follows it into the next, and never leaves playback unstoppable', async () => {
     // The tune list turns that row's ▶ into ⏸ from this. Playback carries on
     // past the end of a tune, so the state must move to the next row rather

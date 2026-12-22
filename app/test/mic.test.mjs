@@ -1011,6 +1011,22 @@ await test('currentLevel can be read alongside the volume meter, and goes to 0 w
     assert.equal(mic.currentLevel, 0, 'a capture that has stopped delivering must not show its last level');
 });
 
+await test('a page left in playback audio mode by the recording player can still open the microphone', async () => {
+    const { mic } = await loadMic();
+    const gum = navigator.mediaDevices.getUserMedia;
+    navigator.audioSession = { type: 'playback' };
+    let during = null;
+    navigator.mediaDevices.getUserMedia = (c) => { during = navigator.audioSession.type; return gum(c); };
+    try {
+        await mic.startContinuous(10);
+        assert.equal(during, 'auto', 'handed back before asking, not after');
+    } finally {
+        navigator.mediaDevices.getUserMedia = gum;
+        delete navigator.audioSession;
+        await mic.stopContinuous();
+    }
+});
+
 await rm(tmpDir, { recursive: true, force: true });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

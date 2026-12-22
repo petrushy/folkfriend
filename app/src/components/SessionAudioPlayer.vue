@@ -593,6 +593,8 @@ export default {
         return {
             manifest: null,
             playing: false,
+            // Stopped because the recording ran out, not because it was paused.
+            ended: false,
             currentSeconds: 0,
             error: '',
             exportingIndex: null,
@@ -945,6 +947,10 @@ export default {
                 detectionId: this.transportDetection ? this.transportDetection.id : null,
                 // For the mini player shown on other pages.
                 label: this.nowPlayingLabel,
+                // For the live view: whether the playhead is on a tune now, or
+                // detectionId only names the one that last started.
+                inTune: !!this.currentDetection,
+                ended: this.ended,
             };
         },
     },
@@ -952,6 +958,7 @@ export default {
         sessionId() { this.reload(); },
         mediaInfo() { if (this._mediaSessionActive) this._syncMediaSession(); },
         playing(playing) {
+            if (playing) this.ended = false;
             // Claimed on the first play, not at mount: a player that has never
             // played must not put a card on the lock screen, and while a live
             // session is listening nothing should look like media.
@@ -1019,6 +1026,7 @@ export default {
             this.manifest = null;
             this.error = '';
             this.currentSeconds = 0;
+            this.ended = false;
             this.loop = null;
             this._loopJumping = false;
             // A different recording is a different question, and the repair
@@ -1126,6 +1134,7 @@ export default {
             // means the graph is built while the gesture is still current,
             // instead of several awaits later from a loadedmetadata callback.
             this._prepareAudioGraph();
+            this.ended = false;
             const target = Math.max(0, seconds);
             // A seek out of the looped tune is a request for somewhere else,
             // so the loop follows it to the tune there — or stops, between
@@ -2367,7 +2376,7 @@ export default {
                 this._jumpToLoopStart(true);
                 return;
             }
-            if (!next) { this.playing = false; return; }
+            if (!next) { this.playing = false; this.ended = true; return; }
             const ready = this._takePrefetch(next);
             const generation = this._loadGeneration || 0;
             const clip = ready ? await ready.clip : null;

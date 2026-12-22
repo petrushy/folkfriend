@@ -382,7 +382,13 @@ export default {
         isPWA: utils.checkStandalone(),
     }),
     watch: {
-        'playerHost.playback.playing'(playing) { if (playing) this.miniPlayerOpen = true; },
+        'playerHost.playback.playing'(playing) {
+            if (!playing) return;
+            this.miniPlayerOpen = true;
+            this.playerHost.engaged = true;
+        },
+        // Another session's recording has not been played yet.
+        'playerHost.sessionId'() { this.playerHost.engaged = false; },
     },
     mounted: function () {
         registerPlayer(this.$refs.sessionPlayer, this.$refs.playerHome);
@@ -470,6 +476,7 @@ export default {
             const player = this.$refs.sessionPlayer;
             if (player && player.playing) player.pause();
             this.miniPlayerOpen = false;
+            this.playerHost.engaged = false;
         },
         openSessionPlayer() {
             if (this.$route.name !== 'session-analysis') this.$router.push({ name: 'session-analysis' });

@@ -1131,6 +1131,37 @@ sessions, not on the clean clips.
 
 ## Recent changes
 
+### The live view follows a recording that is playing (December 2026)
+
+The live view has two sources (`liveView.source`, `services/liveView.js`):
+`'mic'`, and `'recording'` while a session recording plays. For a recording the
+tune comes from the **session's own tune list** and the player's position, not
+from detection: the list holds the user's corrections, changes at the right
+moment, follows a seek at once and needs no microphone. Pure rules in
+`js/recordingFollow.mjs`; `LiveViewHost` builds the one-tune list.
+
+- **Playback stopping never opens the microphone.** The score stays, marked
+  Paused / Recording ended / Between tunes, with a *Listen with microphone*
+  button. Playback starting (the lock screen's ▶) takes the view back and
+  releases the microphone unless a Session Capture uses it.
+- Opened while paused, it shows the recording only if that recording has been
+  played and its player not closed (`playerHost.engaged`), and never while a
+  Session Capture is running.
+- The overlay is remounted when the source changes (`:key`), and everything
+  about the microphone (LED, reject, record this tune, position) is off for a
+  recording, even with a capture listening underneath.
+- **A recording brings no stream of detections**, so nothing retries a failed
+  score load: `loadScore` waits for `indexReady()` and retries on `indexLoaded`.
+- `mic.js` sets `navigator.audioSession.type` back from `'playback'` to
+  `'auto'` before `getUserMedia`: the player leaves it on `'playback'`, which
+  Safari does not allow capture in. ⚠️ Reasoned, not checked on an iPhone.
+- Not built: marking the line being played. The tune list does not say where
+  in the tune the music is; it needs the recording's own audio transcribed.
+
+Tests: `liveView.test.mjs`, `liveScoreFollowComponent.test.mjs`, and
+`npm run test:live-view-recording` (the built app, real playback, fake
+microphone; not in `test:e2e`).
+
 ### Prefer versions with chords, and a link out of the live view (December 2026)
 
 Settings → *Prefer versions with chords* (`userSettings.preferChords`, off by

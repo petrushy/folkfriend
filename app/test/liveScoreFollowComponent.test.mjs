@@ -51,10 +51,14 @@ export const __calls = [];
 export const __held = { on: false, pending: [] };
 // When set, the versions every tune has.
 export const __settings = { list: null };
+// The index still loading, until a test resolves it.
+export const __index = { ready: Promise.resolve(true), loaded: true };
 export function __reset() { __settings.list = null; __calls.length = 0; __held.on = false; __held.pending.length = 0; }
 export default {
+    indexReady: () => __index.ready,
     async settingsFromTuneID(tuneId) {
         __calls.push(tuneId);
+        if (!__index.loaded) return [];
         const answer = __settings.list || [{ tune_id: tuneId, setting_id: Number(String(tuneId)) * 10, abc: 'X:1\\n' }];
         if (__held.on) return new Promise(resolve => __held.pending.push(() => resolve(answer)));
         return answer;
@@ -125,8 +129,16 @@ export const mdiRecordCircleOutline = 'record-outline';
 export const mdiRecordRec = 'record-rec';
 export const mdiCrosshairsGps = 'crosshairs';
 export const mdiOpenInNew = 'open-in-new';
+export const mdiPlay = 'mdiPlay';
+export const mdiPause = 'mdiPause';
+export const mdiRewind15 = 'mdiRewind15';
+export const mdiFastForward15 = 'mdiFastForward15';
+export const mdiSkipPrevious = 'mdiSkipPrevious';
+export const mdiSkipNext = 'mdiSkipNext';
+export const mdiMicrophone = 'mdiMicrophone';
 `;
-const FAKE_SESSION_ANALYSIS = `export function formatSecondsAsClock(s) { return String(s); }`;
+const FAKE_SESSION_ANALYSIS = `export function formatSecondsAsClock(s) { return String(s); }
+export function formatSecondsAsDuration(s) { return String(s); }`;
 // The overlay renders these; nothing here touches them.
 const FAKE_VUE_COMPONENT = `export default { name: 'stub' };`;
 
@@ -163,6 +175,7 @@ async function loadOverlay({ initialDetections = null, userSettings = {} } = {})
         // Deliberately the real module.
         ["from '@/js/liveScoreFollow.mjs'", `from '${followModule}'`],
         ["from '@/js/chordVersion.mjs'", `from '${path.join(srcDir, 'js', 'chordVersion.mjs')}'`],
+        ["from '@/js/recordingFollow.mjs'", `from '${path.join(srcDir, 'js', 'recordingFollow.mjs')}'`],
         ["from '@/js/scoreFollower.mjs'", `from '${path.join(srcDir, 'js', 'scoreFollower.mjs')}'`],
     ];
     for (const [from, to] of replacements) {
@@ -803,6 +816,47 @@ await test('a version of the detected tune picked by hand is shown as picked', a
     vm.onOverrideChange('10::1');
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal(vm.abcSetting.setting_id, 10);
+});
+
+console.log('\nfollowing a recording');
+
+await test('a Session Capture underneath does not reach a view that follows a recording', async () => {
+    const { vm, push, live } = await loadOverlay({ userSettings: { liveAutoCenter: true } });
+    vm.recording = { sessionName: 'Tuesday', playing: true, ended: false, inTune: true, error: '' };
+    await push([det(1, 10, 'The Kesh', 0.8)]);
+    assert.equal(vm.target.tuneId, 1);
+    assert.equal(vm.recordingStatus, 'Playing');
+    live.default.scorePosition = { readAt: 1, contour: 'abcdefghijklmnop', windowSeconds: 10 };
+    vm._updateFollowPosition();
+    assert.equal(vm.positionReadout, '', 'the room\'s position is not the recording\'s');
+    live.default.__recording = true;
+    vm._syncCaptureLevelPolling();
+    assert.ok(!vm._captureLevelTimer, 'no level meter for the room');
+});
+
+await test('a recording opened while the index is still loading waits for it, then shows the score', async () => {
+    const { vm, push, backend } = await loadOverlay();
+    vm.recording = { sessionName: '', playing: true, ended: false, inTune: true, error: '' };
+    let ready;
+    backend.__index.loaded = false;
+    backend.__index.ready = new Promise(r => { ready = r; });
+    await push([det(1, 10, 'The Kesh', 0.8)]);
+    assert.equal(vm.loading, true);
+    assert.equal(vm.loadError, '');
+    backend.__index.loaded = true;
+    ready(true);
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(vm.abcSetting.setting_id, 10);
+    backend.__index.ready = Promise.resolve(true);
+});
+
+await test('the recording moving to the next tune changes the score', async () => {
+    const { vm, push } = await loadOverlay();
+    vm.recording = { sessionName: '', playing: true, ended: false, inTune: true, error: '' };
+    await push([det(1, 10, 'The Kesh', 0.8)]);
+    await push([det(2, 20, 'Banish Misfortune', 0.8)]);
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(vm.abcSetting.setting_id, 20);
 });
 
 await rm(tmpDir, { recursive: true, force: true });

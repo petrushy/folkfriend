@@ -695,6 +695,14 @@ class MicService {
             throw new Error('Missing support for navigator.mediaDevices.getUserMedia');
         }
 
+        // The recording player declares the page's audio session 'playback'
+        // (Safari 16.4+), which does not allow capture. Hand the choice back
+        // to the browser; the player declares it again on its next play.
+        try {
+            const session = navigator.audioSession;
+            if (session && session.type === 'playback') session.type = 'auto';
+        } catch (e) { /* not settable here */ }
+
         const request = navigator.mediaDevices.getUserMedia(audioConstraints());
         // A timed-out request that answers later hands back a live microphone
         // nobody is using: stop it, or the OS recording light stays on and

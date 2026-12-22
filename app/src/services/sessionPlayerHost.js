@@ -22,8 +22,12 @@ export const playerHost = Vue.observable({
     sessionName: '',
     detections: [],
     listening: false,
-    // What the player reports: { playing, detectionId, label }.
-    playback: { playing: false, detectionId: null, label: '' },
+    // What the player reports: { playing, detectionId, label, inTune, ended }.
+    playback: { playing: false, detectionId: null, label: '', inTune: false, ended: false },
+    // The user has played this session's recording and not closed the player.
+    // It is what makes the live view open on the recording while it is paused;
+    // a player that is merely on screen does not. Set by App.vue.
+    engaged: false,
     // Whether the player is inside a view right now, rather than parked.
     shown: false,
 });
