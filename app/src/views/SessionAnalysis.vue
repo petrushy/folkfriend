@@ -1196,8 +1196,7 @@ export default {
             let number = 0;
             return groupIntoRuns(rows, { windowSeconds }).map(run => {
                 const runRows = rows.slice(run.start, run.end + 1);
-                const commonSets = setsCommonToTunes(this.setsByTune,
-                    runRows.map(r => r.selectedTuneId || r.tuneId));
+                const commonSets = setsCommonToTunes(this.setsByTune, runRows.map(r => r.selectedTuneId || r.tuneId));
                 // Only unnamed runs are numbered, so the numbers have no gaps.
                 return { key: selectionKey(runRows[0]), rows: runRows, commonSets,
                          number: runRows.length > 1 && !commonSets.length ? ++number : null };
