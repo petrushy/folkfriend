@@ -144,9 +144,6 @@
                     <span v-else-if="target" class="followingFlag">
                         following
                     </span>
-                    <span v-if="target && chordVersion" class="chordFlag">
-                        version with chords
-                    </span>
                 </div>
             </div>
             <button class="exitFollowBtn" title="Exit (Esc)" @click="$emit('close')">
