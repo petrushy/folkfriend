@@ -478,12 +478,20 @@ export function trackPosition(state, position, { storedContour, candidates = nul
 // played-out tune, which lap of it, and whether the projection has run out
 // (more than COAST_SECONDS since anything confirmed it), in which case it
 // holds where it got to. Null with no hypothesis.
-export function followPoint(state, nowMs, contourLength) {
+//
+// `readAhead`: `nowMs` may be BEFORE the last window's end, because a recording
+// is read ahead of the playhead (js/recordingPosition.mjs); the place is then
+// projected back.
+// Not past the top of the tune, though: before its first note the first line
+// is the one to look at, not the last.
+export function followPoint(state, nowMs, contourLength, { readAhead = false } = {}) {
     if (!state || !state.main || !(contourLength > 0)) return null;
     const h = state.main;
     const limit = h.lastHit + COAST_SECONDS * 1000;
     const until = Math.min(nowMs, limit);
-    const pos = h.pos + Math.max(0, (until - h.at) / 1000) * h.pace;
+    const elapsed = readAhead ? (until - h.at) / 1000 : Math.max(0, (until - h.at) / 1000);
+    const pos = elapsed >= 0 ? h.pos + elapsed * h.pace
+        : Math.max(Math.min(0, h.pos), h.pos + elapsed * h.pace);
     const wrapped = ((pos % contourLength) + contourLength) % contourLength;
     return {
         fraction: wrapped / contourLength,

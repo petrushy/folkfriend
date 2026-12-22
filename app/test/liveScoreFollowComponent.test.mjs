@@ -119,6 +119,15 @@ const service = {
 };
 export default service;
 `;
+// The recording's own position (js/recordingPosition.mjs), scripted.
+const FAKE_RECORDING_POSITION = `
+export default {
+    position: null, epoch: 0, note: '', ms: 0, running: false,
+    nowMs() { return this.ms; },
+    start() { this.running = true; },
+    stop() { this.running = false; this.position = null; },
+};
+`;
 const FAKE_MDI = `
 export const mdiStar = 'star';
 export const mdiStarOutline = 'star-outline';
@@ -152,6 +161,7 @@ async function loadOverlay({ initialDetections = null, userSettings = {} } = {})
     await writeFile(path.join(tmpDir, 'fake-store.mjs'), FAKE_STORE);
     await writeFile(path.join(tmpDir, 'fake-eventbus.mjs'), FAKE_EVENTBUS);
     await writeFile(path.join(tmpDir, 'fake-live-analysis.mjs'), FAKE_LIVE_ANALYSIS);
+    await writeFile(path.join(tmpDir, 'fake-recording-position.mjs'), FAKE_RECORDING_POSITION);
     await writeFile(path.join(tmpDir, 'fake-mdi.mjs'), FAKE_MDI);
     await writeFile(path.join(tmpDir, 'fake-session-analysis.mjs'), FAKE_SESSION_ANALYSIS);
     await writeFile(path.join(tmpDir, 'fake-component.mjs'), FAKE_VUE_COMPONENT);
@@ -170,6 +180,7 @@ async function loadOverlay({ initialDetections = null, userSettings = {} } = {})
         ["from '@/eventBus.js'", "from './fake-eventbus.mjs'"],
         ["from '@/services/store.js'", "from './fake-store.mjs'"],
         ["from '@/services/liveAnalysis.js'", "from './fake-live-analysis.mjs'"],
+        ["from '@/services/recordingPosition.js'", "from './fake-recording-position.mjs'"],
         ["from '@/components/AbcDisplay.vue'", "from './fake-component.mjs'"],
         ["from '@/components/TuneBackgroundButton.vue'", "from './fake-component.mjs'"],
         ["from '@/components/SetPartnersButton.vue'", "from './fake-component.mjs'"],
@@ -834,6 +845,33 @@ await test('a Session Capture underneath does not reach a view that follows a re
     live.default.__recording = true;
     vm._syncCaptureLevelPolling();
     assert.ok(!vm._captureLevelTimer, 'no level meter for the room');
+});
+
+await test('the line of a recording is marked from its own audio, on its own clock', async () => {
+    const { vm, push } = await loadOverlay();
+    const reader = (await import(path.join(tmpDir, 'fake-recording-position.mjs'))).default;
+    vm.recording = { sessionName: 'Tuesday', playing: true, ended: false, inTune: true, error: '' };
+    await push([det(1, 10, 'The Kesh', 0.8)]);
+    await new Promise(r => setTimeout(r, 0));
+    vm.abcSetting.contour = STORED;
+    fakeScoreRefs(vm);
+    reader.note = 'finding the place…';
+    vm.toggleAutoCenter();
+    assert.equal(reader.running, true, 'the audio is read only while marking');
+    assert.equal(vm.positionReadout, 'finding the place…');
+    // Read 5 s ahead at 2 quavers a second: quaver 90 is still to come, and
+    // the playhead is at quaver 80.
+    Object.assign(reader, { note: '', ms: 60000, position: { contour: STORED.slice(70, 90), readAt: 65000, windowSeconds: 10 } });
+    vm._updateFollowPosition();
+    assert.match(vm.positionReadout, /^line 3\/4 · 50%/);
+    assert.deepEqual(vm.followBand, { top: 200, height: 80 });
+    // A jump forgets the place until the audio there has been read.
+    Object.assign(reader, { epoch: 1, position: null, note: 'finding the place…', ms: 5000 });
+    vm._updateFollowPosition();
+    assert.equal(vm.followBand, null);
+    vm.toggleAutoCenter();
+    assert.equal(reader.running, false);
+    assert.equal(vm.positionReadout, '');
 });
 
 await test('a recording opened while the index is still loading waits for it, then shows the score', async () => {

@@ -14,7 +14,8 @@
         "test:session-audio-chain": "node test/e2e/session-audio-chain.mjs",
         "test:playback-speed": "node test/e2e/playback-speed.mjs",
         "test:session-workspace": "node test/e2e/session-workspace.mjs",
-        "test:live-view-recording": "node test/e2e/live-view-recording.mjs"
+        "test:live-view-recording": "node test/e2e/live-view-recording.mjs",
+        "test:recording-line": "node test/e2e/recording-line.mjs"
     },
     "dependencies": {
         "@breezystack/lamejs": "^1.2.7",

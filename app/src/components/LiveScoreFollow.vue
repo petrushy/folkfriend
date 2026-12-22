@@ -45,7 +45,7 @@
                          of the screen (js/scorePosition.mjs). Off by default;
                          remembered per device. -->
                     <button
-                        v-if="target && !recording"
+                        v-if="target"
                         class="autoCenterBtn"
                         :title="autoCenter ? 'Stop following the position in the tune' : 'Follow the position in the tune — keep the line being played in view'"
                         :aria-pressed="String(autoCenter)"
@@ -133,7 +133,7 @@
                     >
                         or: {{ rivalOffer.title }}
                     </button>
-                    <span v-if="target && !recording && autoCenter && positionReadout" class="positionReadout">
+                    <span v-if="target && autoCenter && positionReadout" class="positionReadout">
                         {{ positionReadout }}
                     </span>
                     <span v-if="capturing && !recording" class="captureFlag">
@@ -166,7 +166,7 @@
             @pointerdown="onManualScroll"
         >
             <div
-                v-if="!recording && autoCenter && followBand"
+                v-if="autoCenter && followBand"
                 class="followBand"
                 :style="{ top: `${followBand.top}px`, height: `${followBand.height}px` }"
                 aria-hidden="true"
@@ -318,6 +318,7 @@ import ffBackend from '@/services/backend.js';
 import eventBus from '@/eventBus.js';
 import store from '@/services/store.js';
 import liveAnalysisService from '@/services/liveAnalysis.js';
+import recordingPosition from '@/services/recordingPosition.js';
 import AbcDisplay from '@/components/AbcDisplay.vue';
 import TuneBackgroundButton from '@/components/TuneBackgroundButton.vue';
 import SetPartnersButton from '@/components/SetPartnersButton.vue';
@@ -331,6 +332,9 @@ import { preferChordedVersion } from '@/js/chordVersion.mjs';
 // for this long. Someone reading ahead, or looking back at a bar, must not
 // have the page pulled out from under them.
 const MANUAL_SCROLL_HOLD_MS = 8_000;
+
+// How often the marked line is re-decided while following a recording.
+const RECORDING_TICK_MS = 500;
 
 const SCORE_LOAD_TIMEOUT_MS = 12_000;
 const SCORE_LOAD_SLOW_MESSAGE =
@@ -350,8 +354,8 @@ export default {
         // microphone: { sessionName, playing, ended, inTune, error, loopTitle }. The
         // host remounts this component when the source changes, so it is one
         // or the other for its whole life. Everything about the microphone —
-        // LED, recording, rejecting, position — is off then, even if a
-        // Session Capture is listening underneath.
+        // LED, recording, rejecting — is off then, even if a Session Capture
+        // is listening underneath; the position is the recording's own.
         recording: {
             type: Object,
             default: null,
@@ -544,6 +548,12 @@ export default {
 
         this._onScorePosition = () => this._updateFollowPosition();
         eventBus.$on('liveScorePosition', this._onScorePosition);
+        eventBus.$on('recordingScorePosition', this._onScorePosition);
+        // The listener's tick does not run for a recording.
+        if (this.recording) {
+            this._positionTimer = setInterval(() => this._updateFollowPosition(), RECORDING_TICK_MS);
+            if (this.autoCenter) recordingPosition.start();
+        }
 
         this._onCaptureState = (state = {}) => {
             this.capturing = !!state.capturing;
@@ -570,6 +580,9 @@ export default {
         eventBus.$off('liveListenTick', this._onTimerTick);
         eventBus.$off('indexLoaded', this._onIndexLoaded);
         eventBus.$off('liveScorePosition', this._onScorePosition);
+        eventBus.$off('recordingScorePosition', this._onScorePosition);
+        clearInterval(this._positionTimer);
+        if (this.recording) recordingPosition.stop();
         eventBus.$off('liveAnalysisCaptureState', this._onCaptureState);
         clearTimeout(this._captureNoteTimer);
         clearInterval(this._captureLevelTimer);
@@ -681,6 +694,10 @@ export default {
             this.positionReadout = '';
             // Turning it on is the moment the user wants to be taken there.
             this._manualScrollUntil = 0;
+            if (this.recording) {
+                if (this.autoCenter) recordingPosition.start();
+                else recordingPosition.stop();
+            }
             if (this.autoCenter) this._updateFollowPosition();
         },
         onManualScroll() {
@@ -689,8 +706,12 @@ export default {
         // Where in the tune the music is, and — when auto-centre is on and the
         // view is neither frozen nor being scrolled by hand — move it there.
         _updateFollowPosition() {
-            // The analysed position is the room's, not the recording's.
-            if (!this.autoCenter || this.recording) return;
+            if (!this.autoCenter) return;
+            // Each source has its own position and its own clock: a recording
+            // must never be placed by what the room is playing.
+            const source = this.recording
+                ? { position: recordingPosition.position, nowMs: recordingPosition.nowMs(), note: recordingPosition.note }
+                : { position: liveAnalysisService.scorePosition, nowMs: Date.now(), note: '' };
             const display = this.$refs && this.$refs.abcDisplay;
             const target = this.target;
             const setting = this.abcSetting;
@@ -700,20 +721,22 @@ export default {
                 return;
             }
             // A different score means a different tune's lines: start over.
-            const key = `${target.tuneId}::${setting.setting_id}`;
+            // So does the recording jumping: a seek, a loop going round.
+            const key = `${target.tuneId}::${setting.setting_id}::${this.recording ? recordingPosition.epoch : ''}`;
             if (key !== this._followKey) {
                 this._followKey = key;
                 this._follower.reset();
                 this.followBand = null;
             }
             const { line: shown, readout } = this._follower.update({
-                position: liveAnalysisService.scorePosition,
+                position: source.position,
                 // Against the setting actually ON SCREEN.
                 storedContour: setting.contour || '',
                 timeline: display.followTimeline(),
-                nowMs: Date.now(),
+                nowMs: source.nowMs,
+                readAhead: !!this.recording,
             });
-            this.positionReadout = readout;
+            this.positionReadout = source.note || readout;
             if (shown === null) return;
             // The freeze is total: nothing moves while the user reads.
             if (this.frozen) return;
