@@ -1156,12 +1156,41 @@ moment, follows a seek at once and needs no microphone. Pure rules in
 - `mic.js` sets `navigator.audioSession.type` back from `'playback'` to
   `'auto'` before `getUserMedia`: the player leaves it on `'playback'`, which
   Safari does not allow capture in. ⚠️ Reasoned, not checked on an iPhone.
-- Not built: marking the line being played. The tune list does not say where
-  in the tune the music is; it needs the recording's own audio transcribed.
+- **The line being played is marked** (the crosshairs button, same setting as
+  for the microphone, `liveAutoCenter`). See below.
 
 Tests: `liveView.test.mjs`, `liveScoreFollowComponent.test.mjs`, and
 `npm run test:live-view-recording` (the built app, real playback, fake
 microphone; not in `test:e2e`).
+
+#### Marking the line of a recording (December 2026)
+
+`js/recordingPosition.mjs` (pure, injected) and `services/recordingPosition.js`.
+The tune is known from the list; the PLACE is read from the recording's own
+audio around the playhead: decoded, transcribed (no search, no microphone) and
+given to the same `ScoreFollower` as the room's. Runs only while the live view
+follows a recording with marking on and the page is visible.
+
+- **Positions are on the recording's clock**, never the wall clock, so pause
+  and playback speed need no handling. The original audio is read, so a
+  slowed-down tune is matched at its real speed.
+- **It reads 5 s ahead** (`AHEAD_SECONDS`): the follower projects BACK from a
+  window's end (`readAhead`, opt-in; the microphone path is unchanged), not
+  past the top of the tune.
+- **`epoch` counts jumps** (seek, loop going round, another part). The view
+  resets the follower on it, and a window read before a jump is dropped.
+- Audio is decoded in 30 s blocks and kept, so ~7 windows share one read. If a
+  browser refuses a piece from mid-track, the part is decoded from its start, up
+  to 10 min.
+- **Imported M4A/WAV/FLAC over 10 minutes is refused, with a note**: those must
+  be decoded whole. MP3/AAC imports work, one stored piece at a time.
+- Three failed reads give up until the next jump, and say so.
+
+Tests: `recordingPosition.test.mjs`, and `npm run test:recording-line` (built
+app, a synthesised tune recorded by Chrome's MediaRecorder, the marked line
+against the truth; not in `test:e2e`). First run: right 30 of 36 half-seconds, the
+rest within a second of a line change. ⚠️ Synthesised audio only; not tried on
+an iPhone, where decoding a piece from mid-recording is the open question.
 
 ### Prefer versions with chords, and a link out of the live view (December 2026)
 

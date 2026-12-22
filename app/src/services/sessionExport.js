@@ -11,7 +11,7 @@ export { canExportWholeSession, ExportCancelled } from '@/js/sessionExport.mjs';
 // context would hide which channel is dead. The sample rate is what the
 // decoded buffer is resampled to, so every part arrives at one rate whatever
 // it was recorded at.
-function decodeBlob(blob) {
+export function decodeBlob(blob) {
     const Offline = typeof window !== 'undefined' &&
         (window.OfflineAudioContext || window.webkitOfflineAudioContext);
     if (!Offline) return Promise.reject(new Error('this browser cannot decode audio'));

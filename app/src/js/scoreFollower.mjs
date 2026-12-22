@@ -24,7 +24,7 @@ export class ScoreFollower {
 
     // Returns { line, readout }. `line` is the staff line to show (0-based)
     // or null; `readout` says what the follower thinks, for the user.
-    update({ position, storedContour, timeline, nowMs }) {
+    update({ position, storedContour, timeline, nowMs, readAhead = false }) {
         if (!storedContour || !timeline) return { line: null, readout: 'position n/a' };
         const length = storedContour.length;
         // Each window is folded in once; later calls only re-project.
@@ -35,7 +35,7 @@ export class ScoreFollower {
                 lineOf: (end) => lineAtFraction(timeline, end / length),
             });
         }
-        const point = followPoint(this.track, nowMs, length);
+        const point = followPoint(this.track, nowMs, length, { readAhead });
         const line = point ? lineAtFraction(timeline, point.fraction) : null;
         // A re-alignment or the tune coming round to the top moves the line
         // at once, backwards included; only small corrections of the
