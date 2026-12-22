@@ -49,11 +49,13 @@ export const __calls = [];
 // When set, settingsFromTuneID parks its answer here instead of resolving, so
 // a test can play the part of a worker that is busy or stuck.
 export const __held = { on: false, pending: [] };
-export function __reset() { __calls.length = 0; __held.on = false; __held.pending.length = 0; }
+// When set, the versions every tune has.
+export const __settings = { list: null };
+export function __reset() { __settings.list = null; __calls.length = 0; __held.on = false; __held.pending.length = 0; }
 export default {
     async settingsFromTuneID(tuneId) {
         __calls.push(tuneId);
-        const answer = [{ tune_id: tuneId, setting_id: Number(String(tuneId)) * 10, abc: 'X:1\\n' }];
+        const answer = __settings.list || [{ tune_id: tuneId, setting_id: Number(String(tuneId)) * 10, abc: 'X:1\\n' }];
         if (__held.on) return new Promise(resolve => __held.pending.push(() => resolve(answer)));
         return answer;
     },
@@ -130,7 +132,7 @@ const FAKE_VUE_COMPONENT = `export default { name: 'stub' };`;
 // Lift the <script> block out of the SFC and rewrite its imports. Asserting on
 // each marker means a restructured component fails loudly rather than silently
 // testing nothing.
-async function loadOverlay({ initialDetections = null } = {}) {
+async function loadOverlay({ initialDetections = null, userSettings = {} } = {}) {
     await writeFile(path.join(tmpDir, 'fake-backend.mjs'), FAKE_BACKEND);
     await writeFile(path.join(tmpDir, 'fake-store.mjs'), FAKE_STORE);
     await writeFile(path.join(tmpDir, 'fake-eventbus.mjs'), FAKE_EVENTBUS);
@@ -159,6 +161,7 @@ async function loadOverlay({ initialDetections = null } = {}) {
         ["from '@/js/sessionAnalysis.js'", "from './fake-session-analysis.mjs'"],
         // Deliberately the real module.
         ["from '@/js/liveScoreFollow.mjs'", `from '${followModule}'`],
+        ["from '@/js/chordVersion.mjs'", `from '${path.join(srcDir, 'js', 'chordVersion.mjs')}'`],
         ["from '@/js/scoreFollower.mjs'", `from '${path.join(srcDir, 'js', 'scoreFollower.mjs')}'`],
     ];
     for (const [from, to] of replacements) {
@@ -180,7 +183,7 @@ async function loadOverlay({ initialDetections = null } = {}) {
     live.default.__level = null;
     live.default.__captureResult = { ok: true };
     live.default.__captureCalls = 0;
-    (await import(path.join(tmpDir, 'fake-store.mjs'))).default.userSettings = {};
+    (await import(path.join(tmpDir, 'fake-store.mjs'))).default.userSettings = userSettings;
     follow.clearLastShown();
 
     const mod = await import(`${path.join(tmpDir, 'overlay.mjs')}?v=${Math.random()}`);
@@ -749,6 +752,56 @@ await test('coming round to the top of the tune moves back at once', async () =>
     vm._updateFollowPosition();
     assert.match(vm.positionReadout, /^line 1\/4/);
     assert.equal(scrolls[scrolls.length - 1], 0);
+});
+
+console.log('\nversions with chords, and the way on to the tune page');
+
+const TUNE = 'mnopqrstuvwxyzABmnprqtsvuxwzyBAo';
+const PLAIN = { tune_id: 1, setting_id: 10, abc: 'GABc', contour: TUNE };
+const CHORDED = { tune_id: 1, setting_id: 11, abc: '"G"GA"Am"Bc"D7"de"G/B"fg', contour: TUNE };
+
+async function withVersions(preferChords, detections = [det(1, 10, 'The Kesh', 0.8)]) {
+    const loaded = await loadOverlay({ userSettings: { preferChords } });
+    loaded.backend.__settings.list = [PLAIN, CHORDED];
+    loaded.emitted = [];
+    loaded.vm.$emit = (...args) => loaded.emitted.push(args);
+    await loaded.push(detections);
+    return loaded;
+}
+
+await test('off by default: the matched version is shown', async () => {
+    const { vm } = await withVersions(undefined);
+    assert.equal(vm.abcSetting.setting_id, 10);
+    assert.equal(vm.chordVersion, false);
+});
+
+await test('on: the version with chords is shown, starred and opened', async () => {
+    const { vm, emitted } = await withVersions(true);
+    assert.equal(vm.abcSetting.setting_id, 11);
+    assert.equal(vm.chordVersion, true);
+    assert.equal(vm._shownSettingId(), '11', 'the star is about what is on screen');
+    vm.openTunePage();
+    assert.deepEqual(emitted[0], ['open-tune', { tuneID: 1, settingID: '11', displayName: 'The Kesh' }]);
+});
+
+await test('further detections of the same tune do not reload the score', async () => {
+    const { push, backend } = await withVersions(true);
+    await push([det(1, 10, 'The Kesh', 0.9)]);
+    assert.equal(backend.__calls.length, 1);
+});
+
+await test('while the next tune loads, the old chord version is not taken for it', async () => {
+    const { vm, push, backend } = await withVersions(true);
+    backend.__held.on = true;
+    await push([det(2, 20, 'Banish Misfortune', 0.8)]);
+    assert.equal(vm._shownSettingId(), '20');
+});
+
+await test('a version of the detected tune picked by hand is shown as picked', async () => {
+    const { vm } = await withVersions(true, [det(1, 11, 'The Kesh', 0.8, [opt(1, 10, 'The Kesh', 0.7)])]);
+    vm.onOverrideChange('10::1');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(vm.abcSetting.setting_id, 10);
 });
 
 await rm(tmpDir, { recursive: true, force: true });

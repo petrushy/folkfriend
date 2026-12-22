@@ -66,6 +66,17 @@
                     @change="settingsChanged"
                 />
             </v-row>
+            <v-row>
+                <v-switch
+                    v-model="userSettings.preferChords"
+                    inset
+                    label="Prefer versions with chords, for accompaniment"
+                    hint="When the matched version of a tune has no chords, the live view and search results open a very similar version, in the same key, that does. If there is none, nothing changes."
+                    persistent-hint
+                    class="my-0 pl-2 mb-4"
+                    @change="settingsChanged"
+                />
+            </v-row>
             <v-row class="pl-2 pr-4">
                 <v-select
                     v-model.number="userSettings.instrumentShift"

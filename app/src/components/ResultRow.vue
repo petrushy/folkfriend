@@ -11,6 +11,7 @@
                     settingID: settingID,
                     tuneID: setting.tune_id,
                     displayName: displayName,
+                    fromSearch: '1',
                 },
             }"
         >

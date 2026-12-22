@@ -266,6 +266,15 @@ await test('the close button releases the listener', async () => {
     assert.equal(live.default.isListening, false);
 });
 
+await test('opening the tune page closes the view and names the exact version', async () => {
+    reset();
+    const { vm } = await mountHost();
+    await view.openLiveView();
+    vm.openTune({ tuneID: 7, settingID: 70, displayName: 'The Kesh' });
+    assert.equal(view.liveView.open, false);
+    assert.deepEqual(vm.pushed, [{ name: 'tune', query: { tuneID: '7', settingID: '70', displayName: 'The Kesh' } }]);
+});
+
 await test('leaving the app unsubscribes', async () => {
     reset();
     const { vm, component } = await mountHost();

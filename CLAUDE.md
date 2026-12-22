@@ -1131,6 +1131,31 @@ sessions, not on the clean clips.
 
 ## Recent changes
 
+### Prefer versions with chords, and a link out of the live view (December 2026)
+
+Settings → *Prefer versions with chords* (`userSettings.preferChords`, off by
+default), for accompanists. When the matched version (setting) of a tune has no
+chords, the live view and a tapped search result show a very similar version
+that does (`js/chordVersion.mjs`).
+
+- **Versions of the same tune only.** Which tune was recognised, the session
+  list and the search ranking are untouched.
+- **Similarity is in absolute pitch** (≥ 0.6, phrase by phrase), so chords in
+  another key are never offered. Measured on 1500 thesession pairs: different
+  tunes ≤ 0.31, same tune and mode median 0.78. For about 60 % of chordless
+  versions of a tune that has chords somewhere, a chorded one passes.
+- At least 4 chord symbols: part labels (`"A"`, `"B"`) look like chords.
+- **A version the user chose is never swapped**: favourites, sets and the live
+  view's own link name theirs exactly. Only `ResultRow` links carry
+  `fromSearch=1`, which is what lets `Tune.vue` swap.
+- In the live view the star and the tune link are about the version ON SCREEN
+  (`_shownSettingId`), not the matched one.
+
+The live view header also has **All versions ›** (the tune's page). It closes
+the overlay, which releases the microphone unless a
+Session Capture is running. Tests: `chordVersion.test.mjs`, and cases in
+`liveScoreFollowComponent` and `liveView`.
+
 ### Colour themes: Light, Dim, Dark (November 2026)
 
 Settings → **Appearance**, saved as `userSettings.colorTheme`

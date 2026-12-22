@@ -42,6 +42,9 @@ const USER_SETTING_DEFAULTS = {
     colorTheme: 'light',
     preferFileUpload: false,
     showAbcText: false,
+    // Show a very similar version of the tune that has chords, when the matched
+    // one has none (js/chordVersion.mjs).
+    preferChords: false,
     microphoneChoice: null,
     recordingTimeLimitSecs: 10,
     autoGainControl: false, // let the OS auto-boost quiet mic input at capture
