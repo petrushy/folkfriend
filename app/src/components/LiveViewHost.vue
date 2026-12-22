@@ -52,6 +52,8 @@ export default {
                 sessionName: this.playerHost.sessionName,
                 playing, ended, inTune,
                 error: (player && player.error) || '',
+                // The tune being looped, by name, or ''.
+                loopTitle: (player && player.loop && player.loop.title) || '',
             };
         },
         // The player's own speed control, shown here too: one value, so a tune
@@ -125,6 +127,7 @@ export default {
             if (action === 'toggle') player.togglePlay();
             else if (action === 'seek') player.seekBy(value);
             else if (action === 'skip') player.skipTune(value);
+            else if (action === 'loop') player.toggleLoop();
             else if (action === 'speed') player.setPlaybackRate(value / 100);
         },
         // The way on from the live view: the overlay covers every page, so it

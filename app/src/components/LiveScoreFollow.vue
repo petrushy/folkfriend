@@ -235,6 +235,17 @@
             <v-btn icon aria-label="Next tune" title="Next tune" @click="transport('skip', 1)">
                 <v-icon>{{ transportIcons.next }}</v-icon>
             </v-btn>
+            <v-btn
+                icon
+                :disabled="!target"
+                :color="recording.loopTitle ? 'primary' : undefined"
+                :aria-pressed="recording.loopTitle ? 'true' : 'false'"
+                :aria-label="recording.loopTitle ? `Stop looping ${recording.loopTitle}` : 'Loop the current tune'"
+                :title="recording.loopTitle ? `Stop looping ${recording.loopTitle}` : 'Loop the current tune'"
+                @click="transport('loop')"
+            >
+                <v-icon>{{ recording.loopTitle ? transportIcons.loop : transportIcons.loopOff }}</v-icon>
+            </v-btn>
             <span class="footerClock">{{ formatSecondsAsDuration(recordingSeconds) }}</span>
             <div v-if="recordingSpeed" class="recordingSpeed">
                 <v-btn
@@ -302,7 +313,7 @@
 </template>
 
 <script>
-import { mdiStar, mdiStarOutline, mdiPin, mdiPinOutline, mdiThumbDownOutline, mdiRecordCircleOutline, mdiRecordRec, mdiCrosshairsGps, mdiOpenInNew, mdiPlay, mdiPause, mdiRewind15, mdiFastForward15, mdiSkipPrevious, mdiSkipNext, mdiMicrophone } from '@mdi/js';
+import { mdiStar, mdiStarOutline, mdiPin, mdiPinOutline, mdiThumbDownOutline, mdiRecordCircleOutline, mdiRecordRec, mdiCrosshairsGps, mdiOpenInNew, mdiPlay, mdiPause, mdiRewind15, mdiFastForward15, mdiSkipPrevious, mdiSkipNext, mdiMicrophone, mdiRepeat, mdiRepeatOff } from '@mdi/js';
 import ffBackend from '@/services/backend.js';
 import eventBus from '@/eventBus.js';
 import store from '@/services/store.js';
@@ -336,7 +347,7 @@ export default {
             required: true,
         },
         // Set while the view follows a session recording rather than the
-        // microphone: { sessionName, playing, ended, inTune, error }. The
+        // microphone: { sessionName, playing, ended, inTune, error, loopTitle }. The
         // host remounts this component when the source changes, so it is one
         // or the other for its whole life. Everything about the microphone —
         // LED, recording, rejecting, position — is off then, even if a
@@ -428,6 +439,7 @@ export default {
             transportIcons: {
                 play: mdiPlay, pause: mdiPause, rewind: mdiRewind15, forward: mdiFastForward15,
                 previous: mdiSkipPrevious, next: mdiSkipNext, mic: mdiMicrophone,
+                loop: mdiRepeat, loopOff: mdiRepeatOff,
             },
             captureOnIcon: mdiRecordRec,
             captureOffIcon: mdiRecordCircleOutline,
