@@ -414,6 +414,7 @@ import { indexSetsBySetting } from '@/js/setMembership.mjs';
 import SetPartnersButton from '@/components/SetPartnersButton.vue';
 import { formatDate } from '@/js/dateFormat.mjs';
 import { fallbackReason } from '@/js/fallbackReason.mjs';
+import { hasChords, preferChordedVersion } from '@/js/chordVersion.mjs';
 
 // Absolute last-resort cap on waiting for the tune index. This should never
 // fire: ffBackend.indexReady() resolves as soon as the worker's state machine
@@ -441,10 +442,20 @@ export default {
             required: false,
             default: ''
         },
+        // Opened from a search result: settingID is the version that happened
+        // to match, not one the user chose, so "prefer versions with chords"
+        // may open another. A favourite or a set names its version exactly.
+        fromSearch: {
+            type: Boolean,
+            required: false,
+            default: false
+        },
     },
     data: function () {
         return {
             settings: null,
+            // The version opened instead of the matched one, for its chords.
+            chordSettingID: '',
             tuneSets: [],
             name: null,
             displayableAliases: [],
@@ -539,7 +550,8 @@ export default {
             const named = (this.settingID && this.customNames[String(this.settingID)] && byID(this.settingID)) ||
                 this.settings.find(s => this.customNames[String(s.setting_id)]);
             if (named) return named;
-            const opened = this.settingID ? byID(this.settingID) : null;
+            const openedID = this.chordSettingID || this.settingID;
+            const opened = openedID ? byID(openedID) : null;
             if (opened && this.favouritedSettings[opened.setting_id]) return opened;
             const starred = this.settings.find(s => this.favouritedSettings[s.setting_id]);
             return starred || opened || this.settings[0];
@@ -622,13 +634,8 @@ export default {
             this.settings = loaded.settings;
             let aliases = loaded.aliases;
 
-            // Detect chord symbols in ABC notation — chords are written as
-            // double-quoted strings e.g. "Am", "Gmaj7", "C#dim", "G/B".
-            // The pattern matches a full chord name to avoid false positives
-            // from other quoted strings (e.g. text annotations).
-            const chordPattern = /"[ABCDEFG]b?#?m?(in|aj)?7?(dim)?(\/[ABCDEFG]b?#?m?(in|aj)?7?(dim)?)?"/;
             this.settings = this.settings.map((settingData) => {
-                settingData.hasChords = chordPattern.test(settingData.abc);
+                settingData.hasChords = hasChords(settingData.abc);
                 return settingData;
             });
 
@@ -689,6 +696,7 @@ export default {
                 let favouritedIndex = this.settings.findIndex(s => this.favouritedSettings[s.setting_id]);
                 this.expandedIndex = [favouritedIndex >= 0 ? favouritedIndex : 0];
             }
+            this._preferChords();
         } catch (e) {
             console.error('Failed to load tune', e);
             this.loadError = 'Could not load tune. Please go back and try again.';
@@ -961,6 +969,20 @@ export default {
         openPlaces() {
             this.$router.push({ name: 'places' });
         },
+        // Swap the opened version for a very similar one with chords, when the
+        // user asked for that and did not pick this version themselves.
+        _preferChords() {
+            if (!this.fromSearch || !store.userSettings.preferChords) return;
+            const opened = this.settings[this.expandedIndex[0]];
+            if (!opened) return;
+            // No version was matched (a name search): a starred one is the
+            // user's own choice.
+            if (!this.settingID && this.favouritedSettings[opened.setting_id]) return;
+            const preferred = preferChordedVersion(this.settings, opened);
+            if (preferred === opened) return;
+            this.expandedIndex = [this.settings.indexOf(preferred)];
+            this.chordSettingID = String(preferred.setting_id);
+        },
         async _reloadFromIndex() {
             if (!this.tuneID || this._reloading) return;
             this._reloading = true;
@@ -970,8 +992,7 @@ export default {
                     ffBackend.aliasesFromTuneID(this.tuneID),
                 ]);
                 if (!settings || !settings.length) return;
-                const chordPattern = /"[ABCDEFG]b?#?m?(in|aj)?7?(dim)?(\/[ABCDEFG]b?#?m?(in|aj)?7?(dim)?)?"/;
-                this.settings = settings.map(s => ({ ...s, hasChords: chordPattern.test(s.abc) }));
+                this.settings = settings.map(s => ({ ...s, hasChords: hasChords(s.abc) }));
                 if (aliases && aliases.length) {
                     const displayable = aliases.map(a => utils.parseDisplayableName(a));
                     let primary = this.displayName ? aliases.indexOf(this.displayName) : 0;

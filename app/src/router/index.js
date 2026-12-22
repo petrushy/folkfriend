@@ -40,6 +40,7 @@ const routes = [{
         tuneID: route.query.tuneID || route.params.tuneID || '',
         displayName: route.query.displayName || route.params.displayName || '',
         settingID: route.query.settingID || route.params.settingID || '',
+        fromSearch: route.query.fromSearch === '1',
     })
 }, {
     path: '/history',

@@ -132,6 +132,19 @@
                     <span v-else-if="target" class="followingFlag">
                         following
                     </span>
+                    <span v-if="target && chordVersion" class="chordFlag">
+                        version with chords
+                    </span>
+                    <!-- The way on to the tune's ordinary page. Text, not one
+                         more icon in the row above. -->
+                    <button
+                        v-if="target"
+                        class="pageLinkBtn"
+                        title="Close the live view and open this tune's page"
+                        @click="openTunePage"
+                    >
+                        All versions ›
+                    </button>
                 </div>
             </div>
             <button class="exitFollowBtn" title="Exit (Esc)" @click="$emit('close')">
@@ -225,6 +238,7 @@ import SetPartnersButton from '@/components/SetPartnersButton.vue';
 import { formatSecondsAsClock } from '@/js/sessionAnalysis.js';
 import { resolveFollowTarget, applyOverride, targetScoreKey, needsScoreLoad, getLastShown, setLastShown } from '@/js/liveScoreFollow.mjs';
 import { ScoreFollower } from '@/js/scoreFollower.mjs';
+import { preferChordedVersion } from '@/js/chordVersion.mjs';
 
 // After the user touches or scrolls the score, auto-centre keeps its hands off
 // for this long. Someone reading ahead, or looking back at a bar, must not
@@ -254,7 +268,11 @@ export default {
         const lastShown = getLastShown();
         // Non-reactive: which target the cached/loading abcSetting is for.
         // See needsScoreLoad() in liveScoreFollow.mjs.
-        this._abcTargetKey = lastShown.abcTargetKey || null;
+        // A score chosen under the other "prefer chords" setting is reloaded.
+        this._preferChords = !!(store.userSettings && store.userSettings.preferChords);
+        this._abcTargetKey = !!lastShown.preferChords === this._preferChords
+            ? lastShown.abcTargetKey || null
+            : null;
         this._loadingTargetKey = null;
         // Everything loadScore()/_syncFavourited() read is set up HERE, not
         // in created(). Vue 2 runs an `immediate` watcher during initState —
@@ -289,6 +307,9 @@ export default {
             selectedTuneKey: lastShown.target ? this._optionKeyFor(lastShown.target) : null,
             loading: false,
             loadError: '',
+            // The score shown is not the matched version but a very similar
+            // one with chords (Settings → prefer versions with chords).
+            chordVersion: !!lastShown.chordVersion,
             // The listener's clock: the live view runs with no session too.
             elapsedSeconds: liveAnalysisService.listenSeconds,
             freshness: liveAnalysisService.detectionFreshness(),
@@ -361,7 +382,7 @@ export default {
             return 'Record this tune (stops by itself when the tune is over)';
         },
         hasValidSettingID() {
-            return !!this.target && store._isValidSettingID(this.target.settingId);
+            return !!this.target && store._isValidSettingID(this._shownSettingId());
         },
     },
     watch: {
@@ -431,6 +452,8 @@ export default {
             target: this.target,
             abcSetting: this.abcSetting,
             abcTargetKey: this._abcTargetKey,
+            chordVersion: this.chordVersion,
+            preferChords: this._preferChords,
             favourited: this.favourited,
         });
     },
@@ -637,9 +660,26 @@ export default {
             this._syncFavourited();
             if (needsScoreLoad(target, this._abcTargetKey, this._loadingTargetKey)) this.loadScore();
         },
+        // The version on screen, which is what the star and the tune page are
+        // about: the matched one, unless one with chords is shown instead.
+        // While a new tune's score loads, abcSetting is still the old tune's.
+        _shownSettingId() {
+            if (!this.target) return '';
+            const loaded = this._abcTargetKey === targetScoreKey(this.target);
+            return this.chordVersion && loaded && this.abcSetting
+                ? String(this.abcSetting.setting_id)
+                : this.target.settingId;
+        },
+        openTunePage() {
+            this.$emit('open-tune', {
+                tuneID: this.target.tuneId,
+                settingID: this._shownSettingId(),
+                displayName: this.target.title,
+            });
+        },
         _syncFavourited() {
             const token = ++this._favouriteToken;
-            const settingId = this.target ? this.target.settingId : '';
+            const settingId = this._shownSettingId();
             if (!store._isValidSettingID(settingId)) {
                 this.favourited = false;
                 return;
@@ -655,7 +695,8 @@ export default {
             // before the first write lands and repeats the same store call.
             if (this._togglingFavourite) return;
             const target = this.target;
-            if (!target || !store._isValidSettingID(target.settingId)) return;
+            const settingId = this._shownSettingId();
+            if (!target || !store._isValidSettingID(settingId)) return;
             this._togglingFavourite = true;
             // Set optimistically so the star responds on this click rather
             // than after the IndexedDB round-trip.
@@ -664,12 +705,12 @@ export default {
             try {
                 if (nowFavourited) {
                     await store.addFavourite({
-                        settingID: target.settingId,
-                        setting: this.abcSetting || { tune_id: target.tuneId, setting_id: target.settingId },
+                        settingID: settingId,
+                        setting: this.abcSetting || { tune_id: target.tuneId, setting_id: settingId },
                         displayName: target.title,
                     });
                 } else {
-                    await store.removeFavourite(target.settingId);
+                    await store.removeFavourite(settingId);
                 }
             } finally {
                 this._togglingFavourite = false;
@@ -721,11 +762,23 @@ export default {
                     return;
                 }
 
-                const chosen = settings.find(
+                const matched = settings.find(
                     setting => String(setting.setting_id) === String(target.settingId)
                 ) || settings[0];
+                // Another version of the detected tune picked by hand is shown
+                // as picked; choosing a different TUNE says nothing about which
+                // version of it is wanted.
+                const pickedVersion = target.overridden
+                    && String(target.tuneId) === String(target.detectedTuneId);
+                const chosen = this._preferChords && !pickedVersion
+                    ? preferChordedVersion(settings, matched)
+                    : matched;
                 this.abcSetting = chosen;
                 this._abcTargetKey = key;
+                const wasChordVersion = this.chordVersion;
+                this.chordVersion = chosen !== matched;
+                // The star is about the version on screen, which just moved.
+                if (this.chordVersion || wasChordVersion) this._syncFavourited();
                 // Arrived after the deadline: take the slow-load warning down.
                 this.loadError = '';
             } catch (e) {
@@ -996,6 +1049,17 @@ export default {
     max-width: 14em;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.pageLinkBtn {
+    color: var(--v-primary-base, #1565c0);
+    background: transparent;
+    font-size: inherit;
+    line-height: 1.6;
+    white-space: nowrap;
+    /* A taller touch target without a taller row. */
+    padding: 8px 4px;
+    margin: -8px -4px;
 }
 
 .emptyState {

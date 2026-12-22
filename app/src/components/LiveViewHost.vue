@@ -7,6 +7,7 @@
             v-if="liveView.open"
             :detections="detections"
             @close="close"
+            @open-tune="openTune"
         />
         <v-snackbar :value="!!liveView.error" :timeout="8000" bottom @input="onSnackbar">
             {{ liveView.error }}
@@ -55,6 +56,18 @@ export default {
         },
         close() {
             return closeLiveView();
+        },
+        // The way on from the live view: the overlay covers every page, so it
+        // closes first. That releases the microphone unless a Session Capture
+        // is using it; the capture itself carries on.
+        openTune({ tuneID, settingID, displayName }) {
+            closeLiveView();
+            this.$router.push({ name: 'tune', query: {
+                tuneID: String(tuneID),
+                // Exactly the version that was on screen.
+                settingID: String(settingID || ''),
+                displayName: displayName || '',
+            } }).catch(() => {}); // already on that page
         },
         onSnackbar(visible) {
             if (!visible) liveView.error = '';
