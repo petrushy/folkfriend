@@ -29,16 +29,22 @@ console.log('Set membership is exact to settingID, deduplicated and contains nam
 }
 
 {
-    const { indexSetsByTune, setsCommonToTunes } = await import('../src/js/setMembership.mjs');
+    const { setsPlayedInRun } = await import('../src/js/setMembership.mjs');
     const e = id => ({ result: { settingID: 's' + id, setting: { tune_id: id } } });
-    const byTune = indexSetsByTune([
+    const sets = [
         { id: 'r10', name: 'Reels 10', entries: [e(1), e(2)] },
         { id: 'big', name: 'Big', entries: [e(2), e(1), e(3)] },
-        { id: 'one', name: 'One', entries: [e(1)] },
-    ]);
-    assert.deepEqual(setsCommonToTunes(byTune, [1, 2]).map(s => s.id), ['r10', 'big'], 'every set holding all of the run');
-    assert.deepEqual(setsCommonToTunes(byTune, [1, 2, 4]), [], 'a tune in no set means no common set');
-    assert.deepEqual(setsCommonToTunes(byTune, [1]), [], 'a run of one has nothing to share');
-    assert.deepEqual(setsCommonToTunes(byTune, [1, null]), []);
-    console.log('Sets common to a run hold every one of its tunes.');
+        { id: 'one', name: 'One', entries: [e(1), e(1)] },
+        { id: 'gone', name: 'Gone', deleted: true, entries: [e(1), e(2)] },
+        { id: 'odd', name: 'Odd', entries: [e(1), { result: { settingID: 'x' } }] },
+    ];
+    assert.deepEqual(setsPlayedInRun(sets, [2, 1]), [{ id: 'r10', name: 'Reels 10', exact: true }],
+        'a run that is exactly the set, in any order');
+    assert.deepEqual(setsPlayedInRun(sets, [1, 2, 3, 4]).map(s => [s.id, s.exact]), [['r10', false], ['big', false]],
+        'a run holding whole sets and more');
+    assert.deepEqual(setsPlayedInRun(sets, [1, 4]), [],
+        'a run with only some of a set\'s tunes does not name it');
+    assert.deepEqual(setsPlayedInRun(sets, [1]), [], 'a run of one tune names no set');
+    assert.deepEqual(setsPlayedInRun(sets, [1, null]), []);
+    console.log('A run names a set only when it played every tune of it.');
 }

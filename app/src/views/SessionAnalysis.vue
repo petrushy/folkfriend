@@ -689,9 +689,9 @@
                                         />
                                         <!-- A run already saved as a set is called
                                              by that set's name(s), not a number. -->
-                                        <template v-if="run.commonSets.length">
+                                        <template v-if="run.savedAs.length">
                                             <v-chip
-                                                v-for="set in run.commonSets"
+                                                v-for="set in run.savedAs"
                                                 :key="set.id"
                                                 small
                                                 outlined
@@ -706,7 +706,7 @@
                                         <!-- Hidden once saved: saving again would
                                              only make a second copy of the set. -->
                                         <v-btn
-                                            v-if="!run.commonSets.length"
+                                            v-if="!run.savedAs.length"
                                             x-small
                                             text
                                             color="primary"
@@ -718,6 +718,18 @@
                                             </v-icon>
                                             Save as set
                                         </v-btn>
+                                        <template v-if="run.includes.length">
+                                            <span class="caption text--secondary">Includes:</span>
+                                            <v-chip
+                                                v-for="set in run.includes"
+                                                :key="set.id"
+                                                x-small
+                                                outlined
+                                                :to="{ name: 'sets', query: { setID: set.id } }"
+                                            >
+                                                {{ set.name }}
+                                            </v-chip>
+                                        </template>
                                     </div>
                                 </td>
                             </tr>
@@ -770,23 +782,6 @@
                                     >
                                         or: {{ rivalOptionFor(detection).title }}
                                     </button>
-                                    <div
-                                        v-if="setsForRow(detection, run).length"
-                                        class="d-flex flex-wrap align-center mt-1"
-                                        style="gap: 4px;"
-                                        aria-label="Sets that already contain this tune"
-                                    >
-                                        <span class="caption text--secondary">In sets:</span>
-                                        <v-chip
-                                            v-for="set in setsForRow(detection, run)"
-                                            :key="set.id"
-                                            x-small
-                                            outlined
-                                            :to="{ name: 'sets', query: { setID: set.id } }"
-                                        >
-                                            {{ set.name }}
-                                        </v-chip>
-                                    </div>
                                 </td>
                                 <td class="duration-cell">
                                     {{ formatSecondsAsDuration(detection.endSeconds - detection.startSeconds) }}
@@ -962,7 +957,7 @@ import { listManifests, playbackReadManifest, reclaimOrphans } from '@/services/
 import { openLiveView } from '@/services/liveView.js';
 import { saveImportedSession } from '@/services/sessionImport.js';
 import { groupIntoRuns, selectionKey, setNameFromSession } from '@/js/sessionSets.mjs';
-import { indexSetsByTune, setsCommonToTunes } from '@/js/setMembership.mjs';
+import { setsPlayedInRun } from '@/js/setMembership.mjs';
 import {
     defaultImportStart, fromDateTimeLocal, nameFromFileName, toDateTimeLocal,
 } from '@/js/sessionImport.mjs';
@@ -1196,10 +1191,14 @@ export default {
             let number = 0;
             return groupIntoRuns(rows, { windowSeconds }).map(run => {
                 const runRows = rows.slice(run.start, run.end + 1);
-                const commonSets = setsCommonToTunes(this.setsByTune, runRows.map(r => r.selectedTuneId || r.tuneId));
+                const played = setsPlayedInRun(this.tuneSets, runRows.map(r => r.selectedTuneId || r.tuneId));
+                // A run that IS a saved set is called by its name; one that
+                // holds a saved set and more keeps its number and says so.
+                const savedAs = played.filter(set => set.exact);
+                const includes = played.filter(set => !set.exact);
                 // Only unnamed runs are numbered, so the numbers have no gaps.
-                return { key: selectionKey(runRows[0]), rows: runRows, commonSets,
-                         number: runRows.length > 1 && !commonSets.length ? ++number : null };
+                return { key: selectionKey(runRows[0]), rows: runRows, savedAs, includes,
+                         number: runRows.length > 1 && !savedAs.length ? ++number : null };
             });
         },
         selectableRows() { return this.activeDetections.filter(this.canUseInSet); },
@@ -1212,7 +1211,6 @@ export default {
             const keys = new Set(this.selectedRowKeys);
             return this.selectableRows.length > 0 && this.selectableRows.every(row => keys.has(selectionKey(row)));
         },
-        setsByTune() { return indexSetsByTune(this.tuneSets); },
         activeSession() {
             if (this.viewMode === 'history') return this.selectedSession;
             if (!this.live.hasSession) return null;
@@ -2522,13 +2520,6 @@ export default {
             const keys = run.rows.filter(this.canUseInSet).map(selectionKey);
             const rest = this.selectedRowKeys.filter(k => !keys.includes(k));
             this.selectedRowKeys = this.runSelectionState(run) === 'all' ? rest : [...rest, ...keys];
-        },
-        // A row's sets, less those its run's header already names.
-        setsForRow(row, run) {
-            const tuneID = row.selectedTuneId || row.tuneId;
-            const sets = (tuneID && this.setsByTune[String(tuneID)]) || [];
-            const shown = run && run.commonSets ? run.commonSets : [];
-            return shown.length ? sets.filter(set => !shown.some(s => s.id === set.id)) : sets;
         },
         async loadTuneSets() {
             try { this.tuneSets = await store.getTuneSets(); }

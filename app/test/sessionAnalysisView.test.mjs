@@ -1632,36 +1632,22 @@ await test('editing a saved session keeps each tune\'s wall-clock span', async (
     assert.equal(tunes[1].endedAtMs, T + 1020000);
 });
 
-await test('a row shows the sets that already hold ANY setting of its tune', async () => {
-    const { vm, settle, store } = await mountView({ indexLoaded: true });
-    await settle();
-    store.__tuneSets.push({ id: 's1', name: 'Reels', entries: [{ result: { settingID: '99', setting: { tune_id: 1 } } }] });
-    await vm.loadTuneSets();
-    store.__liveSessions.push(pausedEvening());
-    await vm.refreshPastSessions();
-    vm.selectSession('eve');
-    assert.deepEqual(vm.setsForRow(vm.activeDetections[0]), [{ id: 's1', name: 'Reels' }]);
-    assert.deepEqual(vm.setsForRow(vm.activeDetections[1]), []);
-});
-
-await test('a set holding the whole run is named on the run header, not on each row', async () => {
+await test('a run is named by a set only when it played every tune of that set', async () => {
     const { vm, settle, store } = await mountView({ indexLoaded: true });
     await settle();
     const e = id => ({ result: { settingID: 's' + id, setting: { tune_id: id } } });
     store.__tuneSets.push({ id: 'r10', name: 'Reels 10', entries: [e(1), e(2)] });
-    store.__tuneSets.push({ id: 'k', name: 'Kesh sets', entries: [e(1)] });
+    store.__tuneSets.push({ id: 'part', name: 'Partly played', entries: [e(3), e(9)] });
     await vm.loadTuneSets();
     store.__liveSessions.push(pausedEvening());
     await vm.refreshPastSessions();
     vm.selectSession('eve');
     const [first, second] = vm.detectionRuns;
-    assert.deepEqual(first.commonSets, [{ id: 'r10', name: 'Reels 10' }]);
-    assert.deepEqual(second.commonSets, []);
+    assert.deepEqual(first.savedAs.map(s => s.name), ['Reels 10']);
+    assert.deepEqual(second.savedAs, [], 'one tune of a set played is not the set');
+    assert.deepEqual(second.includes, []);
     assert.equal(first.number, null, 'a saved run is called by its set name, not a number');
     assert.equal(second.number, 1, 'so the unnamed runs are numbered without a gap');
-    assert.deepEqual(vm.setsForRow(first.rows[0], first), [{ id: 'k', name: 'Kesh sets' }],
-        'the row keeps only the sets the header does not name');
-    assert.deepEqual(vm.setsForRow(first.rows[1], first), []);
 });
 
 await rm(tmpDir, { recursive: true, force: true });
