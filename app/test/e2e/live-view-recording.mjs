@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, existsSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,10 +16,12 @@ const work = mkdtempSync(path.join(tmpdir(), 'ff-live-view-recording-'));
 const profile = path.join(work, 'profile');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const types = { '.js': 'application/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+const files = new Map(readdirSync(dist, { recursive: true, withFileTypes: true }).filter(f => f.isFile())
+    .map(f => path.join(f.parentPath, f.name)).map(f => ['/' + path.relative(dist, f).split(path.sep).join('/'), f]));
 const server = createServer((req, res) => {
     if (req.url === '/__seed') { res.end('<html><body>Test setup</body></html>'); return; }
-    let file = path.join(dist, decodeURIComponent(req.url.split('?')[0]));
-    if (!file.startsWith(dist) || !existsSync(file) || path.extname(file) === '') file = path.join(dist, 'index.html');
+    // Only files listed up front are served; anything else is the app's page.
+    const file = files.get(decodeURIComponent(req.url.split('?')[0])) || path.join(dist, 'index.html');
     res.setHeader('Content-Type', types[path.extname(file)] || 'text/html');
     res.end(readFileSync(file));
 });
@@ -50,7 +52,17 @@ async function until(fn, label, timeout = 15000) {
         Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
     throw new Error(`Timed out: ${label}\n${await overlayText()}`);
 }
-const press = label => evaluate(`(() => { const b = document.querySelector('.liveScoreOverlay [aria-label=${JSON.stringify(label)}]'); if (!b) return false; b.click(); return true; })()`);
+// Clicks a control of the live view by its label, passed as data, not as code.
+async function press(label) {
+    const { result } = await send('Runtime.evaluate', { expression: 'document' });
+    const r = await send('Runtime.callFunctionOn', { objectId: result.objectId, returnByValue: true, arguments: [{ value: label }],
+        functionDeclaration: `function (label) {
+            const b = [...this.querySelectorAll('.liveScoreOverlay [aria-label]')].find(e => e.getAttribute('aria-label') === label);
+            if (b) b.click();
+            return !!b;
+        }` });
+    return r.result.value;
+}
 const overlayText = () => evaluate(`(document.querySelector('.liveScoreOverlay')?.textContent || '').replace(/\\s+/g, ' ')`);
 const shows = async (...texts) => { const t = await overlayText(); return texts.every(x => t.includes(x)); };
 const mics = () => evaluate(`window.__mics.filter(t => t.readyState === 'live').length`);
