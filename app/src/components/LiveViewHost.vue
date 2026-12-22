@@ -9,6 +9,7 @@
             :detections="recording ? recordingDetections : detections"
             :recording="recording"
             :recording-seconds="recordingSeconds"
+            :recording-speed="recordingSpeed"
             :mic-starting="liveView.starting"
             @close="close"
             @open-tune="openTune"
@@ -51,6 +52,20 @@ export default {
                 sessionName: this.playerHost.sessionName,
                 playing, ended, inTune,
                 error: (player && player.error) || '',
+            };
+        },
+        // The player's own speed control, shown here too: one value, so a tune
+        // slowed down in either place is slowed down in both.
+        recordingSpeed() {
+            const player = this.liveView.source === 'recording' ? sessionPlayer() : null;
+            if (!player) return null;
+            return {
+                percent: player.speedPercent,
+                min: player.PLAYBACK_RATE_MIN * 100,
+                max: player.PLAYBACK_RATE_MAX * 100,
+                step: player.PLAYBACK_RATE_STEP * 100,
+                // Changes when the browser refuses a speed, to put the thumb back.
+                key: player.speedSliderKey,
             };
         },
         recordingSeconds() {
@@ -110,6 +125,7 @@ export default {
             if (action === 'toggle') player.togglePlay();
             else if (action === 'seek') player.seekBy(value);
             else if (action === 'skip') player.skipTune(value);
+            else if (action === 'speed') player.setPlaybackRate(value / 100);
         },
         // The way on from the live view: the overlay covers every page, so it
         // closes first. That releases the microphone unless a Session Capture

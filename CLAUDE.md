@@ -1147,6 +1147,7 @@ moment, follows a seek at once and needs no microphone. Pure rules in
 - Opened while paused, it shows the recording only if that recording has been
   played and its player not closed (`playerHost.engaged`), and never while a
   Session Capture is running.
+- Its speed control is the player's own (`playbackRate`), not a second one.
 - The overlay is remounted when the source changes (`:key`), and everything
   about the microphone (LED, reject, record this tune, position) is off for a
   recording, even with a capture listening underneath.
