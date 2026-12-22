@@ -1151,7 +1151,7 @@ that does (`js/chordVersion.mjs`).
 - In the live view the star and the tune link are about the version ON SCREEN
   (`_shownSettingId`), not the matched one.
 
-The live view header also has **All versions ›** (the tune's page). It closes
+The live view header also has an open-in-new icon to the tune's page. It closes
 the overlay, which releases the microphone unless a
 Session Capture is running. Tests: `chordVersion.test.mjs`, and cases in
 `liveScoreFollowComponent` and `liveView`.

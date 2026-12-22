@@ -124,6 +124,7 @@ export const mdiThumbDownOutline = 'thumb-down-outline';
 export const mdiRecordCircleOutline = 'record-outline';
 export const mdiRecordRec = 'record-rec';
 export const mdiCrosshairsGps = 'crosshairs';
+export const mdiOpenInNew = 'open-in-new';
 `;
 const FAKE_SESSION_ANALYSIS = `export function formatSecondsAsClock(s) { return String(s); }`;
 // The overlay renders these; nothing here touches them.
