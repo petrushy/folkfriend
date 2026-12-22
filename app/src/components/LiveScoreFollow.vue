@@ -3,7 +3,7 @@
         <div class="liveScoreHeader">
             <div class="headerText">
                 <h2 class="tuneTitle">
-                    {{ target ? target.title : 'Listening…' }}
+                    {{ target ? target.title : (recording ? 'Session recording' : 'Listening…') }}
                     <button
                         v-if="target && hasValidSettingID"
                         class="starBtn"
@@ -45,7 +45,7 @@
                          of the screen (js/scorePosition.mjs). Off by default;
                          remembered per device. -->
                     <button
-                        v-if="target"
+                        v-if="target && !recording"
                         class="autoCenterBtn"
                         :title="autoCenter ? 'Stop following the position in the tune' : 'Follow the position in the tune — keep the line being played in view'"
                         :aria-pressed="String(autoCenter)"
@@ -62,7 +62,7 @@
                          the first bars. Disabled while audio is already being
                          recorded: it is on, so there is nothing to add. -->
                     <button
-                        v-if="captureState !== 'not-listening'"
+                        v-if="!recording && captureState !== 'not-listening'"
                         class="captureBtn"
                         :class="{ 'captureBtn--on': recordingNow, 'captureBtn--silent': captureLevel === 0 }"
                         :style="recordingNow ? captureLevelStyle : null"
@@ -86,7 +86,7 @@
                          destructive button in this row, and sitting between the
                          two most-tapped ones made it easy to hit by mistake. -->
                     <button
-                        v-if="target"
+                        v-if="target && !recording"
                         class="rejectBtn"
                         title="Not this tune — drop it and go back to the previous detection"
                         @click="rejectTune"
@@ -97,6 +97,12 @@
                     </button>
                 </h2>
                 <div class="tuneMeta">
+                    <!-- Always says which source this is: a recording and the
+                         room look the same otherwise. -->
+                    <span v-if="recording" class="recordingSource">
+                        From recording{{ recording.sessionName ? `: ${recording.sessionName}` : '' }}
+                    </span>
+                    <span v-if="recording" class="recordingStatus">{{ recordingStatus }}</span>
                     <!-- Live even while frozen, and deliberately so. Freezing
                          stops the READOUTS moving so the dots can be read; this
                          is not a readout about the pinned tune, it is the one
@@ -104,13 +110,14 @@
                          playing it. A frozen view whose light has gone red is
                          exactly the state the user needs to be able to see. -->
                     <span
+                        v-if="!recording"
                         class="freshnessLed"
                         :class="`freshnessLed--${freshness.level}`"
                         :title="freshness.detail"
                         :aria-label="`Detection: ${freshness.label}. ${freshness.detail}`"
                         role="img"
                     />
-                    <span class="freshnessLabel">{{ freshness.label }}</span>
+                    <span v-if="!recording" class="freshnessLabel">{{ freshness.label }}</span>
                     <span v-if="target" class="scoreReadout">
                         match {{ target.score.toFixed(2) }}
                     </span>
@@ -126,13 +133,13 @@
                     >
                         or: {{ rivalOffer.title }}
                     </button>
-                    <span v-if="target && autoCenter && positionReadout" class="positionReadout">
+                    <span v-if="target && !recording && autoCenter && positionReadout" class="positionReadout">
                         {{ positionReadout }}
                     </span>
-                    <span v-if="capturing" class="captureFlag">
+                    <span v-if="capturing && !recording" class="captureFlag">
                         ● REC this tune
                     </span>
-                    <span v-else-if="captureNote" class="captureNote">
+                    <span v-else-if="captureNote && !recording" class="captureNote">
                         {{ captureNote }}
                     </span>
                     <span v-if="target && frozen" class="frozenFlag">
@@ -141,7 +148,7 @@
                     <span v-else-if="target && target.overridden" class="overrideFlag">
                         manual pick
                     </span>
-                    <span v-else-if="target" class="followingFlag">
+                    <span v-else-if="target && !recording" class="followingFlag">
                         following
                     </span>
                 </div>
@@ -159,7 +166,7 @@
             @pointerdown="onManualScroll"
         >
             <div
-                v-if="autoCenter && followBand"
+                v-if="!recording && autoCenter && followBand"
                 class="followBand"
                 :style="{ top: `${followBand.top}px`, height: `${followBand.height}px` }"
                 aria-hidden="true"
@@ -172,6 +179,15 @@
                 class="mb-3"
             >
                 {{ loadError }}
+            </v-alert>
+            <v-alert
+                v-if="recording && recording.error"
+                type="warning"
+                dense
+                text
+                class="mb-3"
+            >
+                {{ recording.error }}
             </v-alert>
 
             <AbcDisplay
@@ -192,12 +208,49 @@
                     class="mb-4"
                 />
                 <p class="mb-0">
-                    {{ loading ? 'Loading score…' : 'Waiting for a tune to be recognised. Keep playing — the score appears here on its own and switches when the tune changes.' }}
+                    {{ loading ? 'Loading score…' : recording ? 'No tune in the session\'s list here. The score appears when the recording reaches one.' : 'Waiting for a tune to be recognised. Keep playing — the score appears here on its own and switches when the tune changes.' }}
                 </p>
             </div>
         </div>
 
-        <div class="liveScoreFooter">
+        <!-- The overlay covers the player, so it carries the controls. -->
+        <div v-if="recording" class="recordingControls">
+            <v-btn icon aria-label="Previous tune" title="Previous tune" @click="transport('skip', -1)">
+                <v-icon>{{ transportIcons.previous }}</v-icon>
+            </v-btn>
+            <v-btn icon aria-label="Back 15 seconds" title="Back 15 seconds" @click="transport('seek', -15)">
+                <v-icon>{{ transportIcons.rewind }}</v-icon>
+            </v-btn>
+            <v-btn
+                icon
+                color="primary"
+                :aria-label="recording.playing ? 'Pause recording' : 'Play recording'"
+                @click="transport('toggle')"
+            >
+                <v-icon large>{{ recording.playing ? transportIcons.pause : transportIcons.play }}</v-icon>
+            </v-btn>
+            <v-btn icon aria-label="Forward 15 seconds" title="Forward 15 seconds" @click="transport('seek', 15)">
+                <v-icon>{{ transportIcons.forward }}</v-icon>
+            </v-btn>
+            <v-btn icon aria-label="Next tune" title="Next tune" @click="transport('skip', 1)">
+                <v-icon>{{ transportIcons.next }}</v-icon>
+            </v-btn>
+            <span class="footerClock">{{ formatSecondsAsDuration(recordingSeconds) }}</span>
+            <v-btn
+                v-if="!recording.playing"
+                small
+                outlined
+                color="primary"
+                class="listenBtn"
+                :loading="micStarting"
+                @click="$emit('listen')"
+            >
+                <v-icon small left>{{ transportIcons.mic }}</v-icon>
+                Listen with microphone
+            </v-btn>
+        </div>
+
+        <div v-if="!recording || (target && target.tuneOptions.length > 1)" class="liveScoreFooter">
             <v-select
                 v-if="target && target.tuneOptions.length > 1"
                 v-model="selectedTuneKey"
@@ -214,7 +267,7 @@
             <div v-else class="footerHint">
                 {{ frozen ? 'Frozen' : 'Auto-switching' }} · {{ formatSecondsAsClock(elapsedSeconds) }}
             </div>
-            <span v-if="target && target.tuneOptions.length > 1" class="footerClock">
+            <span v-if="!recording && target && target.tuneOptions.length > 1" class="footerClock">
                 <!-- The clock is the only footer text in this branch, so the
                      frozen state has to be carried here too — otherwise it is
                      announced everywhere except the one layout where the
@@ -226,7 +279,7 @@
 </template>
 
 <script>
-import { mdiStar, mdiStarOutline, mdiPin, mdiPinOutline, mdiThumbDownOutline, mdiRecordCircleOutline, mdiRecordRec, mdiCrosshairsGps, mdiOpenInNew } from '@mdi/js';
+import { mdiStar, mdiStarOutline, mdiPin, mdiPinOutline, mdiThumbDownOutline, mdiRecordCircleOutline, mdiRecordRec, mdiCrosshairsGps, mdiOpenInNew, mdiPlay, mdiPause, mdiRewind15, mdiFastForward15, mdiSkipPrevious, mdiSkipNext, mdiMicrophone } from '@mdi/js';
 import ffBackend from '@/services/backend.js';
 import eventBus from '@/eventBus.js';
 import store from '@/services/store.js';
@@ -234,8 +287,9 @@ import liveAnalysisService from '@/services/liveAnalysis.js';
 import AbcDisplay from '@/components/AbcDisplay.vue';
 import TuneBackgroundButton from '@/components/TuneBackgroundButton.vue';
 import SetPartnersButton from '@/components/SetPartnersButton.vue';
-import { formatSecondsAsClock } from '@/js/sessionAnalysis.js';
+import { formatSecondsAsClock, formatSecondsAsDuration } from '@/js/sessionAnalysis.js';
 import { resolveFollowTarget, applyOverride, targetScoreKey, needsScoreLoad, getLastShown, setLastShown } from '@/js/liveScoreFollow.mjs';
+import { recordingStatus } from '@/js/recordingFollow.mjs';
 import { ScoreFollower } from '@/js/scoreFollower.mjs';
 import { preferChordedVersion } from '@/js/chordVersion.mjs';
 
@@ -257,6 +311,24 @@ export default {
         detections: {
             type: Array,
             required: true,
+        },
+        // Set while the view follows a session recording rather than the
+        // microphone: { sessionName, playing, ended, inTune, error }. The
+        // host remounts this component when the source changes, so it is one
+        // or the other for its whole life. Everything about the microphone —
+        // LED, recording, rejecting, position — is off then, even if a
+        // Session Capture is listening underneath.
+        recording: {
+            type: Object,
+            default: null,
+        },
+        recordingSeconds: {
+            type: Number,
+            default: 0,
+        },
+        micStarting: {
+            type: Boolean,
+            default: false,
         },
     },
     data() {
@@ -325,6 +397,10 @@ export default {
             unfrozenIcon: mdiPinOutline,
             rejectIcon: mdiThumbDownOutline,
             tunePageIcon: mdiOpenInNew,
+            transportIcons: {
+                play: mdiPlay, pause: mdiPause, rewind: mdiRewind15, forward: mdiFastForward15,
+                previous: mdiSkipPrevious, next: mdiSkipNext, mic: mdiMicrophone,
+            },
             captureOnIcon: mdiRecordRec,
             captureOffIcon: mdiRecordCircleOutline,
             // Read from the service, which owns the capture — the overlay
@@ -359,6 +435,9 @@ export default {
             if (!target || target.overridden || !target.closeRival) return null;
             if (String(target.closeRival.tuneId) === String(target.tuneId)) return null;
             return target.closeRival;
+        },
+        recordingStatus() {
+            return this.recording ? recordingStatus(this.recording) : '';
         },
         recordingNow() {
             return this.captureLevel !== null && this.captureLevel !== undefined;
@@ -401,6 +480,7 @@ export default {
         document.addEventListener('keydown', this._onKeyDown);
 
         this._onTimerTick = (secs) => {
+            if (this.recording) return;
             this.elapsedSeconds = secs;
             // Driven by the clock, not by detections: its job is to change
             // while nothing is being recognised.
@@ -414,6 +494,13 @@ export default {
             this._updateFollowPosition();
         };
         eventBus.$on('liveListenTick', this._onTimerTick);
+
+        // A failed load is retried by the next detection, but a recording
+        // brings none until the tune changes: retry when the index arrives.
+        this._onIndexLoaded = () => {
+            if (this.target && needsScoreLoad(this.target, this._abcTargetKey, this._loadingTargetKey)) this.loadScore();
+        };
+        eventBus.$on('indexLoaded', this._onIndexLoaded);
 
         this._onScorePosition = () => this._updateFollowPosition();
         eventBus.$on('liveScorePosition', this._onScorePosition);
@@ -441,6 +528,7 @@ export default {
         document.removeEventListener('keydown', this._onKeyDown);
         document.removeEventListener('visibilitychange', this._onVisibilityChange);
         eventBus.$off('liveListenTick', this._onTimerTick);
+        eventBus.$off('indexLoaded', this._onIndexLoaded);
         eventBus.$off('liveScorePosition', this._onScorePosition);
         eventBus.$off('liveAnalysisCaptureState', this._onCaptureState);
         clearTimeout(this._captureNoteTimer);
@@ -459,6 +547,10 @@ export default {
     },
     methods: {
         formatSecondsAsClock,
+        formatSecondsAsDuration,
+        transport(action, value) {
+            this.$emit('transport', { action, value });
+        },
         async _requestWakeLock() {
             if (this._wakeLock || !navigator.wakeLock) return;
             try {
@@ -504,7 +596,7 @@ export default {
         // from another page, and the button must show it too. The read is
         // two property lookups, so this costs nothing measurable.
         _syncCaptureLevelPolling() {
-            const listening = this.captureState !== 'not-listening';
+            const listening = !this.recording && this.captureState !== 'not-listening';
             if (listening && !this._captureLevelTimer) {
                 this._captureLevelTimer = setInterval(() => {
                     this.captureLevel = liveAnalysisService.recordingLevel();
@@ -557,7 +649,8 @@ export default {
         // Where in the tune the music is, and — when auto-centre is on and the
         // view is neither frozen nor being scrolled by hand — move it there.
         _updateFollowPosition() {
-            if (!this.autoCenter) return;
+            // The analysed position is the room's, not the recording's.
+            if (!this.autoCenter || this.recording) return;
             const display = this.$refs && this.$refs.abcDisplay;
             const target = this.target;
             const setting = this.abcSetting;
@@ -748,6 +841,10 @@ export default {
             try {
                 // The previous score deliberately stays on screen until the new
                 // one is ready, so a tune change doesn't flash an empty page.
+                // Listening starts only on a usable index; a recording can be
+                // opened while it is still loading, when a lookup answers [].
+                if (this.recording) await ffBackend.indexReady();
+                if (token !== this._loadToken) return;
                 const settings = await ffBackend.settingsFromTuneID(target.tuneId);
                 // A newer call already claimed _loadingTargetKey for its own key
                 // — leave it alone, only our own token's bookkeeping is stale.
@@ -1070,6 +1167,29 @@ export default {
     padding: 8px max(12px, env(safe-area-inset-right, 12px)) max(8px, env(safe-area-inset-bottom, 8px)) max(12px, env(safe-area-inset-left, 12px));
     border-top: 1px solid var(--ff-border, rgba(0, 0, 0, 0.08));
     background: var(--ff-overlay, rgba(255, 255, 255, 0.92));
+}
+
+.recordingControls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 6px max(12px, env(safe-area-inset-right, 12px)) max(6px, env(safe-area-inset-bottom, 6px)) max(12px, env(safe-area-inset-left, 12px));
+    border-top: 1px solid var(--ff-border, rgba(0, 0, 0, 0.08));
+    background: var(--ff-overlay, rgba(255, 255, 255, 0.92));
+}
+
+.listenBtn {
+    margin-left: 8px;
+}
+
+.recordingSource {
+    overflow-wrap: anywhere;
+}
+
+.recordingStatus {
+    font-weight: 500;
 }
 
 .overrideSelect {

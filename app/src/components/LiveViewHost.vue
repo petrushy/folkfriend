@@ -5,9 +5,15 @@
              See services/liveView.js. -->
         <LiveScoreFollow
             v-if="liveView.open"
-            :detections="detections"
+            :key="liveView.source"
+            :detections="recording ? recordingDetections : detections"
+            :recording="recording"
+            :recording-seconds="recordingSeconds"
+            :mic-starting="liveView.starting"
             @close="close"
             @open-tune="openTune"
+            @transport="onTransport"
+            @listen="listen"
         />
         <v-snackbar :value="!!liveView.error" :timeout="8000" bottom @input="onSnackbar">
             {{ liveView.error }}
@@ -19,7 +25,11 @@
 import eventBus from '@/eventBus.js';
 import liveAnalysisService from '@/services/liveAnalysis.js';
 import LiveScoreFollow from '@/components/LiveScoreFollow.vue';
-import { liveView, closeLiveView } from '@/services/liveView.js';
+import {
+    liveView, closeLiveView, followRecording, listenWithMicrophone,
+} from '@/services/liveView.js';
+import { playerHost, sessionPlayer } from '@/services/sessionPlayerHost.js';
+import { recordingDetection } from '@/js/recordingFollow.mjs';
 import { buildDetectionRow } from '@/js/sessionAnalysis.js';
 
 export default {
@@ -27,13 +37,45 @@ export default {
     components: { LiveScoreFollow },
     data: () => ({
         liveView,
+        playerHost,
         detections: [],
     }),
+    computed: {
+        // The recording being followed, or null while listening. The position
+        // is separate: it changes several times a second.
+        recording() {
+            if (this.liveView.source !== 'recording') return null;
+            const { playing, ended, inTune } = this.playerHost.playback;
+            const player = sessionPlayer();
+            return {
+                sessionName: this.playerHost.sessionName,
+                playing, ended, inTune,
+                error: (player && player.error) || '',
+            };
+        },
+        recordingSeconds() {
+            const player = this.liveView.source === 'recording' ? sessionPlayer() : null;
+            return player ? Math.floor(player.currentSeconds) : 0;
+        },
+        // The one tune under the playhead; between tunes, the last one.
+        recordingDetections() {
+            const id = this.playerHost.playback.detectionId;
+            const tune = id === null ? null : (this.playerHost.detections || []).find(d => d.id === id);
+            const detection = recordingDetection(tune);
+            return detection ? [buildDetectionRow(detection)] : [];
+        },
+    },
     watch: {
         // Opening reads the listener's list as it is NOW: updates that
         // arrived while the view was closed were not kept here.
         'liveView.open'(open) {
             if (open) this._refresh(liveAnalysisService.liveDetections);
+        },
+        'liveView.source'(source) {
+            if (source === 'mic') this._refresh(liveAnalysisService.liveDetections);
+        },
+        'playerHost.playback.playing'(playing) {
+            if (playing) followRecording();
         },
     },
     created() {
@@ -42,7 +84,8 @@ export default {
         this._onUpdate = detections => this._refresh(detections);
         // The listener stopped under the view (the loop failed): a score with
         // no microphone behind it claims to follow something it cannot hear.
-        this._onListeningStopped = () => { liveView.open = false; };
+        // Following a recording it hears nothing anyway, and stays.
+        this._onListeningStopped = () => { if (liveView.source === 'mic') liveView.open = false; };
         eventBus.$on('liveViewUpdate', this._onUpdate);
         eventBus.$on('liveListeningStopped', this._onListeningStopped);
     },
@@ -56,6 +99,17 @@ export default {
         },
         close() {
             return closeLiveView();
+        },
+        listen() {
+            return listenWithMicrophone();
+        },
+        // Called straight from the tap: iOS starts audio only in a gesture.
+        onTransport({ action, value }) {
+            const player = sessionPlayer();
+            if (!player) return;
+            if (action === 'toggle') player.togglePlay();
+            else if (action === 'seek') player.seekBy(value);
+            else if (action === 'skip') player.skipTune(value);
         },
         // The way on from the live view: the overlay covers every page, so it
         // closes first. That releases the microphone unless a Session Capture
