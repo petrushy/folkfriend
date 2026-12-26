@@ -52,6 +52,10 @@
             <VolumeMeter :active="searchState === 'recording' || searchState === 'listening'" />
         </v-row>
 
+        <!-- Not tied to the recording state: it stays after a silent recording
+             ends, when the search has just failed because of it. -->
+        <MicSilenceNotice class="mx-4 mx-sm-auto" />
+
         <v-row justify="center" class="monitor-row px-4" style="gap: 4px;">
             <v-btn
                 small
@@ -155,6 +159,7 @@
 <script>
 import RecorderButton from '@/components/RecorderButton';
 import VolumeMeter from '@/components/VolumeMeter';
+import MicSilenceNotice from '@/components/MicSilenceNotice';
 import ffBackend from '@/services/backend';
 import audioService from '@/services/audio';
 import store from '@/services/store';
@@ -170,6 +175,7 @@ export default {
     components: {
         RecorderButton,
         VolumeMeter,
+        MicSilenceNotice,
     },
     data: function () {
         return {
@@ -247,11 +253,15 @@ export default {
         // The mic can be taken away by another app (or by iOS backgrounding
         // us). micService retries in the background; say so rather than
         // leaving a listening session that silently hears nothing.
+        // While it is silent, MicSilenceNotice says so; a rebuild that brought
+        // back a silent microphone must not be announced as "reconnected".
         this._onMicLost = () => {
+            if (micService.silentInput) return;
             this.snackbar = true;
             this.snackbarText = 'Lost access to the microphone — retrying…';
         };
         this._onMicRecovered = () => {
+            if (micService.silentInput) return;
             this.snackbar = true;
             this.snackbarText = 'Microphone reconnected';
         };

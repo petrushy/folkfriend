@@ -627,6 +627,59 @@ await test('a microphone that stays silent through a rebuild is reported', async
     await mic.stopContinuous();
 });
 
+// 48 kHz / 1024-sample buffers.
+const buffersFor = seconds => Math.ceil(seconds * 48000 / 1024);
+const silences = bus => bus.emitted.filter(([name]) => name === 'micSilence').map(([, value]) => value);
+
+await test('a silent microphone is named within a 10 s recording, and after it', async () => {
+    const { mic, bus } = await loadMic();
+    env.trackLabel = 'BlackHole 2ch';
+    await mic.startRecording();
+    env.contexts[0].deliver(buffersFor(2), 0);
+    assert.equal(mic.silentInput, null, 'a device waking up is not condemned');
+    env.contexts[0].deliver(buffersFor(1.1), 0);
+    assert.equal(mic.silentInput.label, 'BlackHole 2ch');
+    assert.equal(silences(bus).length, 1);
+
+    await mic.stopRecording();
+    assert.ok(mic.silentInput, 'still there when the search fails because of it');
+    await mic.startContinuous(10);
+    assert.equal(mic.silentInput, null, 'a new attempt starts clean');
+    await mic.stopContinuous();
+});
+
+await test('a quiet room is not a silent microphone, and one sound clears the notice', async () => {
+    const { mic, bus } = await loadMic();
+    await mic.startContinuous(10);
+    env.contexts[0].deliver(buffersFor(10), 1e-4);
+    assert.equal(mic.silentInput, null);
+
+    env.contexts[0].deliver(buffersFor(4), 0);
+    assert.ok(mic.silentInput);
+    env.contexts[0].deliver(1, 0.05);
+    assert.equal(mic.silentInput, null);
+    assert.equal(silences(bus).pop(), null, 'and the screens are told');
+
+    // Silence has to be unbroken: the count starts again.
+    env.contexts[0].deliver(buffersFor(2), 0);
+    assert.equal(mic.silentInput, null);
+    await mic.stopContinuous();
+});
+
+await test('a rebuild that brings back silence keeps the notice up', async () => {
+    const { mic, bus } = await loadMic();
+    await mic.startContinuous(10);
+    env.contexts[0].deliver(buffersFor(4), 0);
+    mic._lastSoundAt = Date.now() - 11_000;
+    await mic.ensureMicHealthy();
+    assert.equal(env.streams.length, 2, 'rebuilt');
+    assert.ok(mic.silentInput);
+    assert.equal(silences(bus).length, 1, 'without blinking off and on');
+
+    await mic.stopContinuous();
+    assert.equal(mic.silentInput, null, 'nothing is listening, so nothing is silent');
+});
+
 await test('silence is ignored while the tab is in the background', async () => {
     const { mic } = await loadMic();
     await mic.startContinuous(10);

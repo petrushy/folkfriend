@@ -85,6 +85,14 @@ const SILENT_RMS = 1e-6;
 // audio resets it.
 const SILENT_WINDOWS_MS = [10_000, 30_000, 60_000];
 
+// How much unbroken silence to hear before telling the user, which is a
+// different question from when to REBUILD. The rebuild above is slow on
+// purpose, and a 10 s recording is over before it says anything: a computer
+// whose browser had picked a virtual input (BlackHole, December 2026) recorded
+// nothing at all with nothing on screen. A notice costs nothing if wrong and
+// goes away with the first sound; three seconds lets a headset wake up.
+const SILENT_NOTICE_SECONDS = 3;
+
 // After resuming a suspended context, how long to wait for the first buffer
 // before concluding it is never coming. One ScriptProcessor buffer at 48 kHz is
 // ~21 ms, so this is very generous.
@@ -192,6 +200,12 @@ class MicService {
         this._lastSoundAt = 0;
         this._silenceStrikes = 0;
         this._silenceReported = false;
+        // Silent samples since the last sound, and what to tell the user once
+        // that has gone on too long — see silentInput. Counted in samples, not
+        // wall clock, so time spent backgrounded is not heard as silence, and
+        // NOT reset by a rebuild, which would blink the notice off each time.
+        this._silentSamples = 0;
+        this._silentInput = null;
         // Energy of the previous chunk, and whether the latest run of
         // soundless chunks is a REPEAT rather than zeroes — only for saying
         // which it was. See the note above SILENT_RMS's neighbour.
@@ -276,6 +290,21 @@ class MicService {
     // interpreted — see backend._applySampleRateForJob.
     get sampleRate() {
         return (this.audioCtx && this.audioCtx.sampleRate) || this._recordingSampleRate || null;
+    }
+
+    // Set while the open microphone is delivering nothing at all: its applied
+    // settings ({ label, sampleRate, ... }, or {} if the browser will not
+    // say). null when it is heard. Stays set after a one-shot recording ends
+    // silent, until the next capture, because by then the user is looking at
+    // "could not detect any music" and this is why. 'micSilence' announces
+    // every change.
+    get silentInput() { return this._silentInput; }
+
+    _setSilentInput(value) {
+        if (!value) this._silentSamples = 0;
+        if (value === this._silentInput) return;
+        this._silentInput = value;
+        eventBus.$emit('micSilence', value);
     }
 
     // The live capture stream, for anything that needs to consume the audio
@@ -649,9 +678,15 @@ class MicService {
         if (audible && !repeat) {
             this._lastSoundAt = Date.now();
             this._silenceStrikes = 0;
+            this._setSilentInput(null);
             if (this._silenceReported) {
                 this._silenceReported = false;
                 eventBus.$emit('micRecovered');
+            }
+        } else {
+            this._silentSamples += channelData.length;
+            if (!this._silentInput && this._silentSamples >= SILENT_NOTICE_SECONDS * this.sampleRate) {
+                this._setSilentInput(this.appliedAudioSettings || {});
             }
         }
 
@@ -873,6 +908,7 @@ class MicService {
             return;
         }
         store.setSearchState(store.searchStates.RECORDING);
+        this._setSilentInput(null);
         this._recordingPcm = [];
         store.state.lastRecordedPcm = null; // repopulated when this recording stops
 
@@ -915,6 +951,7 @@ class MicService {
 
         this._continuousTransition = (async () => {
             store.setSearchState(store.searchStates.LISTENING);
+            this._setSilentInput(null);
             this._ringBuffer = [];
 
             try {
@@ -960,6 +997,7 @@ class MicService {
         }
         await this._endCapture();
 
+        this._setSilentInput(null);
         this._ringBuffer = [];
         this._rmsSquaredSum = 0;
         this._rmsSampleCount = 0;

@@ -32,3 +32,16 @@ export function describeMicInput(settings) {
     const namedBluetooth = !!name && BLUETOOTH_NAME.test(name) && !BUILT_IN_NAME.test(name);
     return { name, bluetooth: namedBluetooth || narrowband, narrowband };
 }
+
+// What to say when that microphone is delivering no sound at all. Naming it is
+// the point: "BlackHole 2ch" explains itself, "no sound" does not.
+export function silentInputMessage(settings) {
+    const { name, bluetooth } = describeMicInput(settings);
+    const from = name ? `\u201c${name}\u201d` : 'the microphone';
+    if (bluetooth) {
+        return `No sound from ${from}. A Bluetooth headset seems to be in use as the microphone: `
+            + 'disconnect it to use the built-in one.';
+    }
+    return `No sound from ${from}. Check that it is not muted, and that it is the microphone `
+        + 'selected in your browser or system settings.';
+}
