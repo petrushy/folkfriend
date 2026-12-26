@@ -171,6 +171,7 @@
                 :style="{ top: `${followBand.top}px`, height: `${followBand.height}px` }"
                 aria-hidden="true"
             />
+            <MicSilenceNotice v-if="!recording" />
             <v-alert
                 v-if="loadError"
                 type="warning"
@@ -321,6 +322,7 @@ import liveAnalysisService from '@/services/liveAnalysis.js';
 import recordingPosition from '@/services/recordingPosition.js';
 import AbcDisplay from '@/components/AbcDisplay.vue';
 import TuneBackgroundButton from '@/components/TuneBackgroundButton.vue';
+import MicSilenceNotice from '@/components/MicSilenceNotice.vue';
 import SetPartnersButton from '@/components/SetPartnersButton.vue';
 import { formatSecondsAsClock, formatSecondsAsDuration } from '@/js/sessionAnalysis.js';
 import { resolveFollowTarget, applyOverride, targetScoreKey, needsScoreLoad, getLastShown, setLastShown } from '@/js/liveScoreFollow.mjs';
@@ -344,7 +346,7 @@ const SCORE_LOAD_SLOW_MESSAGE =
 
 export default {
     name: 'LiveScoreFollow',
-    components: { AbcDisplay, TuneBackgroundButton, SetPartnersButton },
+    components: { AbcDisplay, MicSilenceNotice, TuneBackgroundButton, SetPartnersButton },
     props: {
         detections: {
             type: Array,

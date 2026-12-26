@@ -5141,6 +5141,16 @@ repeating the same sound"). ⚠️ The diagnosis is inferred from the frozen met
 not measured on the device. The test fake's `deliver()` now varies each buffer
 by a hair for this reason; `deliverFrozen()` models the failure.
 
+**Silence is SHOWN long before it is acted on** (December 2026). Edge on a Mac
+had BlackHole 2ch (a virtual input) as its microphone: a 10 s recording is over
+before the first rebuild, and `micLost` needs ~40 s, so nothing on screen said
+why. After 3 s of unbroken silence `micService.silentInput` is set
+(`'micSilence'` event) and `MicSilenceNotice`, on Search and in the live view,
+names the microphone. It is counted in samples, survives a rebuild, clears on
+the first sound, and stays after a silent one-shot recording until the next
+capture. While it is set, Search does not announce "Microphone reconnected":
+a rebuild that brings back silence has reconnected nothing.
+
 **`noiseSuppression: false` is now requested explicitly**, alongside
 `echoCancellation: false`. All three of these constraints are the browser's
 VOICE processing chain, tuned for speech on a call, and this app feeds music to
