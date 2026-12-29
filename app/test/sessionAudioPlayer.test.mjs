@@ -2178,6 +2178,7 @@ async function playingFirstClip() {
     store.__setClipFactory(exactClips);
     store.__clipCalls.length = 0;
     await vm.playFrom(10, { autoplay: false });
+    vm.onLoadedMetadata();
     vm.playing = true;
     return vm;
 }
@@ -2238,6 +2239,7 @@ await test('a seek anywhere inside a multi-segment clip does not reload it', asy
     vm.onTimeUpdate();
     await settle();
     await vm.onEnded();
+    vm.onLoadedMetadata();
     const calls = clipLoads().length;
     const loads = vm.$refs.audio.loads;
 
@@ -2339,6 +2341,74 @@ await test('pausing after the source is set, before its metadata, also holds', a
     vm.onLoadedMetadata();
     assert.equal(wait.plays, 0);
     assert.equal(vm.playing, false);
+});
+
+await test('a seek into the incoming clip, then a pause, both hold when its metadata arrives', async () => {
+    const wait = await waitingForNextClip();
+    const { vm } = wait;
+    wait.arrive();
+    await wait.ending;                 // source set, metadata still to come
+    const loads = vm.$refs.audio.loads;
+    await vm.playFrom(240);
+    assert.equal(vm.waitingForAudio, true, 'still waiting: nothing can play yet');
+    vm.pause();
+    vm.$refs.audio.ended = false;
+    vm.onLoadedMetadata();
+    assert.equal(vm.$refs.audio.loads, loads, 'the clip is not loaded again');
+    assert.equal(vm.$refs.audio.currentTime, 240, 'not back at the clip\'s start');
+    assert.equal(vm.currentSeconds, 240);
+    assert.equal(wait.plays, 0);
+    assert.equal(vm.playing, false);
+});
+
+await test('a seek into the incoming clip plays from there, once', async () => {
+    const wait = await waitingForNextClip();
+    const { vm } = wait;
+    wait.arrive();
+    await wait.ending;
+    await vm.playFrom(240);
+    vm.$refs.audio.ended = false;
+    vm.onLoadedMetadata();
+    assert.equal(vm.$refs.audio.currentTime, 240);
+    assert.equal(wait.plays, 1);
+});
+
+await test('a jump to another clip obeys a seek and a pause made before its metadata', async () => {
+    // No handover here: the user tapped somewhere else while playing.
+    const vm = await playingFirstClip();
+    let plays = 0;
+    vm.$refs.audio.play = () => { plays++; return Promise.resolve(); };
+    await vm.playFrom(400);
+    await vm.playFrom(450);
+    vm.pause();
+    vm.onLoadedMetadata();
+    assert.equal(vm.$refs.audio.currentTime, 450);
+    assert.equal(plays, 0);
+});
+
+await test('a skip just after ▶ does not cancel the play', async () => {
+    // `playing` is still false until the element starts, so a skip passes
+    // autoplay: false without anyone having asked for a pause.
+    const vm = await playingFirstClip();
+    vm.playing = false;
+    let plays = 0;
+    vm.$refs.audio.play = () => { plays++; return Promise.resolve(); };
+    await vm.playFrom(400);
+    await vm.playFrom(415, { autoplay: false });
+    vm.onLoadedMetadata();
+    assert.equal(vm.$refs.audio.currentTime, 415);
+    assert.equal(plays, 1);
+});
+
+await test('a clip the browser refused does not leave later seeks waiting for it', async () => {
+    const vm = await playingFirstClip();
+    await vm.playFrom(400);
+    vm.$refs.audio.error = { code: 3 };
+    vm.onAudioError();
+    let plays = 0;
+    vm.$refs.audio.play = () => { plays++; return Promise.resolve(); };
+    await vm.playFrom(450);
+    assert.equal(plays, 1, 'tried at once, so a failure is reported');
 });
 
 await test('pause then play while waiting plays the next clip, not the finished one', async () => {

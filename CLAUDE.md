@@ -3003,6 +3003,10 @@ whole window. ⚠️ Read from the code; not reproduced on the device.
 - **Pause works while waiting.** The element has already ended, so it fires no
   `pause` event. While `waitingForAudio` is set, `_pauseRequested` alone decides
   whether the next clip plays when it lands.
+- **Between a new source and its `loadedmetadata`, a seek or pause edits the
+  pending request** (`pendingSeekSeconds`, `_autoplayAfterLoad`). Seeking the
+  element directly ended the wait early: the metadata then went back to the old
+  target and played over a pause. Found in review of PR #163.
 - "Loading…" shows after 400 ms, also in the mini player and the live view.
 - After a failed handover ▶ loads the next segment; it used to start the
   finished clip over.

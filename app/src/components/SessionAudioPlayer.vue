@@ -646,6 +646,8 @@ export default {
             driftRatio: 1,
             driftSeconds: 0,
             objectUrl: null,
+            // Where to go once the clip just put in the element reports its
+            // metadata; null when none is awaited.
             pendingSeekSeconds: null,
             // What the recording's channels actually CONTAIN, measured from
             // decoded audio rather than taken from the manifest, PER TRACK:
@@ -1105,6 +1107,7 @@ export default {
             this._pendingCloudPlay = null;
             this._cancelPrefetch();
             this.waitingForAudio = false;
+            this.pendingSeekSeconds = null;
             const audio = this.$refs.audio;
             if (audio) {
                 try { audio.pause(); } catch (e) { /* not loaded */ }
@@ -1202,6 +1205,20 @@ export default {
                 // silently overridden by the one they had already moved on
                 // from. Every seek invalidates the seeks before it.
                 this._loadGeneration = (this._loadGeneration || 0) + 1;
+                // That clip is in the element but its metadata is not: hand
+                // the new target to onLoadedMetadata(), which would otherwise
+                // seek back to the old one, and play whatever was asked since.
+                if (this.pendingSeekSeconds !== null) {
+                    this.pendingSeekSeconds = target;
+                    this._loadedSeekSeconds = target;
+                    this.currentSeconds = target;
+                    // Outside a handover `playing` is false until the element
+                    // starts, so a skip right after ▶ passes autoplay: false
+                    // without meaning a pause.
+                    this._autoplayAfterLoad = autoplay ||
+                        (!this.waitingForAudio && this._autoplayAfterLoad);
+                    return;
+                }
                 this.waitingForAudio = false;
                 this._seekWithin(target);
                 if (autoplay) this._play();
@@ -2050,7 +2067,8 @@ export default {
             // Between two clips the element has already ended, so it fires no
             // 'pause': the button would stay on ⏸ and the next clip start
             // anyway.
-            if (this.waitingForAudio) {
+            // The same goes for any clip whose metadata is still to come.
+            if (this.waitingForAudio || this.pendingSeekSeconds !== null) {
                 this._autoplayAfterLoad = false;
                 this.playing = false;
             }
@@ -2565,6 +2583,9 @@ export default {
             const audio = this.$refs.audio;
             if (!audio || !audio.getAttribute('src')) return;
             const code = audio.error && audio.error.code;
+            // No metadata is coming for a refused clip, so nothing may wait
+            // for it.
+            this.pendingSeekSeconds = null;
             // 4 is SRC_NOT_SUPPORTED: these BYTES, not this situation.
             if (code === 4 && this._retryFromTrackStart(this._autoplayAfterLoad)) return;
             this.waitingForAudio = false;
