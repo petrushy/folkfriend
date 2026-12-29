@@ -1000,11 +1000,15 @@ export default {
             if (pending && pending.id === this.sessionId) this.playFrom(pending.seconds, { autoplay: pending.autoplay });
         };
         eventBus.$on('dropboxConnected', this._onDropboxConnected);
+        // Converted to MP3: the pieces this manifest names are gone.
+        this._onAudioReplaced = ({ sessionId }) => { if (sessionId === this.sessionId) this.reload(); };
+        eventBus.$on('sessionAudioReplaced', this._onAudioReplaced);
     },
     beforeDestroy() {
         eventBus.$off('sessionAudioState', this._onAudioState);
         eventBus.$off('dropboxStateChanged', this._onAudioState);
         eventBus.$off('dropboxConnected', this._onDropboxConnected);
+        eventBus.$off('sessionAudioReplaced', this._onAudioReplaced);
         if (this._mediaSessionActive) clearMediaSession(browserNavigator());
         this.teardown();
         this.cancelWholeExport();

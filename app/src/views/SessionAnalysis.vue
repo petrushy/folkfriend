@@ -581,6 +581,7 @@
                  This is where it is shown while the page is on screen; see
                  sessionPlayerHost.js. -->
             <div ref="playerSlot" />
+            <ConvertRecording :session-id="audioSessionId" />
             <v-expansion-panels v-model="storagePanel" flat class="mt-3">
                 <v-expansion-panel>
                     <!-- Collapsed, but never silent: the backup state travels
@@ -903,7 +904,25 @@
                 <p class="caption text--secondary mt-1">
                     Stored on this device so the session plays back from its tune list, and backed up to
                     Dropbox if backup is on. It records whoever was in the room, like a live recording.
+                    <span v-if="importWillConvert">
+                        A recording this long is stored as MP3, which the live view needs to mark the line
+                        being played. Your own file is not changed.
+                    </span>
                 </p>
+                <div v-if="importSave.saving && importConversion" class="mb-3">
+                    <v-progress-linear
+                        :value="importConversion.total ? 100 * importConversion.done / importConversion.total : 0"
+                        :indeterminate="!importConversion.total"
+                        height="6"
+                        rounded
+                    />
+                    <div class="d-flex align-center caption text--secondary mt-1" style="gap: 8px;">
+                        <span>Converting to MP3. This can take a few minutes; keep this page open.</span>
+                        <v-btn x-small text :disabled="importConversion.skip" @click="importConversion.skip = true">
+                            Skip, keep the original format
+                        </v-btn>
+                    </div>
+                </div>
                 <v-btn
                     color="primary"
                     :loading="importSave.saving"
@@ -949,17 +968,20 @@ import liveAnalysisService from '@/services/liveAnalysis.js';
 import fileSessionAnalysisService from '@/services/fileSessionAnalysis.js';
 import VolumeMeter from '@/components/VolumeMeter.vue';
 import DropboxBackup from '@/components/DropboxBackup.vue';
+import ConvertRecording from '@/components/ConvertRecording.vue';
 import SessionPlan from '@/components/SessionPlan.vue';
 import { playerHost, sessionPlayer, showPlayerIn, parkPlayer } from '@/services/sessionPlayerHost.js';
 import { backupStatus, sessionConflictMessage } from '@/services/dropbox.js';
 import sessionRecorder from '@/services/sessionRecorder.js';
-import { listManifests, playbackReadManifest, reclaimOrphans } from '@/services/sessionAudioStore.js';
+import {
+    listManifests, playbackReadManifest, reclaimOrphans, importedMimeType, isSliceable,
+} from '@/services/sessionAudioStore.js';
 import { openLiveView } from '@/services/liveView.js';
 import { saveImportedSession } from '@/services/sessionImport.js';
 import { groupIntoRuns, selectionKey, setNameFromSession } from '@/js/sessionSets.mjs';
 import { setsPlayedInRun } from '@/js/setMembership.mjs';
 import {
-    defaultImportStart, fromDateTimeLocal, nameFromFileName, toDateTimeLocal,
+    defaultImportStart, fromDateTimeLocal, nameFromFileName, shouldImportAsMp3, toDateTimeLocal,
 } from '@/js/sessionImport.mjs';
 import {
     buildDetectionRow,
@@ -1028,7 +1050,7 @@ const emptyLiveState = () => ({
 
 export default {
     name: 'SessionAnalysisView',
-    components: { VolumeMeter, DropboxBackup, SessionPlan },
+    components: { VolumeMeter, DropboxBackup, ConvertRecording, SessionPlan },
     data() {
         return {
             dragActive: false,
@@ -1060,6 +1082,8 @@ export default {
             // what BOTH panels displayed.
             file: emptyFileState(),
             importSave: emptyImportSave(),
+            // { done, total, skip } while an import is saved as MP3.
+            importConversion: null,
             live: emptyLiveState(),
             pastSessions: [],
             selectedSession: null,
@@ -1330,6 +1354,10 @@ export default {
         canOfferImportSave() {
             return this.viewMode === 'file' && !!this.audioFile && this.file.stage === 'done' &&
                 (this.file.detections.length > 0 || !!this.importSave.savedSessionId);
+        },
+        importWillConvert() {
+            return !!this.audioFile && this.importSave.keepAudio &&
+                shouldImportAsMp3(isSliceable(importedMimeType(this.audioFile)), this.file.summary.durationSeconds);
         },
         importRecordedAtValid() {
             return Number.isFinite(fromDateTimeLocal(this.importSave.recordedAt));
@@ -1783,6 +1811,7 @@ export default {
         async saveImportToSessions() {
             if (this.importSave.saving || this.importSave.savedSessionId || !this.audioFile) return;
             const form = this.importSave;
+            const conversion = this.importConversion = this.importWillConvert ? { done: 0, total: 0, skip: false } : null;
             form.error = '';
             form.audioNote = '';
             form.saving = true;
@@ -1794,6 +1823,8 @@ export default {
                     startedAt: fromDateTimeLocal(form.recordedAt),
                     name: form.name,
                     keepAudio: form.keepAudio,
+                    onConvertProgress: (done, total) => { conversion.done = done; conversion.total = total; },
+                    skipConversion: () => !!(conversion && conversion.skip),
                 });
                 form.savedSessionId = session.id;
                 form.savedName = session.name || this.sessionLabel(session);
@@ -1803,12 +1834,15 @@ export default {
                 // save — the tune list was the part worth keeping.
                 if (form.keepAudio && !audio.kept) {
                     form.audioNote = `Saved without its audio: ${audio.error}`;
+                } else if (audio.conversionError) {
+                    form.audioNote = `Saved in its original format, because it could not be converted to MP3: ${audio.conversionError}.`;
                 }
                 await this.refreshPastSessions();
             } catch (e) {
                 form.error = `Could not save the session: ${(e && e.message) || e}`;
             } finally {
                 form.saving = false;
+                this.importConversion = null;
                 this.persistState();
             }
         },

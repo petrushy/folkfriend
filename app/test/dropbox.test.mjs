@@ -86,6 +86,22 @@ await test('a segment pruned as a break is not a conflict, and leaves Dropbox af
     const mismatched = { ...pruned, pruned: [{ ...local.segments[0], bytes: 1 }] };
     await assert.rejects(backupSession(c2, session, mismatched, async () => segment, extension), e => e.code === 'conflict');
 });
+await test('a recording converted to MP3 replaces its original pieces in Dropbox', async () => {
+    const c = new FakeDropbox(); await backupSession(c, session, local, async () => segment, extension); c.writes = [];
+    const meta = { ...local.segments[0], index: 1 };
+    const converted = { ...local, mimeType: 'audio/mpeg', replaced: [{ ...local.segments[0] }], segments: [meta],
+        tracks: [{ index: 0, init: null, mimeType: 'audio/mpeg', startSeconds: 0, durationSeconds: 3, wholeFile: true }] };
+    const ext = mime => (mime === 'audio/mpeg' ? 'mp3' : 'm4a');
+    c.failPath = `${root}/audio-manifest.json`;
+    await assert.rejects(backupSession(c, session, converted, async () => segment, ext));
+    assert.deepEqual(c.deletes, [], 'the original stays until the new manifest is up');
+    c.failPath = '';
+    const manifest = await backupSession(c, session, converted, async () => segment, ext);
+    assert.deepEqual(manifest.segments.map(s => s.file), ['segments/000001.mp3']);
+    assert.deepEqual(c.deletes, [`${root}/segments/000000.m4a`]);
+    validateManifest((await c.json(`${root}/audio-manifest.json`)).value, session.id);
+    await backupSession(c, session, converted, async () => segment, ext);   // and again, later
+});
 await test('a concurrent session edit between preflight and upload is rejected', async () => {
     const c = new FakeDropbox(); await backupSession(c, session, local, async () => segment, extension); c.writes = [];
     await assert.rejects(backupSession(c, session, local, async () => segment, extension, 'old-revision'), e => e.code === 'conflict');

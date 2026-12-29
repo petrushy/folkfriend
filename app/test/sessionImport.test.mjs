@@ -150,6 +150,16 @@ export async function importAudioFile(id, file, options) {
     __calls.push(['import', id, file.name, options.durationSeconds]);
     if (__fail) throw __fail;
     return { sessionId: id };
+}
+export const importedMimeType = file => (file.name.endsWith('.mp3') ? 'audio/mpeg' : 'audio/mp4');
+export const isSliceable = type => type === 'audio/mpeg';`);
+    await writeFile(path.join(tmpDir, 'fake-mp3.mjs'), `
+export const __calls = [];
+export let __impl = null;
+export function __setImpl(f) { __impl = f; }
+export async function convertToMp3(file, options) {
+    __calls.push([file.name, options.durationSeconds]);
+    return __impl ? __impl(file, options) : { file: { name: 'Tuesday.mp3', size: 500 }, seconds: 3600.5 };
 }`);
     await writeFile(path.join(tmpDir, 'fake-dropbox.mjs'), `
 export const __calls = [];
@@ -160,6 +170,7 @@ export function syncDropbox() { __calls.push('sync'); return Promise.resolve(); 
         ["from './store.js'", "from './fake-store.mjs'"],
         ["from './sessionAudioStore.js'", "from './fake-audio-store.mjs'"],
         ["from './dropbox.js'", "from './fake-dropbox.mjs'"],
+        ["from './mp3Conversion.js'", "from './fake-mp3.mjs'"],
         ["from '@/js/sessionAnalysis.js'", `from '${path.join(sessionAnalysisTmpDir, 'sessionAnalysis.mjs')}'`],
         ["from '@/js/sessionImport.mjs'", `from '${path.join(srcDir, 'js', 'sessionImport.mjs')}'`],
     ];
@@ -175,13 +186,15 @@ export function syncDropbox() { __calls.push('sync'); return Promise.resolve(); 
         store: await import(path.join(tmpDir, 'fake-store.mjs')),
         audio: await import(path.join(tmpDir, 'fake-audio-store.mjs')),
         dropbox: await import(path.join(tmpDir, 'fake-dropbox.mjs')),
+        mp3: await import(path.join(tmpDir, 'fake-mp3.mjs')),
     };
 }
 
-const { service, store, audio, dropbox } = await loadService();
+const { service, store, audio, dropbox, mp3 } = await loadService();
 const reset = () => {
     store.__calls.length = 0; audio.__calls.length = 0; dropbox.__calls.length = 0;
     store.__setFail(null); audio.__setFail(null);
+    mp3.__calls.length = 0; mp3.__setImpl(null);
 };
 const file = { name: 'Tuesday.mp3', size: 1000 };
 const args = (over = {}) => ({ file, rows: [row()], durationSeconds: 600, startedAt: 1000, name: '', keepAudio: true, ...over });
@@ -234,6 +247,44 @@ await test('nothing is saved without a length or a valid start', async () => {
     await assert.rejects(service.saveImportedSession(args({ durationSeconds: 0 })), /Analyse/);
     await assert.rejects(service.saveImportedSession(args({ startedAt: Number.NaN })), /recorded/);
     assert.equal(store.__calls.length, 0);
+});
+
+const m4a = { name: 'Tuesday.m4a', size: 1000 };
+
+await test('a long recording that cannot be read in pieces is stored as MP3', async () => {
+    reset();
+    const result = await service.saveImportedSession(args({ file: m4a, durationSeconds: 3600 }));
+    const record = store.__calls[0][1];
+    assert.deepEqual(audio.__calls, [['import', record.id, 'Tuesday.mp3', 3600.5]], 'with the length of the MP3');
+    assert.equal(result.audio.converted, true);
+    assert.equal(record.sourceFileName, 'Tuesday.m4a', 'the record names the file that was imported');
+});
+
+await test('an MP3, and a short recording of any kind, is stored as it is', async () => {
+    reset();
+    await service.saveImportedSession(args({ durationSeconds: 3600 }));
+    await service.saveImportedSession(args({ file: m4a, durationSeconds: 600 }));
+    assert.deepEqual(mp3.__calls, []);
+    assert.deepEqual(audio.__calls.map(c => c[2]), ['Tuesday.mp3', 'Tuesday.m4a']);
+});
+
+await test('a conversion that fails keeps the original, and says so', async () => {
+    reset();
+    mp3.__setImpl(async () => { throw new Error('out of memory'); });
+    const result = await service.saveImportedSession(args({ file: m4a, durationSeconds: 3600 }));
+    assert.deepEqual(audio.__calls.map(c => c.slice(2)), [['Tuesday.m4a', 3600]]);
+    assert.equal(result.audio.kept, true);
+    assert.equal(result.audio.converted, false);
+    assert.match(result.audio.conversionError, /out of memory/);
+});
+
+await test('a conversion the user skips keeps the original without an error', async () => {
+    reset();
+    let skip = false;
+    mp3.__setImpl(async (_, { isCancelled }) => { skip = true; if (isCancelled()) throw new Error('cancelled'); });
+    const result = await service.saveImportedSession(args({ file: m4a, durationSeconds: 3600, skipConversion: () => skip }));
+    assert.deepEqual(audio.__calls.map(c => c[2]), ['Tuesday.m4a']);
+    assert.equal(result.audio.conversionError, '');
 });
 
 await rm(sessionAnalysisTmpDir, { recursive: true, force: true });

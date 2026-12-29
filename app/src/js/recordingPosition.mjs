@@ -36,7 +36,7 @@ export const POLL_MS = 250;
 export const MAX_FAILURES = 3;
 
 export const NOTE_FINDING = 'finding the place…';
-export const NOTE_TOO_LONG = 'line marking is not available for this imported file';
+export const NOTE_TOO_LONG = 'line marking needs this recording converted to MP3, under its player in Sessions';
 export const NOTE_FAILED = 'the line cannot be read from this recording';
 
 // Playback moved by more than playing for `wallMs` explains.

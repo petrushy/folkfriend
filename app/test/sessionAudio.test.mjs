@@ -2712,6 +2712,71 @@ await test('an import that fails part way leaves no manifest and takes its piece
     assert.equal(idb.__db.size, 0, `left behind: ${[...idb.__db.keys()]}`);
 });
 
+// The recording being replaced may be the only copy there is.
+const convertedFile = (bytes = 5000) => importFile(bytes, { name: 'Tuesday.mp3' });
+async function storeM4a() {
+    await resetAll();
+    await store.importAudioFile('imp', importFile(store.IMPORT_PIECE_BYTES * 2 + 10, { name: 'Tuesday.m4a', type: 'audio/mp4' }),
+        { durationSeconds: 60 });
+    return store.readManifest('imp');
+}
+async function assertWhole(manifest, label) {
+    assert.ok(manifest, `${label}: a recording is still there`);
+    const clip = await store.buildClip('imp', 0, 60, manifest, { requireComplete: true });
+    assert.equal(clip.blob.size, manifest.bytes, `${label}: and all of it can be read`);
+}
+
+await test('only an imported file on this device that must be played whole can be converted', async () => {
+    const m4a = await storeM4a();
+    assert.equal(store.canConvertToMp3(m4a), true);
+    assert.equal(store.canConvertToMp3({ ...m4a, cloudSchema: 1 }), false, 'a backup of another device\'s recording');
+    assert.equal(store.canConvertToMp3(null), false);
+    await store.importAudioFile('mp3', importFile(5000), { durationSeconds: 60 });
+    assert.equal(store.canConvertToMp3(await store.readManifest('mp3')), false);
+});
+
+await test('a converted recording replaces the original under new piece numbers', async () => {
+    const before = await storeM4a();
+    await store.replaceWithMp3('imp', before, convertedFile(), { durationSeconds: 60.02 });
+    const after = await store.readManifest('imp');
+    assert.equal(after.mimeType, 'audio/mpeg');
+    assert.equal(after.totalSeconds, 60.02);
+    assert.deepEqual(after.segments.map(s => s.index), [3]);
+    assert.deepEqual(after.replaced.map(s => s.index), [0, 1, 2], 'the backup is told these went on purpose');
+    assert.ok(after.finalizedAt, 'and it is a finished recording');
+    assert.equal(store.canConvertToMp3(after), false);
+    await assertWhole(after, 'converted');
+    for (const { index } of before.segments) assert.equal(idb.__db.has(store.segmentKey('imp', index)), false);
+});
+
+await test('whatever fails while replacing, a whole recording remains', async () => {
+    for (const key of [store.segmentKey('imp', 3), store.segmentKey('imp', 4), store.manifestKey('imp')]) {
+        const before = await storeM4a();
+        idb.__failWrites.add(key);
+        await assert.rejects(store.replaceWithMp3('imp', before, convertedFile(store.IMPORT_PIECE_BYTES + 10), { durationSeconds: 60 }));
+        idb.__failWrites.clear();
+        const now = await store.readManifest('imp');
+        assert.equal(now.mimeType, 'audio/mp4', key);
+        await assertWhole(now, key);
+        assert.equal(idb.__db.has(store.segmentKey('imp', 3)), false, `${key}: the unused MP3 pieces are taken back`);
+    }
+    const before = await storeM4a();
+    idb.__failDeletes.add(store.segmentKey('imp', 0));
+    await store.replaceWithMp3('imp', before, convertedFile(), { durationSeconds: 60 });
+    await assertWhole(await store.readManifest('imp'), 'an original piece that would not delete');
+});
+
+await test('nothing is replaced when the recording changed, went, or the MP3 is not one', async () => {
+    const before = await storeM4a();
+    await assert.rejects(store.replaceWithMp3('imp', before, importFile(0), { durationSeconds: 60 }), e => e.code === 'empty');
+    await assert.rejects(store.replaceWithMp3('imp', { ...before, segments: before.segments.slice(1) }, convertedFile(), { durationSeconds: 60 }),
+        e => e.code === 'changed');
+    await assertWhole(await store.readManifest('imp'), 'refused');
+    await store.deleteSessionAudio('imp');
+    await assert.rejects(store.replaceWithMp3('imp', before, convertedFile(), { durationSeconds: 60 }), e => e.code === 'changed');
+    assert.equal(await store.readManifest('imp'), null, 'a deleted recording does not come back');
+});
+
 await test('imported types are canonical, and name the right export extension', () => {
     const typeOf = (name, type = '') => store.importedMimeType({ name, type });
     assert.equal(typeOf('a.mp3'), 'audio/mpeg');

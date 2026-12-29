@@ -1131,6 +1131,41 @@ sessions, not on the clean clips.
 
 ## Recent changes
 
+### Imported recordings are stored as MP3 (December 2026)
+
+A piece from the middle of an M4A, WAV, FLAC or Ogg file cannot be decoded, so
+a long import in those formats had no line marking in the live view and had to
+be downloaded whole from Dropbox before it played. Any piece of an MP3 plays by
+itself. `js/mp3Convert.mjs` is the pure half, `services/mp3Conversion.js` the
+wiring; the encoder and worker are the session export's.
+
+- **At import**: converted when the format is not sliceable AND the recording
+  is over 10 min (`shouldImportAsMp3`; shorter ones are marked already). The
+  session record is saved first. A conversion that fails or is skipped keeps
+  the original file, and a failure is said.
+- **Already stored** (`ConvertRecording.vue`, under the player): any imported
+  recording that must be played whole, at any length, but only from this
+  device's own copy (`canConvertToMp3`).
+- **Replacing is one manifest write** (`replaceWithMp3`). The MP3 is checked
+  for length and decoded again first; its pieces go in under indices never used
+  before; the old pieces are deleted last. Until that write the original is
+  untouched.
+- **`manifest.replaced`** names the old pieces, so the Dropbox backup removes
+  them instead of calling their absence a conflict, as `pruned` does. A device
+  still holding the old cloud manifest gets "updated on another device. Tap
+  play again" once, and reads the new one.
+- **Stereo is kept**, unlike the export: this replaces the stored audio. A dead
+  or duplicate channel is dropped.
+- A whole-recording copy already in Dropbox `/recordings` in the old format is
+  left there; "Delete Dropbox copy" still removes it.
+- ⚠️ The whole file is decoded at once, as the analysis at import does, so
+  memory is the limit on a phone. Not tried on an iPhone or a real Dropbox
+  account.
+
+Tests: `mp3Convert.test.mjs`, cases in `sessionAudio`, `sessionImport`,
+`sessionAnalysisView`, `dropbox` and `dropboxIntegration`, and a real WAV
+through the real worker in `e2e/session-audio-chain.mjs`.
+
 ### The live view follows a recording that is playing (December 2026)
 
 The live view has two sources (`liveView.source`, `services/liveView.js`):
@@ -1182,7 +1217,8 @@ follows a recording with marking on and the page is visible.
 - Audio is decoded in 30 s blocks and kept, so ~7 windows share one read. If a
   browser refuses a piece from mid-track, the part is decoded from its start, up
   to 10 min.
-- **Imported M4A/WAV/FLAC over 10 minutes is refused, with a note**: those must
+- **Imported M4A/WAV/FLAC over 10 minutes is refused, with a note** saying to
+  convert it to MP3 (see "Imported recordings are stored as MP3"): those must
   be decoded whole. MP3/AAC imports work, one stored piece at a time.
 - Three failed reads give up until the next jump, and say so.
 

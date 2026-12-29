@@ -15,19 +15,26 @@
 // points at, which is the largest orphan this app can produce.
 
 import store from './store.js';
-import { importAudioFile } from './sessionAudioStore.js';
+import { importAudioFile, importedMimeType, isSliceable } from './sessionAudioStore.js';
+import { convertToMp3 } from './mp3Conversion.js';
 import { syncDropbox } from './dropbox.js';
 import { parseClockTime } from '@/js/sessionAnalysis.js';
 import {
     importedSessionRecord,
     importedTunes,
     newImportedSessionId,
+    shouldImportAsMp3,
 } from '@/js/sessionImport.mjs';
 
-// Returns { session, audio: { kept, error, code } }. Throws only when the
+// A long file in a format that cannot be read in pieces is stored as MP3 (see
+// js/mp3Convert.mjs). If that fails or is skipped the file is kept as it is.
+//
+// Returns { session, audio: { kept, converted, conversionError, error, code } }.
+// Throws only when the
 // session record itself could not be saved, in which case nothing was stored.
 export async function saveImportedSession({
     file, rows, durationSeconds, startedAt, name = '', keepAudio = true,
+    onConvertProgress = null, skipConversion = () => false,
 }) {
     if (!file) throw new Error('No recording is selected.');
     if (!(durationSeconds > 0)) throw new Error('Analyse the recording before saving it.');
@@ -44,10 +51,21 @@ export async function saveImportedSession({
     });
     const session = await store.upsertLiveSession(record);
 
-    const audio = { kept: false, error: '', code: '' };
+    const audio = { kept: false, converted: false, conversionError: '', error: '', code: '' };
     if (keepAudio) {
+        let kept = { file, seconds: durationSeconds };
+        if (shouldImportAsMp3(isSliceable(importedMimeType(file)), durationSeconds)) {
+            try {
+                kept = await convertToMp3(file, {
+                    name: file.name, durationSeconds, onProgress: onConvertProgress, isCancelled: skipConversion,
+                });
+                audio.converted = true;
+            } catch (e) {
+                if (!skipConversion()) audio.conversionError = (e && e.message) || String(e);
+            }
+        }
         try {
-            await importAudioFile(id, file, { durationSeconds });
+            await importAudioFile(id, kept.file, { durationSeconds: kept.seconds });
             audio.kept = true;
         } catch (e) {
             audio.error = (e && e.message) || String(e);

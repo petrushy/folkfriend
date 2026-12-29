@@ -174,7 +174,8 @@ export async function backupSession(client, session, local, readSegment, extensi
     // "tunes only" recording — is absent here and still in Dropbox, and is not
     // a conflict. It must match the pruned record exactly: anything else
     // absent is audio this device has lost, which is what the guard is for.
-    const pruned = Array.isArray(local.pruned) ? local.pruned : [];
+    // Likewise the original pieces of a recording since converted to MP3.
+    const pruned = [local.pruned, local.replaced].flatMap(list => (Array.isArray(list) ? list : []));
     const prunedRemote = remote ? remote.value.segments.filter(old => pruned.some(p => same(p, old))) : [];
     if (remote && remote.value.segments.some(old => !local.segments.some(s => same(s, old)) && !prunedRemote.includes(old))) {
         throw new DropboxError('Dropbox contains audio absent from this device. No files were overwritten.', 'conflict');

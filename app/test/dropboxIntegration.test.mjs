@@ -725,6 +725,25 @@ await test('a cached download stored as a Blob is never trusted: it is fetched a
     assert.equal(await again.blob.text(), 'headerpayload');
 });
 
+await test('a recording converted on one device is replaced in the backup and found again by another', async () => {
+    const a = await load(); await a.api.syncDropbox(true);
+    const b = await load({ shareWith: a.f }); b.f.locals = [];
+    assert.equal((await b.api.remoteManifest('s1')).segments[0].index, 0);
+
+    // Fakes are per load() through a global: put device A's back.
+    globalThis.__dropboxFixture = a.f;
+    a.f.locals = [{ ...structuredClone(local), updatedAt: 2, replaced: structuredClone(local.segments),
+        segments: [{ ...local.segments[0], index: 1 }] }];
+    await a.api.syncDropbox(true);
+    assert.equal(a.api.backupStatus('s1'), 'Backed up');
+    assert.ok(a.f.client.deletes.some(p => p.includes('/segments/000000')), 'the original is gone from Dropbox');
+
+    globalThis.__dropboxFixture = b.f;
+    await assert.rejects(b.api.remoteSegment('s1', 0), /updated on another device/);
+    assert.equal((await b.api.remoteManifest('s1')).segments[0].index, 1);
+    assert.equal(await (await b.api.remoteSegment('s1', 1)).blob.text(), 'headerpayload');
+});
+
 await test('an expired access token with a refresh token is still connected, and backs up', async () => {
     // The whole point of offline access: the four-hour access token running
     // out is not a reason to stop backing up. The coordinator must not decide

@@ -57,7 +57,17 @@ assert.ok(sessionExport.includes("'/mp3Worker.js', { type: 'module' }"), 'the wo
 const mp3Worker = read('src/services/mp3Worker.js')
     .replace("from '@breezystack/lamejs'", "from '/lame.js'")
     .replace("from '@/js/mp3Encoder.mjs'", "from '/mp3Encoder.js'");
+// Converting an imported recording, through the same worker.
+const mp3Conversion = read('src/services/mp3Conversion.js')
+    .replace("import Vue from 'vue';", 'const Vue = window.Vue;')
+    .replace("import eventBus from '@/eventBus.js';", 'const eventBus = window.testBus;')
+    .replace("from '@/js/mp3Convert.mjs'", "from '/mp3Convert.js'")
+    .replace("from '@/services/sessionExport.js'", "from '/sessionExport.js'")
+    .replace("from '@/services/sessionAudioStore.js'", "from '/store.js'")
+    .replace("import { syncDropbox } from '@/services/dropbox.js';", 'const syncDropbox = async () => {};');
 const routes = new Map([
+    ['/mp3Conversion.js', mp3Conversion],
+    ['/mp3Convert.js', read('src/js/mp3Convert.mjs').replace("from './sessionExport.mjs'", "from '/sessionExportCore.js'")],
     ['/sessionExport.js', sessionExport], ['/mp3Worker.js', mp3Worker],
     ['/sessionExportCore.js', read('src/js/sessionExport.mjs').replace("from './clipWindow.mjs'", "from '/clipWindow.js'")],
     ['/mp3Encoder.js', read('src/js/mp3Encoder.mjs')],
@@ -195,6 +205,43 @@ try {
             pruned.parts = store.recordingParts(prunedManifest).length;
             reports.push({ id, segments: manifest.segments.length, finalized: !!manifest.finalizedAt, identical, clipReports, windowReport, whole, pruned });
         }
+        // An imported stereo WAV, converted where it is stored. A rising tone
+        // on the left and a steady one on the right, so a piece from the
+        // middle says both which second it is and that stereo survived.
+        const converted = await (async () => {
+            const rate = 44100, seconds = 330, frames = rate * seconds;
+            const view = new DataView(new ArrayBuffer(44 + frames * 4));
+            const text = (at, s) => { for (let i = 0; i < s.length; i++) view.setUint8(at + i, s.charCodeAt(i)); };
+            text(0, 'RIFF'); view.setUint32(4, 36 + frames * 4, true); text(8, 'WAVEfmt ');
+            view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 2, true);
+            view.setUint32(24, rate, true); view.setUint32(28, rate * 4, true);
+            view.setUint16(32, 4, true); view.setUint16(34, 16, true);
+            text(36, 'data'); view.setUint32(40, frames * 4, true);
+            const samples = new Int16Array(view.buffer, 44);
+            let phase = 0;
+            for (let i = 0; i < frames; i++) {
+                phase += 2 * Math.PI * (300 + 5 * Math.floor(i / rate)) / rate;
+                samples[2 * i] = 12000 * Math.sin(phase);
+                samples[2 * i + 1] = 12000 * Math.sin(2 * Math.PI * 200 * i / rate);
+            }
+            await store.importAudioFile('imported', new File([view.buffer], 'evening.wav', { type: 'audio/wav' }), { durationSeconds: seconds });
+            const { convertRecording } = await import('/mp3Conversion.js');
+            const announced = [];
+            window.testBus.$on('sessionAudioReplaced', e => announced.push(e.sessionId));
+            const ok = await convertRecording('imported');
+            const m = await store.readManifest('imported');
+            const piece = m.segments[1];
+            const clip = await store.buildClip('imported', piece.startSeconds, piece.startSeconds + 1, m);
+            const pcm = await new OfflineAudioContext(2, 1, rate).decodeAudioData(await clip.blob.arrayBuffer());
+            const hz = data => {
+                let n = 0;
+                for (let i = rate; i < 2 * rate; i++) if (data[i - 1] < 0 && data[i] >= 0) n++;
+                return n;
+            };
+            return { ok, announced, mime: m.mimeType, seconds: m.totalSeconds, bytes: m.bytes, indices: m.segments.map(s => s.index),
+                replaced: m.replaced.length, clipBytes: clip.blob.size, pieceStart: piece.startSeconds,
+                heardSecond: (hz(pcm.getChannelData(0)) - 300) / 5 - 1, right: hz(pcm.getChannelData(1)) };
+        })();
         const component = (await import('/player.js')).default;
         const root = new Vue({ data: { id: reports[0].id }, render(h) {
             return h(component, { ref: 'player', props: { sessionId: this.id } });
@@ -237,7 +284,7 @@ try {
         vm._prepareAudioGraph();
         const graph = { sameElement: element === vm.$refs.audio,
             attached: vm._sourceNode.mediaElement === vm.$refs.audio, corrected: vm.channelRepair };
-        root.$destroy(); return { reports, graph, handover };
+        root.$destroy(); return { reports, graph, handover, converted };
     })()`);
     assert.ok(results.reports.length, 'at least one native container supported');
     for (const report of results.reports) {
@@ -261,6 +308,14 @@ try {
         assert.equal(pruned.parts, 2, `${id}: ${JSON.stringify(pruned)}`);
         assert.ok(pruned.decodedSeconds < whole.decodedSeconds - 1, `${id}: the pruned stretch is left out, not silenced`);
     }
+    const c = results.converted;
+    assert.ok(c.ok && c.mime === 'audio/mpeg', JSON.stringify(c));
+    assert.deepEqual(c.announced, ['imported']);
+    assert.ok(Math.abs(c.seconds - 330) < 0.1, JSON.stringify(c));
+    assert.equal(c.indices[0], c.replaced, `new pieces after the ${c.replaced} old ones: ${JSON.stringify(c)}`);
+    assert.ok(c.clipBytes < c.bytes, 'a piece from the middle is a file of its own');
+    assert.ok(Math.abs(c.heardSecond - c.pieceStart) < 1.5, `the piece holds the audio of its own time: ${JSON.stringify(c)}`);
+    assert.ok(Math.abs(c.right - 200) <= 2, `the right channel is still its own: ${JSON.stringify(c)}`);
     assert.deepEqual(results.graph, { sameElement: true, attached: true, corrected: true });
     for (const report of results.reports) {
         const w = report.windowReport;

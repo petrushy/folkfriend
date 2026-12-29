@@ -393,7 +393,16 @@ export async function remoteSegment(id, index) {
             }
         }).catch(() => {}); // Never delay playback behind the upload/cache queue.
         return segment;
-    } catch (e) { report(e, id); throw e; }
+    } catch (e) {
+        // The device that holds the recording converted it to MP3: the pieces
+        // this cached manifest names are gone. Read the new one instead.
+        if (e.code === 'missing' && account === requestedAccount) {
+            await del(key('manifest', id));
+            changed(id);
+            throw new DropboxError('This recording was updated on another device. Tap play again.', 'missing');
+        }
+        report(e, id); throw e;
+    }
 }
 export async function restoreDropboxSessions() {
     return serialize(async () => {

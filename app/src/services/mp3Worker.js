@@ -3,8 +3,8 @@
 // and any live session's analysis — for the duration.
 //
 // Protocol (every message carries an `id`, answered once):
-//   { type: 'init', options: { sampleRate, kbps } } -> { ok }
-//   { type: 'encode', samples: Float32Array }      -> { ok }   (transferred)
+//   { type: 'init', options: { sampleRate, kbps, channels } } -> { ok }
+//   { type: 'encode', samples: [Float32Array, ...] } -> { ok }   (transferred)
 //   { type: 'finish' }                             -> { ok, blob }
 import { Mp3Encoder } from '@breezystack/lamejs';
 import { createMp3Encoder } from '@/js/mp3Encoder.mjs';
@@ -18,7 +18,7 @@ self.onmessage = ({ data }) => {
             encoder = createMp3Encoder(Mp3Encoder, data.options);
             self.postMessage({ id, ok: true });
         } else if (type === 'encode') {
-            encoder.encode(data.samples);
+            encoder.encode(...data.samples);
             self.postMessage({ id, ok: true });
         } else if (type === 'finish') {
             const blob = new Blob(encoder.finish(), { type: 'audio/mpeg' });
