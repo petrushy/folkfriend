@@ -448,6 +448,7 @@ await test('the status names what playback is doing', async () => {
     const { recordingStatus } = await import(path.join(srcDir, 'js', 'recordingFollow.mjs'));
     assert.equal(recordingStatus({ playing: true, inTune: true }), 'Playing');
     assert.equal(recordingStatus({ playing: true, inTune: false }), 'Between tunes');
+    assert.equal(recordingStatus({ playing: true, inTune: true, loading: true }), 'Loading…');
     assert.equal(recordingStatus({ playing: false, inTune: true }), 'Paused');
     assert.equal(recordingStatus({ playing: false, ended: true }), 'Recording ended');
 });

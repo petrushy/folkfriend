@@ -33,6 +33,7 @@
                 <div class="playerClock">
                     {{ formatSecondsAsDuration(currentSeconds) }} / {{ formatSecondsAsDuration(totalSeconds) }}
                 </div>
+                <div v-if="showLoading" class="caption" role="status">Loading…</div>
                 <v-spacer />
                 <div class="text--secondary caption">
                     {{ formatBytes(manifest.bytes) }}<span v-if="bitrateLabel"> · {{ bitrateLabel }}</span><span
@@ -398,7 +399,7 @@ import { formatSecondsAsDuration } from '@/js/sessionAnalysis.js';
 import {
     VOLUME_MIN, VOLUME_MAX, VOLUME_STEP, clampVolume, rmsOf, nextLevel, levelStageGain,
 } from '@/js/playbackLevel.mjs';
-import { clipWindow, segmentAfter, PREFETCH_LEAD_SECONDS } from '@/js/clipWindow.mjs';
+import { clipWindow, segmentAfter, clipCutoff, PREFETCH_RETRY_MS } from '@/js/clipWindow.mjs';
 import {
     playbackReadManifest as readManifest, buildClip, trackRanges, recordingParts, formatBytes, fileExtensionFor, playsWhole,
     inspectRecording,
@@ -578,6 +579,8 @@ function channelRms(samples) {
     return samples.length ? Math.sqrt(sum / samples.length) : 0;
 }
 
+const LOADING_NOTE_DELAY_MS = 400;
+
 export default {
     name: 'SessionAudioPlayer',
     props: {
@@ -595,6 +598,14 @@ export default {
             playing: false,
             // Stopped because the recording ran out, not because it was paused.
             ended: false,
+            // The clip has run out and the one that carries on is not in the
+            // element yet. The element is silent, and pausing it does nothing,
+            // so until loadedmetadata _pauseRequested alone decides whether
+            // the next clip plays.
+            waitingForAudio: false,
+            // The wait has lasted long enough to say so; an ordinary handover
+            // is over in milliseconds and must not flash "Loading…".
+            waitIsLong: false,
             currentSeconds: 0,
             error: '',
             exportingIndex: null,
@@ -914,6 +925,7 @@ export default {
                 },
             };
         },
+        showLoading() { return this.playing && this.waitingForAudio && this.waitIsLong; },
         nowPlayingLabel() {
             if (this.currentDetection) return this.currentDetection.title || 'Unknown tune';
             return this.playing ? 'Playing' : 'Ready';
@@ -951,6 +963,7 @@ export default {
                 // detectionId only names the one that last started.
                 inTune: !!this.currentDetection,
                 ended: this.ended,
+                loading: this.showLoading,
             };
         },
     },
@@ -966,6 +979,11 @@ export default {
             if (this._mediaSessionActive) this._syncMediaSession();
             this._syncLevelMeter();
             this._syncGraphSilenceWatch();
+        },
+        waitingForAudio(waiting) {
+            clearTimeout(this._waitTimer);
+            this.waitIsLong = false;
+            if (waiting) this._waitTimer = setTimeout(() => { this.waitIsLong = true; }, LOADING_NOTE_DELAY_MS);
         },
         playbackState: {
             handler(state) { this.$emit('playback', state); },
@@ -1085,7 +1103,8 @@ export default {
         teardown() {
             this._loadGeneration = (this._loadGeneration || 0) + 1;
             this._pendingCloudPlay = null;
-            this._prefetch = null;
+            this._cancelPrefetch();
+            this.waitingForAudio = false;
             const audio = this.$refs.audio;
             if (audio) {
                 try { audio.pause(); } catch (e) { /* not loaded */ }
@@ -1154,6 +1173,11 @@ export default {
                 return;
             }
             this.error = '';
+            // A newer request than the handover it interrupts.
+            if (this.waitingForAudio) {
+                this._pauseRequested = !autoplay;
+                this.playing = autoplay;
+            }
 
             // An imported recording is loaded WHOLE (see buildClip()), so a
             // moment in any of its pieces is already in the element; reloading
@@ -1178,6 +1202,7 @@ export default {
                 // silently overridden by the one they had already moved on
                 // from. Every seek invalidates the seeks before it.
                 this._loadGeneration = (this._loadGeneration || 0) + 1;
+                this.waitingForAudio = false;
                 this._seekWithin(target);
                 if (autoplay) this._play();
                 return;
@@ -1338,7 +1363,10 @@ export default {
             // a download, and the old clip keeps playing — and firing
             // timeupdate past the loop's end — until it lands.
             this._loopJumping = true;
-            const done = () => { this._loopJumping = false; };
+            const done = () => {
+                this._loopJumping = false;
+                if (this.error) this._handoverFailed();
+            };
             Promise.resolve(this.playFrom(this.loop.from, { autoplay }))
                 .then(done, done);
         },
@@ -1359,7 +1387,7 @@ export default {
                                this.error = '';
                                // A prefetch is for whatever follows the clip it was started from;
                                // any other load makes it the wrong clip.
-                               if (!prebuilt) this._prefetch = null;
+                               if (!prebuilt) this._cancelPrefetch();
                                const track = (this.manifest.tracks || [])
                                    .find(t => t.index === segment.trackIndex);
                                const from = fromTrackStart && track
@@ -1371,6 +1399,7 @@ export default {
                                    if (generation !== this._loadGeneration) return;
                                    if (!clip) {
                                        this.error = 'That part of the recording is missing.';
+                                       this._handoverFailed();
                                        return;
                                    }
                                    this._revoke();
@@ -1399,11 +1428,13 @@ export default {
                                    this.driftSeconds = 0;
                                    this.timelineBase = 0;
                                    this.pendingSeekSeconds = seekSeconds;
-                                   this._autoplayAfterLoad = autoplay;
+                                   // Paused or resumed while waiting: the latest tap counts.
+                                   this._autoplayAfterLoad = this.waitingForAudio ? !this._pauseRequested : autoplay;
                                    this._loadedSegment = segment;
                                    this._loadedWholeFile = playsWhole(track);
                                    this._loadedSeekSeconds = seekSeconds;
-                                   this._loadedToSeconds = to;
+                                   // A prefetch cut short ends earlier than was asked for.
+                                   this._loadedToSeconds = prebuilt ? clip.endSeconds : to;
                                    this._clipFromTrackStart = fromTrackStart;
                                    audio.src = this.objectUrl;
                                    audio.load();
@@ -1411,12 +1442,14 @@ export default {
                                    if (generation !== this._loadGeneration) return;
                                    if (e.code === 'auth') this._pendingCloudPlay = { id: this.sessionId, seconds: seekSeconds, autoplay };
                                    this.error = `Could not load the recording: ${(e && e.message) || e}`;
+                                   this._handoverFailed();
                                }
                            },
 
         onLoadedMetadata() {
             const audio = this.$refs.audio;
             if (!audio) return;
+            this.waitingForAudio = false;
             // A floor for seeking, not the origin — see the field's comment.
             const start = (audio.seekable && audio.seekable.length)
                 ? audio.seekable.start(0)
@@ -2014,6 +2047,13 @@ export default {
         pause() {
             const audio = this.$refs.audio;
             this._pauseRequested = true;
+            // Between two clips the element has already ended, so it fires no
+            // 'pause': the button would stay on ⏸ and the next clip start
+            // anyway.
+            if (this.waitingForAudio) {
+                this._autoplayAfterLoad = false;
+                this.playing = false;
+            }
             if (audio) audio.pause();
         },
 
@@ -2281,6 +2321,19 @@ export default {
             if (this.playing) { this.pause(); return; }
             // Synchronously, while the tap is still current — see playFrom().
             this._prepareAudioGraph();
+            // Paused while waiting for the next clip: play it when it lands.
+            if (this.waitingForAudio) {
+                this._pauseRequested = false;
+                this._autoplayAfterLoad = true;
+                this.playing = true;
+                return;
+            }
+            // A handover that failed left the finished clip in the element,
+            // and playing that would start it over from its beginning.
+            if (audio.ended && this.manifest && this.segmentIndex !== null) {
+                const next = segmentAfter(this.manifest.segments, this.segmentIndex, this._clipEndSeconds);
+                if (next) return this.playFrom(next.startSeconds);
+            }
             if (this.segmentIndex === null) {
                 const first = this.manifest.segments.slice()
                     .sort((a, b) => a.index - b.index)[0];
@@ -2301,9 +2354,7 @@ export default {
             if (this.loop && this.playing && this.currentSeconds >= this.loop.to) {
                 this._jumpToLoopStart();
             }
-            if (this.playing && this._clipEndSeconds - this.currentSeconds <= PREFETCH_LEAD_SECONDS) {
-                this._prefetchNext();
-            }
+            if (this.playing) this._prefetchNext();
             // The card's scrubber extrapolates on its own between updates, so
             // once a second is plenty; a seek resets it through the same path.
             const now = Date.now();
@@ -2364,11 +2415,15 @@ export default {
         // field as a short skip every three minutes that the export of the
         // same recording did not have. So the walk is made as rarely and as
         // quickly as possible: the next clip spans as many segments as
-        // clipWindow() allows, and _prefetchNext() has built it before this
-        // clip ends, so the handover waits on no storage and no download.
+        // clipWindow() allows, and _prefetchNext() builds it while this one plays.
+        // When it is not all there yet, the part that is plays.
         async onEnded() {
             if (!this.manifest || this.segmentIndex === null) return;
             const next = segmentAfter(this.manifest.segments, this.segmentIndex, this._clipEndSeconds);
+            if (next || this.loop) {
+                this.waitingForAudio = true;
+                this._pauseRequested = false;
+            }
             // A loop that reaches the end of what is recorded — or of the
             // clip, with the next piece already past the loop — goes round
             // rather than stopping or loading audio it will not play.
@@ -2378,6 +2433,9 @@ export default {
             }
             if (!next) { this.playing = false; this.ended = true; return; }
             const ready = this._takePrefetch(next);
+            // Whatever has arrived plays now; the rest is prefetched again
+            // while it does. Waiting for the whole window was the silence.
+            if (ready) ready.cutoff.request();
             const generation = this._loadGeneration || 0;
             const clip = ready ? await ready.clip : null;
             // A tap while the prefetch was finishing is the newer request.
@@ -2386,14 +2444,19 @@ export default {
                 await this._loadSegment(next, next.startSeconds, true,
                                         { toSeconds: ready.toSeconds, prebuilt: clip });
             } else {
-                // Nothing built in time (a clip shorter than the lead, or a
-                // failed prefetch): the one segment is the quickest start, and
+                // Nothing being built (a very short clip, or a failed
+                // prefetch): the one segment is the quickest start, and
                 // the window after it is prefetched as usual.
                 await this._loadSegment(next, next.startSeconds, true);
             }
-            // The button was held on ⏸ through the handover (onPause); a
-            // handover that failed has stopped, and must say so.
-            if (this.error && generation + 1 === this._loadGeneration) this.playing = false;
+        },
+
+        // The button is held on ⏸ through a handover (onPause); one that failed
+        // has stopped, and must say so.
+        _handoverFailed() {
+            if (!this.waitingForAudio) return;
+            this.waitingForAudio = false;
+            this.playing = false;
         },
 
         // The element pauses itself at the end of every clip, immediately
@@ -2410,30 +2473,56 @@ export default {
             this.playing = false;
         },
 
-        // Builds the clip that follows the playing one, once, while this one
-        // still has PREFETCH_LEAD_SECONDS to run. Never throws: a prefetch
-        // that fails leaves onEnded() to load the next segment itself.
+        // Builds the clip that follows the playing one, once, as soon as this
+        // one plays: over Dropbox a window is up to 20 downloads in a row, and
+        // the 90 s before the end it used to get was not enough on a slow
+        // connection. Never throws: a prefetch that fails is tried again, and
+        // failing that onEnded() loads the next segment itself.
         _prefetchNext() {
             if (this._prefetch || !this.manifest || this.segmentIndex === null) return;
             const next = segmentAfter(this.manifest.segments, this.segmentIndex, this._clipEndSeconds);
             if (!next) return;
+            // The loop goes round before the next clip is ever reached.
+            if (this.loop && next.startSeconds >= this.loop.to) return;
+            if (this._prefetchFailedAt && Date.now() - this._prefetchFailedAt < PREFETCH_RETRY_MS) return;
+            this._prefetchFailedAt = 0;
             const { toSeconds } = clipWindow(this.manifest.segments, next);
             const sessionId = this.sessionId;
-            this._prefetch = {
+            const cutoff = clipCutoff();
+            const prefetch = this._prefetch = {
                 sessionId,
                 segmentIndex: next.index,
                 toSeconds,
+                cutoff,
                 clip: Promise.resolve()
-                    .then(() => buildClip(sessionId, next.startSeconds, toSeconds, this.manifest))
-                    .catch(() => null),
+                    .then(() => buildClip(sessionId, next.startSeconds, toSeconds, this.manifest, { cutoff }))
+                    .catch(() => null)
+                    .then(clip => {
+                        if (!clip && this._prefetch === prefetch) {
+                            this._prefetch = null;
+                            this._prefetchFailedAt = Date.now();
+                        }
+                        return clip;
+                    }),
             };
+        },
+
+        // Also stops its remaining downloads.
+        _cancelPrefetch() {
+            if (this._prefetch) this._prefetch.cutoff.request();
+            this._prefetch = null;
+            this._prefetchFailedAt = 0;
         },
 
         _takePrefetch(next) {
             const prefetch = this._prefetch;
+            if (!prefetch || prefetch.sessionId !== this.sessionId ||
+                prefetch.segmentIndex !== next.index) {
+                this._cancelPrefetch();
+                return null;
+            }
             this._prefetch = null;
-            return prefetch && prefetch.sessionId === this.sessionId &&
-                prefetch.segmentIndex === next.index ? prefetch : null;
+            return prefetch;
         },
 
         // A clip a browser will not decode, rebuilt from the track's start.
@@ -2478,6 +2567,7 @@ export default {
             const code = audio.error && audio.error.code;
             // 4 is SRC_NOT_SUPPORTED: these BYTES, not this situation.
             if (code === 4 && this._retryFromTrackStart(this._autoplayAfterLoad)) return;
+            this.waitingForAudio = false;
             this.playing = false;
             this.error = 'This browser could not play the recorded audio' +
                 ` (${this._clipDetail(audio)}).${this._exportHint()}`;

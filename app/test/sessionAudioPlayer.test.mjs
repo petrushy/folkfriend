@@ -2208,12 +2208,7 @@ await test('the first tap loads one segment; what follows is prefetched as a win
     const vm = await playingFirstClip();
     assert.deepEqual(clipLoads(), [['s1', 0, 180]], 'one segment: the quickest start');
 
-    vm.$refs.audio.currentTime = 60;   // 120 s left: not yet
-    vm.onTimeUpdate();
-    await settle();
-    assert.equal(clipLoads().length, 1);
-
-    vm.$refs.audio.currentTime = 120;  // inside the lead
+    vm.$refs.audio.currentTime = 11;   // as soon as it plays, not near the end
     vm.onTimeUpdate();
     vm.onTimeUpdate();
     await settle();
@@ -2271,12 +2266,137 @@ await test('a tap while the prefetch is still finishing is not overridden by it'
 });
 
 await test('with nothing prefetched, the handover loads just the next segment', async () => {
-    // A clip shorter than the lead never triggers a prefetch; building a whole
+    // A very short clip can end before a prefetch starts; building a whole
     // window at the boundary would be a long silence over Dropbox.
     const vm = await playingFirstClip();
     store.__clipCalls.length = 0;
     await vm.onEnded();
     assert.deepEqual(clipLoads(), [['s1', 180, 360]]);
+});
+
+// At the end of the first clip, with the next one still on its way.
+async function waitingForNextClip() {
+    const vm = await playingFirstClip();
+    const wait = { vm, plays: 0 };
+    vm.$refs.audio.play = () => { wait.plays++; return Promise.resolve(); };
+    store.__setClipFactory((sid, from, to, manifest, options) => {
+        wait.cutoff = options && options.cutoff;
+        return new Promise(resolve => { wait.arrive = (end = to) => resolve(exactClips(sid, from, end)); });
+    });
+    vm.$refs.audio.currentTime = 150;
+    vm.onTimeUpdate();
+    await settle();
+    vm.$refs.audio.ended = true;
+    vm.onPause();
+    wait.ending = vm.onEnded();
+    await settle();
+    wait.land = async (end) => {
+        wait.arrive(end);
+        await wait.ending;
+        vm.$refs.audio.ended = false;
+        vm.onLoadedMetadata();
+    };
+    return wait;
+}
+
+await test('at the end of a clip the player settles for what has arrived', async () => {
+    const wait = await waitingForNextClip();
+    const { vm } = wait;
+    assert.equal(wait.cutoff.requested, true, 'the prefetch is told to stop at what it has');
+    assert.equal(vm.waitingForAudio, true);
+    await wait.land(360);              // one segment of the two
+    assert.equal(vm.waitingForAudio, false);
+    assert.equal(wait.plays, 1);
+    assert.equal(vm._clipEndSeconds, 360);
+    assert.equal(vm._loadedToSeconds, 360);
+
+    store.__clipCalls.length = 0;
+    vm.$refs.audio.currentTime = 181;
+    vm.onTimeUpdate();
+    await settle();
+    assert.deepEqual(clipLoads(), [['s1', 360, 540]], 'the rest follows, with nothing skipped');
+});
+
+await test('pausing while the next clip loads keeps it paused when it lands', async () => {
+    const wait = await waitingForNextClip();
+    const { vm } = wait;
+    await vm.togglePlay();
+    assert.equal(vm.playing, false, 'the button answers at once');
+    await wait.land();
+    assert.equal(wait.plays, 0);
+    assert.equal(vm.playing, false);
+    await vm.togglePlay();
+    assert.equal(wait.plays, 1, 'and ▶ carries on with the new clip');
+    assert.equal(vm.segmentIndex, 1);
+});
+
+await test('pausing after the source is set, before its metadata, also holds', async () => {
+    const wait = await waitingForNextClip();
+    const { vm } = wait;
+    wait.arrive();
+    await wait.ending;
+    vm.pause();
+    vm.onLoadedMetadata();
+    assert.equal(wait.plays, 0);
+    assert.equal(vm.playing, false);
+});
+
+await test('pause then play while waiting plays the next clip, not the finished one', async () => {
+    const wait = await waitingForNextClip();
+    const { vm } = wait;
+    await vm.togglePlay();
+    await vm.togglePlay();
+    assert.equal(vm.playing, true);
+    assert.equal(wait.plays, 0, 'the finished clip is not started over');
+    await wait.land();
+    assert.equal(wait.plays, 1);
+});
+
+await test('"Loading…" shows only while playing and waiting for a while', async () => {
+    const { vm } = await waitingForNextClip();
+    assert.equal(vm.playbackState.loading, false, 'not for an ordinary handover');
+    vm.waitIsLong = true;
+    assert.equal(vm.playbackState.loading, true);
+    vm.pause();
+    assert.equal(vm.playbackState.loading, false);
+});
+
+await test('after a failed handover, ▶ tries the next clip again', async () => {
+    const vm = await playingFirstClip();
+    store.__setClipFactory(() => null);
+    vm.$refs.audio.ended = true;
+    vm.onPause();
+    await vm.onEnded();
+    assert.equal(vm.playing, false);
+    assert.equal(vm.waitingForAudio, false);
+    store.__setClipFactory(exactClips);
+    await vm.togglePlay();
+    assert.equal(vm.segmentIndex, 1);
+});
+
+await test('a jump elsewhere stops the prefetch it made useless', async () => {
+    const vm = await playingFirstClip();
+    let cutoff;
+    store.__setClipFactory((sid, from, to, m, options) => {
+        if (options && options.cutoff) cutoff = options.cutoff;
+        return exactClips(sid, from, to);
+    });
+    vm.$refs.audio.currentTime = 20;
+    vm.onTimeUpdate();
+    await settle();
+    assert.equal(cutoff.requested, false);
+    await vm.playFrom(400);
+    assert.equal(cutoff.requested, true);
+});
+
+await test('a loop inside the clip prefetches nothing', async () => {
+    const vm = await playingFirstClip();
+    store.__clipCalls.length = 0;
+    vm.loop = { from: 5, to: 60, title: 'x' };
+    vm.$refs.audio.currentTime = 20;
+    vm.onTimeUpdate();
+    await settle();
+    assert.deepEqual(clipLoads(), []);
 });
 
 await test('a handover that fails shows the player stopped', async () => {

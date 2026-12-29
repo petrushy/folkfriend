@@ -25,10 +25,22 @@ export const CLIP_WINDOW_BYTES = 24 * 1024 * 1024;
 // absent byte count can never make the window the whole evening.
 export const CLIP_WINDOW_MAX_SEGMENTS = 20;
 
-// How far before the end of the playing clip the next one starts being built.
-// Locally that is a few IndexedDB reads; over Dropbox it is a download per
-// segment, which is why it is well over a few seconds.
-export const PREFETCH_LEAD_SECONDS = 90;
+// How long a failed prefetch rests before it is tried again.
+export const PREFETCH_RETRY_MS = 15000;
+
+// Lets whoever is waiting for a clip settle for what has arrived. Handed to
+// buildClip(), which then stops after the segments it already has: at the end
+// of the playing clip a few minutes now beat the whole window later, and a
+// prefetch nobody wants any more should not go on downloading.
+export function clipCutoff() {
+    let release;
+    const cutoff = {
+        requested: false,
+        promise: new Promise(resolve => { release = resolve; }),
+        request() { cutoff.requested = true; release(); },
+    };
+    return cutoff;
+}
 
 // Segment ends are wall-clock measurements that meet within microseconds, not
 // exactly — the same tolerance recordedRanges() uses to merge them.
