@@ -170,7 +170,7 @@ await test('what cannot be stored as it is gets converted first, and Stop then m
 
 await test('the Stop button says what stopping now would leave', async () => {
     const sfc = await readFile(path.join(src, 'components', 'ConversionProgress.vue'), 'utf8');
-    await writeFile(path.join(tmp, 'progress.mjs'), /<script>([\s\S]*)<\/script>/.exec(sfc)[1]
+    await writeFile(path.join(tmp, 'progress.mjs'), sfc.slice(sfc.indexOf('<script>') + 8, sfc.lastIndexOf('</script>'))
         .replace("from '@/services/mp3Conversion.js'", "from './service.mjs'"));
     const { default: progress } = await import(path.join(tmp, 'progress.mjs'));
     const label = () => progress.computed.cancelLabel.call(progress.data());
