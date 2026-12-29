@@ -3007,6 +3007,10 @@ whole window. ⚠️ Read from the code; not reproduced on the device.
   pending request** (`pendingSeekSeconds`, `_autoplayAfterLoad`). Seeking the
   element directly ended the wait early: the metadata then went back to the old
   target and played over a pause. Found in review of PR #163.
+- **"Play when ready" is one flag from the start of a load to its metadata**
+  (`_building`, then `pendingSeekSeconds`; `_playWhenReady`). A clip superseded
+  while another is being built neither plays nor ends the wait, and a pause or ▶
+  during a download is obeyed. Capturing `autoplay` as an argument lost both.
 - "Loading…" shows after 400 ms, also in the mini player and the live view.
 - After a failed handover ▶ loads the next segment; it used to start the
   finished clip over.
