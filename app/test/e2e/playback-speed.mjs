@@ -36,6 +36,7 @@ let player = sfc.split('<script>')[1].split('</script>')[0]
     .replace("from '@/js/mediaSession.mjs'", "from '/mediaSession.js'")
     .replace("from '@/js/playbackLevel.mjs'", "from '/playbackLevel.js'")
     .replace("from '@/js/clipWindow.mjs'", "from '/clipWindow.js'")
+    .replace("from '@/services/sessionExport.js'", "from '/sessionExport.js'")
     .replace("import ffConfig from '@/ffConfig.js';", "const ffConfig = { FRONTEND_VERSION: 'e2e' };")
     .replace('export default {', 'const component = {');
 player += `\ncomponent.template = ${JSON.stringify(template)}; export default component;`;
@@ -49,12 +50,16 @@ export async function playbackReadManifest(id) {
 }
 export async function buildClip() { return null; }
 export function trackRanges() { return []; }
+export function recordingParts() { return []; }
 export function formatBytes(n) { return String(n); }
 export function fileExtensionFor() { return 'm4a'; }
 export function playsWhole() { return false; }
 export async function inspectRecording() { return null; }`;
+const sessionExport = `export class ExportCancelled extends Error {}
+export function canExportWholeSession() { return false; }
+export async function exportWholeSessionMp3() { return null; }`;
 const routes = new Map([
-    ['/store.js', store], ['/player.js', player],
+    ['/store.js', store], ['/sessionExport.js', sessionExport], ['/player.js', player],
     ['/recordingCheck.js', read('src/js/recordingCheck.mjs')],
     ['/mediaSession.js', read('src/js/mediaSession.mjs')],
     ['/playbackLevel.js', read('src/js/playbackLevel.mjs')],
