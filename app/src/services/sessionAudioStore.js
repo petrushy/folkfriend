@@ -468,24 +468,32 @@ let sweeping = null;
 // Writers hold AUDIO_LOCK shared plus their session's own lock; the sweep takes
 // AUDIO_LOCK exclusively, and only if it is free, since a queued exclusive
 // request would hold up every writer behind it.
+//
+// Without the lock (an old browser, or a request refused) nothing says whether
+// another tab is half way through a write. A new recording is still written,
+// but nothing is deleted on a guess: no sweep, and no replacing of a recording.
 const AUDIO_LOCK = 'folkfriend-session-audio';
 
+export function hasAudioLocks() {
+    return typeof navigator !== 'undefined' && !!navigator.locks && !!navigator.locks.request;
+}
+
+// Runs `fn` with the lock, or with null where it could not be had.
 async function withLock(name, options, fn) {
-    const locks = typeof navigator !== 'undefined' && navigator.locks;
-    if (!locks || !locks.request) return fn(true);
+    if (!hasAudioLocks()) return fn(null);
     let started = false;
     try {
-        return await locks.request(name, options, (lock) => { started = true; return fn(lock); });
+        return await navigator.locks.request(name, options, (lock) => { started = true; return fn(lock); });
     } catch (e) {
-        // Refused outright (a page being torn down): no worse than having none.
-        if (!started) return fn(true);
+        if (!started) return fn(null);   // the request itself was refused
         throw e;
     }
 }
 
+// `fn` is told whether both locks are held.
 function acrossTabs(sessionId, fn) {
     return withLock(AUDIO_LOCK, { mode: 'shared' },
-        () => withLock(`${AUDIO_LOCK}:${sessionId}`, { mode: 'exclusive' }, fn));
+        shared => withLock(`${AUDIO_LOCK}:${sessionId}`, { mode: 'exclusive' }, own => fn(!!(shared && own))));
 }
 
 async function withSession(sessionId, fn) {
@@ -665,7 +673,7 @@ export class ImportAudioError extends Error {
 // Stores `file` as the recording of `sessionId`. Payload first, manifest last,
 // exactly as appendSegment() does, so an interrupted import leaves orphans for
 // reclaimOrphans() and never a manifest naming audio that is not there.
-export async function importAudioFile(sessionId, file, { durationSeconds } = {}) {
+export async function importAudioFile(sessionId, file, { durationSeconds, beforeCommit = null } = {}) {
     if (!file || !file.size) throw new ImportAudioError('The recording is empty.', 'empty');
     if (!(durationSeconds > 0)) throw new ImportAudioError('The recording\'s length is unknown.', 'duration');
     if (file.size > MAX_IMPORT_AUDIO_BYTES) {
@@ -684,7 +692,7 @@ export async function importAudioFile(sessionId, file, { durationSeconds } = {})
         throw new ImportAudioError('This session already has a recording.', 'exists');
     }
 
-    return withSession(sessionId, () => storeWholeFile(sessionId, file, durationSeconds));
+    return withSession(sessionId, () => storeWholeFile(sessionId, file, durationSeconds, { beforeCommit }));
 }
 
 // Replaces an imported recording with its MP3, on the same timeline.
@@ -705,7 +713,10 @@ export async function replaceWithMp3(sessionId, source, file, { durationSeconds,
     if (headroom !== null && headroom < file.size) {
         throw new ImportAudioError('Not enough free storage: the MP3 is written before the original is removed.', 'storage');
     }
-    return withSession(sessionId, async () => {
+    return withSession(sessionId, async (locked) => {
+        if (!locked) {
+            throw new ImportAudioError('This browser cannot keep other tabs away from the recording meanwhile.', 'unlocked');
+        }
         const { state, manifest } = await probeManifest(sessionId);
         const stored = await get(manifestKey(sessionId));
         const indices = m => m.segments.map(s => s.index).join();

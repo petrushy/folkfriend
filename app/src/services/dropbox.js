@@ -325,6 +325,7 @@ export function syncDropbox(force = false) {
         finally { dropboxState.busy = false; }
     });
 }
+const connectionChanged = () => new DropboxError('Dropbox connection changed. Open the session again.', 'changed');
 export async function remoteManifest(id) {
     if (!dropboxState.enabled || !account) return null;
     const manifestKey = key('manifest', id);
@@ -335,10 +336,10 @@ export async function remoteManifest(id) {
         const result = await client.json(`${sessionPath(id)}/audio-manifest.json`);
         if (!result) return null;
         const manifest = validateManifest(result.value, id);
-        if (account !== requestedAccount || !dropboxState.enabled) throw new Error('Dropbox connection changed. Open the session again.');
+        if (account !== requestedAccount || !dropboxState.enabled) throw connectionChanged();
         await set(manifestKey, manifest);
         return playableManifest(manifest);
-    } catch (e) { report(e, id); throw e; }
+    } catch (e) { if (e.code !== 'changed') report(e, id); throw e; }
 }
 // A cache entry as a segment with a readable Blob, or null to download again.
 //
@@ -365,6 +366,7 @@ const downloading = new Map();
 
 export async function remoteSegment(id, index) {
     const requestedAccount = account;
+    const moved = () => account !== requestedAccount || !dropboxState.enabled;
     const manifest = await remoteManifest(id);
     if (!manifest) return null;
     const meta = manifest.segments.find(s => s.index === index);
@@ -384,10 +386,10 @@ export async function remoteSegment(id, index) {
             downloading.set(cacheKey, download);
         }
         const segment = await download;
-        if (account !== requestedAccount || !dropboxState.enabled) throw new Error('Dropbox connection changed. Open the session again.');
+        if (moved()) throw connectionChanged();
         if (joined) return segment; // Whoever started the download caches it.
         serialize(async () => {
-            if (account !== requestedAccount || !dropboxState.enabled) return;
+            if (moved()) return;
             const entries = [];
             for (const k of await keys()) if (typeof k === 'string' && k.startsWith(cachePrefix)) {
                 const value = await get(k); if (value) entries.push({ k, ...value });
@@ -406,32 +408,36 @@ export async function remoteSegment(id, index) {
         }).catch(() => {}); // Never delay playback behind the upload/cache queue.
         return segment;
     } catch (e) {
-        if (e.code === 'missing' && account === requestedAccount) {
-            const gone = await missingSegment(id, meta);
-            // Not a fault: the player starts over with the new list.
-            if (gone.code !== 'updated') report(gone, id);
-            throw gone;
-        }
-        report(e, id); throw e;
+        let error = moved() ? connectionChanged() : e;
+        if (error.code === 'missing') error = await missingSegment(id, meta, moved);
+        // Neither is a fault of this account's backup: the player starts over
+        // with the new list, or the request belonged to another account.
+        if (!['updated', 'changed'].includes(error.code)) report(error, id);
+        throw error;
     }
 }
 // A piece the manifest here names is not in Dropbox. Either the device holding
 // the recording has replaced it (a conversion to MP3) and this list is old, or
-// the backup is damaged. Only the list in Dropbox tells which.
-async function missingSegment(id, meta) {
+// the backup is damaged. Only the list in Dropbox tells which. `moved` says
+// whether the account has changed since: one account's list must never be
+// stored as another's.
+async function missingSegment(id, meta, moved) {
+    const manifestKey = key('manifest', id);
     let fresh;
     try {
         const result = await client.json(`${sessionPath(id)}/audio-manifest.json`);
         fresh = result && validateManifest(result.value, id);
-    } catch (e) { return e; }
+    } catch (e) { return moved() ? connectionChanged() : e; }
+    if (moved()) return connectionChanged();
     if (!fresh) {
-        await del(key('manifest', id));
+        await del(manifestKey);
         return new DropboxError('This recording is no longer in Dropbox.', 'missing');
     }
     if (fresh.segments.some(s => s.index === meta.index && s.contentHash === meta.contentHash)) {
         return new DropboxError('The Dropbox backup of this recording is incomplete: part of it is missing.', 'missing');
     }
-    await set(key('manifest', id), fresh);
+    await set(manifestKey, fresh);
+    if (moved()) return connectionChanged();
     eventBus.$emit('sessionAudioReplaced', { sessionId: id });
     changed(id);
     return new DropboxError('This recording was updated on another device.', 'updated');

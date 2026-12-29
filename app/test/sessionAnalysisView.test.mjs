@@ -355,6 +355,9 @@ export const MAX_IMPORT_AUDIO_BYTES = 300 * 1024 * 1024;
     // waiting on a decision, so the header can say so with the panel closed.
     // The shared player (App.vue owns it). State on globalThis so a test can
     // drive what the player reports and stand in for the player itself.
+    await writeFile(path.join(tmpDir, 'fake-mp3-conversion.mjs'), `
+export const conversion = { sessionId: null, importing: false };
+export const isHeavyHere = () => !!globalThis.__heavy;`);
     await writeFile(path.join(tmpDir, 'fake-player-host.mjs'), `
         globalThis.__playerHost = globalThis.__playerHost || {
             sessionId: '', detections: [], listening: false, shown: false,
@@ -392,6 +395,7 @@ export function sessionConflictMessage() { return __state.conflict; }
         ["from '@/components/SessionPlan.vue'", "from './fake-component.mjs'"],
         ["from '@/components/ConvertRecording.vue'", "from './fake-component.mjs'"],
         ["from '@/components/ConversionProgress.vue'", "from './fake-component.mjs'"],
+        ["from '@/services/mp3Conversion.js'", "from './fake-mp3-conversion.mjs'"],
         ["from '@/js/mp3Convert.mjs'", `from '${path.join(srcDir, 'js', 'mp3Convert.mjs')}'`],
         ["from '@/services/sessionPlayerHost.js'", "from './fake-player-host.mjs'"],
         ["from '@/services/sessionAudioStore.js'", "from './fake-audio-store.mjs'"],
@@ -1481,6 +1485,11 @@ await test('the format is chosen before saving, and only where it makes a differ
     assert.equal(vm.importOffersMp3, true, 'an hour of M4A');
     assert.equal(vm.importFormat, 'mp3', 'what is recommended');
     assert.equal(vm.importMp3Bytes, 86400000);
+    globalThis.__heavy = true;
+    assert.equal(vm.importFormat, 'original', 'unless this device may not manage it');
+    vm.importSave.format = 'mp3';
+    assert.equal(vm.importFormat, 'mp3', 'which the user may overrule');
+    globalThis.__heavy = false;
     vm.importSave.format = 'original';
     assert.equal(vm.importFormat, 'original');
     vm.importSave.keepAudio = false;
@@ -1491,7 +1500,10 @@ await test('the format is chosen before saving, and only where it makes a differ
 
     vm.audioFile = { name: 'evening.wav', size: 400 * 1024 * 1024 };
     assert.equal(vm.importOriginalTooLarge, true);
+    vm.importSave.format = '';
+    globalThis.__heavy = true;
     assert.equal(vm.importFormat, 'mp3', 'the original could not be kept');
+    globalThis.__heavy = false;
     vm.audioFile = { name: 'Tuesday.mp3', size: 1 };
     assert.equal(vm.importOffersMp3, false);
 });

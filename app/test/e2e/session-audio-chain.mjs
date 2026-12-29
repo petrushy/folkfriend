@@ -62,12 +62,14 @@ const mp3Conversion = read('src/services/mp3Conversion.js')
     .replace("import Vue from 'vue';", 'const Vue = window.Vue;')
     .replace("import eventBus from '@/eventBus.js';", 'const eventBus = window.testBus;')
     .replace("from '@/js/mp3Convert.mjs'", "from '/mp3Convert.js'")
+    .replace("from '@/js/installPlatform.mjs'", "from '/installPlatform.js'")
     .replace("from '@/services/sessionExport.js'", "from '/sessionExport.js'")
     .replace("from '@/services/sessionAudioStore.js'", "from '/store.js'")
     .replace("import { syncDropbox } from '@/services/dropbox.js';", 'const syncDropbox = async () => {};');
 const routes = new Map([
     ['/mp3Conversion.js', mp3Conversion],
     ['/mp3Convert.js', read('src/js/mp3Convert.mjs').replace("from './sessionExport.mjs'", "from '/sessionExportCore.js'")],
+    ['/installPlatform.js', read('src/js/installPlatform.mjs')],
     ['/sessionExport.js', sessionExport], ['/mp3Worker.js', mp3Worker],
     ['/sessionExportCore.js', read('src/js/sessionExport.mjs').replace("from './clipWindow.mjs'", "from '/clipWindow.js'")],
     ['/mp3Encoder.js', read('src/js/mp3Encoder.mjs')],

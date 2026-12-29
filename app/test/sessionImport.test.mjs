@@ -146,29 +146,18 @@ export default {
 export const __calls = [];
 export let __fail = null;
 export function __setFail(e) { __fail = e; }
-export let __failOriginal = null;
-export function __setFailOriginal(e) { __failOriginal = e; }
-export const holdBackup = () => { __calls.push(['hold']); };
-export const releaseBackup = () => { __calls.push(['release']); };
 export async function importAudioFile(id, file, options) {
     __calls.push(['import', id, file.name, options.durationSeconds]);
     if (__fail) throw __fail;
-    if (__failOriginal && !file.name.endsWith('.mp3')) throw __failOriginal;
     return { sessionId: id };
 }
 export const importedMimeType = file => (file.name.endsWith('.mp3') ? 'audio/mpeg' : 'audio/mp4');
 export const isSliceable = type => type === 'audio/mpeg';`);
     await writeFile(path.join(tmpDir, 'fake-mp3.mjs'), `
 export const __calls = [];
-export let __impl = null;
-export function __setImpl(f) { __impl = f; }
-export async function convertRecording(id, { source }) {
-    __calls.push(['in place', source.name]);
-    return __impl ? __impl() : true;
-}
-export async function convertFile(id, file, seconds) {
-    __calls.push(['first', file.name, seconds]);
-    return __impl ? __impl() : { file: { name: 'Tuesday.mp3', size: 500 }, seconds: 3600.5 };
+export async function importAsMp3(id, file, seconds) {
+    __calls.push([id, file.name, seconds]);
+    return { kept: true, converted: true, conversionError: '', error: '', code: '' };
 }`);
     await writeFile(path.join(tmpDir, 'fake-dropbox.mjs'), `
 export const __calls = [];
@@ -200,11 +189,11 @@ export function syncDropbox() { __calls.push('sync'); return Promise.resolve(); 
 }
 
 const { service, store, audio, dropbox, mp3 } = await loadService();
-const imports = () => audio.__calls.filter(c => c[0] === 'import');
+const imports = () => audio.__calls;
 const reset = () => {
     store.__calls.length = 0; audio.__calls.length = 0; dropbox.__calls.length = 0;
-    store.__setFail(null); audio.__setFail(null); audio.__setFailOriginal(null);
-    mp3.__calls.length = 0; mp3.__setImpl(null);
+    store.__setFail(null); audio.__setFail(null);
+    mp3.__calls.length = 0;
 };
 const file = { name: 'Tuesday.mp3', size: 1000 };
 const args = (over = {}) => ({ file, rows: [row()], durationSeconds: 600, startedAt: 1000, name: '', keepAudio: true, ...over });
@@ -262,18 +251,14 @@ await test('nothing is saved without a length or a valid start', async () => {
 const m4a = { name: 'Tuesday.m4a', size: 1000 };
 
 const longM4a = (over = {}) => args({ file: m4a, durationSeconds: 3600, format: 'mp3', ...over });
-const refusal = code => Object.assign(new Error(`refused: ${code}`), { code });
 
-await test('a long recording is stored as it is, and only then converted', async () => {
+await test('a long recording that is to be an MP3 is handed over whole, then backed up', async () => {
     reset();
-    const order = [];
-    mp3.__setImpl(async () => { order.push(...audio.__calls.map(c => c[0])); return true; });
     const result = await service.saveImportedSession(longM4a());
-    const record = store.__calls[0][1];
-    assert.deepEqual(imports(), [['import', record.id, 'Tuesday.m4a', 3600]]);
-    assert.deepEqual(order, ['hold', 'import'], 'the backup waits, and the audio is safe before converting starts');
-    assert.deepEqual(audio.__calls.at(-1), ['release']);
+    assert.deepEqual(mp3.__calls, [[store.__calls[0][1].id, 'Tuesday.m4a', 3600]]);
+    assert.deepEqual(imports(), []);
     assert.deepEqual([result.audio.kept, result.audio.converted], [true, true]);
+    assert.deepEqual(dropbox.__calls, ['sync']);
 });
 
 await test('nothing is converted unless asked for, nor an MP3, nor a short recording', async () => {
@@ -283,39 +268,6 @@ await test('nothing is converted unless asked for, nor an MP3, nor a short recor
     await service.saveImportedSession(longM4a({ durationSeconds: 600 }));
     assert.deepEqual(mp3.__calls, []);
     assert.equal(imports().length, 3);
-});
-
-await test('a conversion that fails or is stopped leaves the original kept', async () => {
-    reset();
-    mp3.__setImpl(async () => { throw new Error('not enough free storage for the MP3'); });
-    let { audio: result } = await service.saveImportedSession(longM4a());
-    assert.deepEqual([result.kept, result.converted, result.error], [true, false, '']);
-    assert.match(result.conversionError, /free storage/);
-
-    mp3.__setImpl(async () => false);
-    ({ audio: result } = await service.saveImportedSession(longM4a()));
-    assert.deepEqual([result.kept, result.converted, result.conversionError], [true, false, '']);
-    assert.deepEqual(dropbox.__calls, ['sync', 'sync'], 'and it is backed up');
-});
-
-await test('a file too large to keep as it is, or for the space left, is converted first', async () => {
-    for (const code of ['too-large', 'storage']) {
-        reset();
-        audio.__setFailOriginal(refusal(code));
-        const { audio: result } = await service.saveImportedSession(longM4a());
-        assert.deepEqual(mp3.__calls, [['first', 'Tuesday.m4a', 3600]]);
-        assert.deepEqual(imports().map(c => c.slice(2)), [['Tuesday.m4a', 3600], ['Tuesday.mp3', 3600.5]]);
-        assert.deepEqual([result.kept, result.converted, result.error], [true, true, '']);
-    }
-    reset();
-    audio.__setFailOriginal(refusal('too-large'));
-    mp3.__setImpl(async () => null);
-    const { audio: stopped } = await service.saveImportedSession(longM4a());
-    assert.deepEqual([stopped.kept, stopped.code], [false, 'too-large'], 'stopped: says why there is no audio');
-    reset();
-    audio.__setFailOriginal(refusal('exists'));
-    await service.saveImportedSession(longM4a());
-    assert.deepEqual(mp3.__calls, [], 'a refusal converting cannot help with');
 });
 
 await rm(sessionAnalysisTmpDir, { recursive: true, force: true });

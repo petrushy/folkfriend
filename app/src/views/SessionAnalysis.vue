@@ -910,19 +910,24 @@
                      line marking cannot read. -->
                 <v-radio-group
                     v-if="importOffersMp3"
-                    v-model="importSave.format"
+                    :value="importFormat"
                     class="mt-0 mb-3"
                     hide-details
                     :disabled="importSave.saving"
                     label="Recording format"
+                    @change="importSave.format = $event"
                 >
                     <v-radio value="mp3">
                         <template #label>
                             <div>
-                                MP3 (recommended), up to {{ formatFileSize(importMp3Bytes) }}
+                                MP3{{ importHeavy ? '' : ' (recommended)' }}, up to {{ formatFileSize(importMp3Bytes) }}
                                 <div class="caption text--secondary">
                                     The live view can mark the line being played, and it starts sooner from Dropbox.
                                     Some sound quality is lost. Takes a few minutes.
+                                    <template v-if="importHeavy">
+                                        A recording this long needs a lot of memory to convert and may not
+                                        work on this device; importing it on a computer is safer.
+                                    </template>
                                 </div>
                             </div>
                         </template>
@@ -930,10 +935,10 @@
                     <v-radio value="original" :disabled="importOriginalTooLarge">
                         <template #label>
                             <div>
-                                Original, {{ formatFileSize(audioFile.size) }}
+                                Original{{ importHeavy && !importOriginalTooLarge ? ' (recommended)' : '' }}, {{ formatFileSize(audioFile.size) }}
                                 <div class="caption text--secondary">
                                     {{ importOriginalTooLarge ? 'Too large to keep in the app.'
-                                        : 'Keeps the sound as it is. No line marking for this recording.' }}
+                                        : 'Keeps the sound as it is. No line marking, unless you convert it later.' }}
                                 </div>
                             </div>
                         </template>
@@ -941,8 +946,7 @@
                     <p class="caption text--secondary mt-2 mb-0">Your own file is not changed.</p>
                 </v-radio-group>
                 <ConversionProgress
-                    v-if="importSave.saving && importWillConvert"
-                    :cancel-label="importOriginalTooLarge ? 'Stop, save without audio' : 'Stop, keep the original'"
+                    v-if="importSave.saving && conversion.importing"
                     class="mb-3"
                 />
                 <v-btn
@@ -1003,6 +1007,7 @@ import {
 import { openLiveView } from '@/services/liveView.js';
 import { saveImportedSession } from '@/services/sessionImport.js';
 import { largestMp3Bytes } from '@/js/mp3Convert.mjs';
+import { conversion, isHeavyHere } from '@/services/mp3Conversion.js';
 import { groupIntoRuns, selectionKey, setNameFromSession } from '@/js/sessionSets.mjs';
 import { setsPlayedInRun } from '@/js/setMembership.mjs';
 import {
@@ -1040,7 +1045,7 @@ const emptyImportSave = () => ({
     name: '',
     recordedAt: '',
     keepAudio: true,
-    format: 'mp3',
+    format: '',   // '' until chosen: see importFormat
     saving: false,
     savedSessionId: null,
     savedName: '',
@@ -1108,6 +1113,7 @@ export default {
             // what BOTH panels displayed.
             file: emptyFileState(),
             importSave: emptyImportSave(),
+            conversion,
             live: emptyLiveState(),
             pastSessions: [],
             selectedSession: null,
@@ -1386,12 +1392,14 @@ export default {
         importOriginalTooLarge() {
             return !!this.audioFile && this.audioFile.size > MAX_IMPORT_AUDIO_BYTES;
         },
-        // The original cannot be chosen where it would be refused.
+        importHeavy() { return isHeavyHere(this.file.summary.durationSeconds); },
+        // MP3 unless this device may not manage it. The original cannot be
+        // chosen where it would be refused.
         importFormat() {
-            return this.importOffersMp3 && (this.importSave.format === 'mp3' || this.importOriginalTooLarge)
-                ? 'mp3' : 'original';
+            if (!this.importOffersMp3) return 'original';
+            if (this.importOriginalTooLarge) return 'mp3';
+            return this.importSave.format || (this.importHeavy ? 'original' : 'mp3');
         },
-        importWillConvert() { return this.importFormat === 'mp3'; },
         importMp3Bytes() { return largestMp3Bytes(this.file.summary.durationSeconds, MAX_IMPORT_AUDIO_BYTES); },
         importRecordedAtValid() {
             return Number.isFinite(fromDateTimeLocal(this.importSave.recordedAt));

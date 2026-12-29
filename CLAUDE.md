@@ -1140,8 +1140,13 @@ itself. `js/mp3Convert.mjs` is the pure half, `services/mp3Conversion.js` the
 wiring; the encoder and worker are the session export's.
 
 - **At import** the user chooses, before saving, and only where it matters
-  (`shouldImportAsMp3`: not sliceable and over 10 min): MP3, the default, or the
-  original.
+  (`shouldImportAsMp3`: not sliceable and over 10 min): MP3 or the original. MP3
+  is the default, except over an hour on a phone or tablet (`isHeavyHere`), where
+  the original is: it can be converted later. ⚠️ The hour is a guess.
+- **An import is one operation for Stop** (`importAsMp3`): `conversion.cancelled`
+  is reset only when an operation starts, so a Stop while the original is being
+  saved still counts. The button reads `conversion.kept`, i.e. what stopping
+  would really leave, not what was hoped for before anything was stored.
 - **The original is stored FIRST and converted where it is.** A failure, a
   cancel, too little room for the MP3 or iOS killing the page leaves a session
   with its audio. Only a file that cannot be stored as it is (over 300 MB, or no
@@ -1161,12 +1166,16 @@ wiring; the encoder and worker are the session export's.
   opening its session list swept pieces the first had written but not yet named,
   and the conversion then deleted the original. Writers hold the lock shared
   plus one per session; the sweep takes it exclusively and only if it is free.
+  **No lock (an old browser, a refused request) means nothing is deleted**: no
+  sweep and no replacing. Reading the pieces back cannot stand in for it, since
+  a sweep that listed them earlier may delete them after the check.
 - **`manifest.replaced`** names the old pieces, so the Dropbox backup removes
   them instead of calling their absence a conflict, as `pruned` does. The backup
   skips a recording being converted (`holdBackup`).
 - **A piece missing from Dropbox** makes the other device fetch the manifest
   again: changed means start over by itself, from the same place
   (`reloadInPlace`); unchanged means the backup is incomplete, and it says so.
+  If the Dropbox account changed meanwhile, nothing is stored or announced.
 - 128 kbps mono, 192 stereo, less only where it would not fit. Stereo is kept,
   unlike the export: this replaces the stored audio. A dead or duplicate
   channel is dropped.

@@ -12,8 +12,8 @@
             <span>{{ label }}</span>
             <!-- Until the MP3 takes the original's place, which takes a moment
                  and cannot be called back. -->
-            <v-btn v-if="conversion.stage !== 'finishing'" x-small text :disabled="cancelling" @click="cancel">
-                {{ cancelling ? 'Stopping…' : cancelLabel }}
+            <v-btn v-if="conversion.stage !== 'finishing'" x-small text :disabled="conversion.cancelled" @click="cancel">
+                {{ conversion.cancelled ? 'Stopping…' : cancelLabel }}
             </v-btn>
         </div>
     </div>
@@ -23,6 +23,7 @@
 import { conversion, cancelConversion } from '@/services/mp3Conversion.js';
 
 const LABELS = {
+    storing: 'Saving the recording…',
     preparing: 'Preparing the recording…',
     verifying: 'Checking the MP3…',
     saving: 'Saving the MP3…',
@@ -31,11 +32,18 @@ const LABELS = {
 
 export default {
     name: 'ConversionProgress',
-    props: { cancelLabel: { type: String, default: 'Cancel' } },
-    data: () => ({ conversion, cancelling: false }),
+    data: () => ({ conversion }),
     computed: {
         percent() {
             return this.conversion.total ? Math.round(100 * this.conversion.done / this.conversion.total) : 0;
+        },
+        // What is left if it is stopped now, not what was hoped for: whether an
+        // import's original could be stored is known only once it has been.
+        cancelLabel() {
+            const { importing, kept } = this.conversion;
+            if (!importing) return 'Cancel';
+            if (kept === null) return 'Skip the conversion';
+            return kept ? 'Stop, keep the original' : 'Stop, save without audio';
         },
         label() {
             return LABELS[this.conversion.stage] ||
@@ -43,7 +51,7 @@ export default {
         },
     },
     methods: {
-        cancel() { this.cancelling = true; cancelConversion(); },
+        cancel: cancelConversion,
     },
 };
 </script>

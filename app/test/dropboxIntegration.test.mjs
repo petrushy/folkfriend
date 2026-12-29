@@ -130,6 +130,8 @@ export { DropboxError, base64url } from ${JSON.stringify(new URL('dropboxClient.
         .replace("from './dropboxAuth.mjs'", `from '${new URL('dropboxAuth.mjs', services).href}'`)
         .replace("from './dropboxStorage.mjs'", `from '${new URL('dropboxStorage.mjs', services).href}'`)
         .replace("from './dropboxBackup.mjs'", `from '${new URL('dropboxBackup.mjs', services).href}'`);
+    // What the 'storage' event does when another tab connects a different account.
+    source += '\nglobalThis.__dropboxFixture.switchAccount = (id) => { account = id; };';
     const target = new URL(`coordinator-${index}.mjs`, directory); await writeFile(target, source);
     return { f, api: await import(target.href) };
 }
@@ -175,6 +177,32 @@ await test('a piece missing from an unchanged backup is reported as that, not as
     f.client.files.delete('/sessions/s1/audio-manifest.json');
     await assert.rejects(api.remoteSegment('s1', 0), /no longer in Dropbox/);
     assert.ok(!f.events.some(e => e[0] === 'sessionAudioReplaced'), 'nothing to start over with');
+});
+await test('another account connected while the list is fetched again gets none of it', async () => {
+    // [what the first account's list says, whether fetching it fails]
+    for (const [label, fails] of [['a new list', false], ['a failed request', true]]) {
+        const { f, api } = await load(); await api.syncDropbox(true);
+        await api.remoteManifest('s1');
+        const before = JSON.stringify(f.db.get('dropbox:account-1:manifest:s1'));
+        const path = '/sessions/s1/audio-manifest.json';
+        const list = JSON.parse(await f.client.files.get(path).blob.text());
+        list.segments[0].index = 1;
+        f.client.files.get(path).blob = new Blob([JSON.stringify(list)]);
+        f.client.files.delete([...f.client.files.keys()].find(k => k.includes('/segments/')));
+        const json = f.client.json.bind(f.client);
+        f.client.json = async (p) => {
+            const result = await json(p);
+            f.switchAccount('account-2');
+            if (fails) throw new DropboxError('Expired.', 'auth');
+            return result;
+        };
+        f.events.length = 0;
+        await assert.rejects(api.remoteSegment('s1', 0), e => e.code === 'changed', label);
+        assert.ok(![...f.db.keys()].some(k => k.startsWith('dropbox:account-2')), 'nothing filed under the new account');
+        assert.equal(JSON.stringify(f.db.get('dropbox:account-1:manifest:s1')), before);
+        assert.ok(!f.events.some(e => e[0] === 'sessionAudioReplaced'));
+        assert.deepEqual([api.dropboxState.error, api.dropboxState.connected], ['', true], 'nor blamed on it');
+    }
 });
 await test('a recording being converted is left for a later pass', async () => {
     const { f, api } = await load(); f.held = 's1';

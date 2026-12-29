@@ -49,6 +49,10 @@
                         replaced. This cannot be undone, and some sound quality is lost. The tune list is
                         not changed.
                     </p>
+                    <p v-if="heavy" class="mt-3 mb-0">
+                        Converting a recording this long needs a lot of memory and may not work on this
+                        device. If it fails, the recording stays as it is.
+                    </p>
                     <v-btn small outlined class="mt-4" @click="exportOriginal">Export original first</v-btn>
                 </v-card-text>
                 <v-card-actions>
@@ -67,7 +71,7 @@ import ConversionProgress from '@/components/ConversionProgress.vue';
 import {
     playbackReadManifest, canConvertToMp3, fileExtensionFor, formatBytes, playsWhole, MAX_IMPORT_AUDIO_BYTES,
 } from '@/services/sessionAudioStore.js';
-import { conversion, convertRecording } from '@/services/mp3Conversion.js';
+import { conversion, convertRecording, isHeavyHere } from '@/services/mp3Conversion.js';
 import { sessionPlayer } from '@/services/sessionPlayerHost.js';
 import { largestMp3Bytes } from '@/js/mp3Convert.mjs';
 import { MAX_WHOLE_SECONDS } from '@/js/recordingPosition.mjs';
@@ -98,6 +102,7 @@ export default {
             return this.offered || !!this.note || (this.suggest && this.converting);
         },
         largestBytes() { return largestMp3Bytes(this.manifest.totalSeconds, MAX_IMPORT_AUDIO_BYTES); },
+        heavy() { return isHeavyHere(this.manifest.totalSeconds); },
         formatName() {
             const extension = this.manifest ? fileExtensionFor(this.manifest.tracks[0].mimeType) : 'bin';
             return extension === 'bin' ? 'another format' : extension.toUpperCase();
@@ -133,7 +138,7 @@ export default {
                 note = await convertRecording(id) ? 'Converted to MP3.' : 'Stopped. The recording is unchanged.';
             } catch (e) {
                 failed = true;
-                note = `Not converted, and the recording is unchanged: ${(e && e.message) || e}.`;
+                note = `Not converted, and the recording is unchanged: ${String((e && e.message) || e).replace(/\.$/, '')}.`;
             }
             if (id !== this.sessionId) return;
             this.failed = failed;

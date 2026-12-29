@@ -62,7 +62,7 @@ export const __failDeletes = new Set();
 export const __failReads = new Set();
 export function __reset() {
     __db.clear(); __failWrites.clear(); __failDeletes.clear();
-    __failReads.clear(); __slowWrites.clear();
+    __failReads.clear(); __slowWrites.clear(); __hold.deletes = null;
 }
 export async function get(key) {
     if (__failReads.has(key)) throw new Error('read failed');
@@ -81,8 +81,11 @@ export async function set(key, value) {
     await Promise.resolve();
     __db.set(key, value);
 }
+// Set to a promise: deletes asked for meanwhile happen once it settles.
+export const __hold = { deletes: null };
 export async function del(key) {
     if (__failDeletes.has(key)) throw new Error('delete failed');
+    if (__hold.deletes) await __hold.deletes;
     __db.delete(key);
 }
 export async function keys() { return [...__db.keys()]; }
@@ -230,7 +233,9 @@ globalThis.MediaRecorder = FakeMediaRecorder;
 
 // Node exposes a getter-only `navigator`, so it has to be redefined rather
 // than assigned.
+// Every browser this app runs in has Web Locks; tests of one without say so.
 function installNavigator(value) {
+    value = { locks: fakeLocks(), ...value };
     Object.defineProperty(globalThis, 'navigator', {
         value, configurable: true, writable: true,
     });
@@ -2867,21 +2872,74 @@ async function withLocks(locks, fn) {
 const otherTab = await import(`${path.join(tmpDir, 'sessionAudioStore.mjs')}?tab=2`);
 
 await test('another tab opening its session list during a conversion costs nothing', async () => {
-    for (const locks of [fakeLocks(), undefined]) {
-        const label = locks ? 'with Web Locks' : 'without Web Locks';
-        const before = await storeM4a();   // resets navigator too
+    const before = await storeM4a();   // two tabs of one browser, sharing its locks
+    // Held open between the MP3's first piece and its second.
+    idb.__slowWrites.add(store.segmentKey('imp', 4));
+    const converting = store.replaceWithMp3('imp', before, convertedFile(store.IMPORT_PIECE_BYTES + 10), { durationSeconds: 60 });
+    while (!idb.__db.has(store.segmentKey('imp', 3))) await new Promise(r => setTimeout(r, 0));
+    assert.equal(await otherTab.reclaimOrphans(), 0, 'the sweep stood aside');
+    await converting;
+    const after = await store.readManifest('imp');
+    assert.equal(after.mimeType, 'audio/mpeg');
+    await assertWhole(after, 'converted');
+});
+
+const refusedLocks = { request: async () => { throw new Error('SecurityError'); } };
+
+await test('without a lock, a slow sweep in another tab cannot take the pieces after they were checked', async () => {
+    for (const [label, locks] of [['no Web Locks', undefined], ['Web Locks refused', refusedLocks]]) {
+        const before = await storeM4a();
         await withLocks(locks, async () => {
-            // Held open between the MP3's first piece and its second.
+            // The sweep lists the unnamed MP3 piece, and deletes it only once
+            // the replacement has finished.
+            let release;
+            idb.__hold.deletes = new Promise((resolve) => { release = resolve; });
             idb.__slowWrites.add(store.segmentKey('imp', 4));
             const converting = store.replaceWithMp3('imp', before, convertedFile(store.IMPORT_PIECE_BYTES + 10), { durationSeconds: 60 })
                 .then(() => true, () => false);
-            while (!idb.__db.has(store.segmentKey('imp', 3))) await new Promise(r => setTimeout(r, 0));
-            await otherTab.reclaimOrphans();
-            const ok = await converting;
-            if (locks) assert.equal(ok, true, 'the sweep stood aside');
+            await new Promise(r => setTimeout(r, 0));
+            const sweeping = otherTab.reclaimOrphans();
+            await new Promise(r => setTimeout(r, 30));
+            idb.__hold.deletes = null;
+            release();
+            await Promise.all([converting, sweeping]);
             await assertWhole(await store.readManifest('imp'), label);
         });
     }
+});
+
+await test('without a lock nothing is swept or replaced, but a new recording is still stored', async () => {
+    for (const locks of [undefined, refusedLocks]) {
+        await resetAll();
+        await withLocks(locks, async () => {
+            await store.importAudioFile('imp', importFile(5000, { name: 'Tuesday.m4a', type: 'audio/mp4' }), { durationSeconds: 60 });
+            const before = await store.readManifest('imp');
+            await assertWhole(before, 'stored');
+            idb.__db.set(store.segmentKey('gone', 0), {});
+            assert.equal(await store.reclaimOrphans(), 0);
+            assert.ok(idb.__db.has(store.segmentKey('gone', 0)), 'it might be a write under way in another tab');
+            await assert.rejects(store.replaceWithMp3('imp', before, convertedFile(), { durationSeconds: 60 }), { code: 'unlocked' });
+            await assertWhole(await store.readManifest('imp'), 'not replaced');
+        });
+    }
+});
+
+await test('an MP3 piece that did not survive being stored brings the original back', async () => {
+    const before = await storeM4a();
+    await assert.rejects(store.replaceWithMp3('imp', before, convertedFile(), {
+        durationSeconds: 60, beforeCommit: () => { idb.__db.delete(store.segmentKey('imp', 3)); },
+    }), /could not be stored/);
+    const now = await store.readManifest('imp');
+    assert.equal(now.mimeType, 'audio/mp4');
+    await assertWhole(now, 'restored');
+});
+
+await test('an import called off just before it is complete stores nothing', async () => {
+    await resetAll();
+    await assert.rejects(store.importAudioFile('imp', convertedFile(), {
+        durationSeconds: 60, beforeCommit: () => { throw new Error('cancelled'); },
+    }), /cancelled/);
+    assert.equal(idb.__db.size, 0);
 });
 
 await test('two tabs writing one session take turns, and a sweep still works when nobody writes', async () => {

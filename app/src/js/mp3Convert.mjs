@@ -65,6 +65,13 @@ export function smallestMp3Bytes(seconds) {
     return sizeOf(MONO_KBPS[0], seconds);
 }
 
+// The whole recording is decoded at once: about 1.4 GB for an hour of stereo,
+// which a phone may not have. The limit is a guess, not measured on one.
+export const HEAVY_SECONDS = 60 * 60;
+export function isHeavyToConvert(seconds, handheld) {
+    return handheld && seconds > HEAVY_SECONDS;
+}
+
 // Whether audio of `actual` seconds is all of a recording of `expected`. An
 // absolute tolerance: both come from decoding the same file, so they agree
 // however long it is, and 1 % of an evening is several tunes.
