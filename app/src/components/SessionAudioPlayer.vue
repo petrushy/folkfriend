@@ -998,6 +998,12 @@ export default {
         // Vue 2 does not proxy a data key starting with '_', so it was only
         // ever a plain instance property, and read as undefined until set.
         this._clipMediaEndSeconds = 0;
+        // A load has two halves: its clip is assembled (_building), then the
+        // element reads its metadata (pendingSeekSeconds). _autoplayAfterLoad
+        // is the one answer to "play when it is ready" across both, so a pause
+        // or ▶ in either half changes it, and only the newest load reads it.
+        this._building = false;
+        this._autoplayAfterLoad = false;
         this.reload();
         // A live session's recording grows under the player: without this the
         // timeline strip would stop at whatever had been written when the view
@@ -1108,6 +1114,8 @@ export default {
             this._cancelPrefetch();
             this.waitingForAudio = false;
             this.pendingSeekSeconds = null;
+            this._building = false;
+            this._autoplayAfterLoad = false;
             const audio = this.$refs.audio;
             if (audio) {
                 try { audio.pause(); } catch (e) { /* not loaded */ }
@@ -1205,6 +1213,8 @@ export default {
                 // silently overridden by the one they had already moved on
                 // from. Every seek invalidates the seeks before it.
                 this._loadGeneration = (this._loadGeneration || 0) + 1;
+                const play = this._playWhenReady(autoplay);
+                this._building = false;
                 // That clip is in the element but its metadata is not: hand
                 // the new target to onLoadedMetadata(), which would otherwise
                 // seek back to the old one, and play whatever was asked since.
@@ -1212,19 +1222,27 @@ export default {
                     this.pendingSeekSeconds = target;
                     this._loadedSeekSeconds = target;
                     this.currentSeconds = target;
-                    // Outside a handover `playing` is false until the element
-                    // starts, so a skip right after ▶ passes autoplay: false
-                    // without meaning a pause.
-                    this._autoplayAfterLoad = autoplay ||
-                        (!this.waitingForAudio && this._autoplayAfterLoad);
+                    this._autoplayAfterLoad = play;
                     return;
                 }
+                this._autoplayAfterLoad = false;
                 this.waitingForAudio = false;
                 this._seekWithin(target);
-                if (autoplay) this._play();
+                if (play) this._play();
                 return;
             }
             await this._loadSegment(segment, target, autoplay);
+        },
+
+        // Whether a request made now should play once its audio is ready.
+        _playWhenReady(autoplay) {
+            // Between clips `playing` is kept true by hand, and the latest tap
+            // is in _pauseRequested.
+            if (this.waitingForAudio) return !this._pauseRequested;
+            // Otherwise `playing` is false until the element starts, so a skip
+            // right after ▶ passes autoplay: false without meaning a pause.
+            const unfinished = this._building || this.pendingSeekSeconds !== null;
+            return !!(autoplay || (unfinished && this._autoplayAfterLoad));
         },
 
         // The stretch of recording a detection was actually HEARD in.
@@ -1405,6 +1423,8 @@ export default {
                                // A prefetch is for whatever follows the clip it was started from;
                                // any other load makes it the wrong clip.
                                if (!prebuilt) this._cancelPrefetch();
+                               this._autoplayAfterLoad = this._playWhenReady(autoplay);
+                               this._building = true;
                                const track = (this.manifest.tracks || [])
                                    .find(t => t.index === segment.trackIndex);
                                const from = fromTrackStart && track
@@ -1416,7 +1436,7 @@ export default {
                                    if (generation !== this._loadGeneration) return;
                                    if (!clip) {
                                        this.error = 'That part of the recording is missing.';
-                                       this._handoverFailed();
+                                       this._loadFailed();
                                        return;
                                    }
                                    this._revoke();
@@ -1445,8 +1465,7 @@ export default {
                                    this.driftSeconds = 0;
                                    this.timelineBase = 0;
                                    this.pendingSeekSeconds = seekSeconds;
-                                   // Paused or resumed while waiting: the latest tap counts.
-                                   this._autoplayAfterLoad = this.waitingForAudio ? !this._pauseRequested : autoplay;
+                                   this._building = false;
                                    this._loadedSegment = segment;
                                    this._loadedWholeFile = playsWhole(track);
                                    this._loadedSeekSeconds = seekSeconds;
@@ -1457,16 +1476,15 @@ export default {
                                    audio.load();
                                } catch (e) {
                                    if (generation !== this._loadGeneration) return;
-                                   if (e.code === 'auth') this._pendingCloudPlay = { id: this.sessionId, seconds: seekSeconds, autoplay };
+                                   if (e.code === 'auth') this._pendingCloudPlay = { id: this.sessionId, seconds: seekSeconds, autoplay: this._autoplayAfterLoad };
                                    this.error = `Could not load the recording: ${(e && e.message) || e}`;
-                                   this._handoverFailed();
+                                   this._loadFailed();
                                }
                            },
 
         onLoadedMetadata() {
             const audio = this.$refs.audio;
             if (!audio) return;
-            this.waitingForAudio = false;
             // A floor for seeking, not the origin — see the field's comment.
             const start = (audio.seekable && audio.seekable.length)
                 ? audio.seekable.start(0)
@@ -1475,6 +1493,13 @@ export default {
             this._decideTimeline(audio);
             this._measureDrift(audio);
             this._applyPlaybackRate();
+            // The user has since asked for another clip, still being built.
+            // This one stays silent, and the wait is for that one.
+            if (this._building) {
+                this.pendingSeekSeconds = null;
+                return;
+            }
+            this.waitingForAudio = false;
             if (this.pendingSeekSeconds !== null) {
                 this._seekWithin(this.pendingSeekSeconds);
                 this.pendingSeekSeconds = null;
@@ -2067,8 +2092,8 @@ export default {
             // Between two clips the element has already ended, so it fires no
             // 'pause': the button would stay on ⏸ and the next clip start
             // anyway.
-            // The same goes for any clip whose metadata is still to come.
-            if (this.waitingForAudio || this.pendingSeekSeconds !== null) {
+            // The same goes for any clip still on its way.
+            if (this.waitingForAudio || this._building || this.pendingSeekSeconds !== null) {
                 this._autoplayAfterLoad = false;
                 this.playing = false;
             }
@@ -2339,8 +2364,9 @@ export default {
             if (this.playing) { this.pause(); return; }
             // Synchronously, while the tap is still current — see playFrom().
             this._prepareAudioGraph();
-            // Paused while waiting for the next clip: play it when it lands.
-            if (this.waitingForAudio) {
+            // Paused while waiting for a clip: play it when it lands.
+            if (this.waitingForAudio || this._building) {
+                this.waitingForAudio = true;
                 this._pauseRequested = false;
                 this._autoplayAfterLoad = true;
                 this.playing = true;
@@ -2437,6 +2463,13 @@ export default {
         // When it is not all there yet, the part that is plays.
         async onEnded() {
             if (!this.manifest || this.segmentIndex === null) return;
+            // Already on the way to somewhere the user chose.
+            if (this._building) {
+                this.waitingForAudio = true;
+                this._pauseRequested = !this._autoplayAfterLoad;
+                this.playing = this._autoplayAfterLoad;
+                return;
+            }
             const next = segmentAfter(this.manifest.segments, this.segmentIndex, this._clipEndSeconds);
             if (next || this.loop) {
                 this.waitingForAudio = true;
@@ -2475,6 +2508,15 @@ export default {
             if (!this.waitingForAudio) return;
             this.waitingForAudio = false;
             this.playing = false;
+        },
+
+        _loadFailed() {
+            const audio = this.$refs.audio;
+            this._building = false;
+            this._autoplayAfterLoad = false;
+            // The clip it was to replace may itself never have started.
+            if (audio && audio.paused) this.playing = false;
+            this._handoverFailed();
         },
 
         // The element pauses itself at the end of every clip, immediately
@@ -2565,6 +2607,8 @@ export default {
             // own clip is still being assembled. That is a message describing
             // bytes nothing is trying to play any more.
             if (this._retryingFromTrackStart) return true;
+            // Superseded: rebuilding it would cancel the clip now wanted.
+            if (this._building) return true;
             const segment = this._loadedSegment;
             if (!segment || this._clipFromTrackStart) return false;
             const track = (this.manifest && this.manifest.tracks || [])
@@ -2586,6 +2630,8 @@ export default {
             // No metadata is coming for a refused clip, so nothing may wait
             // for it.
             this.pendingSeekSeconds = null;
+            // Nor does a refused clip matter once another has been asked for.
+            if (this._building) return;
             // 4 is SRC_NOT_SUPPORTED: these BYTES, not this situation.
             if (code === 4 && this._retryFromTrackStart(this._autoplayAfterLoad)) return;
             this.waitingForAudio = false;
