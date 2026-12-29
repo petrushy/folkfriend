@@ -3034,16 +3034,39 @@ the button (and to the lock-screen card through the `playing` watcher).
   ~50 min at 64) and at most 20 segments when sizes are unknown. The FIRST clip
   of a tap stays one segment, because over Dropbox each segment is a download
   before any sound.
-- **The next window is built while this one plays**, from
-  `PREFETCH_LEAD_SECONDS` (90) before its end, so the handover awaits no
-  storage and no download. With nothing prefetched it falls back to ONE
-  segment, not a whole window — building a window at the boundary would be a
-  long silence over Dropbox. A tap while a prefetch is finishing wins
-  (generation check), and any other load discards the prefetch.
+- **The next window is built while this one plays**, from the moment it starts
+  playing (it was the last 90 s until December 2026, see below). With nothing
+  being built it falls back to ONE segment, not a whole window. A tap while a
+  prefetch is finishing wins (generation check), and any other load stops the
+  prefetch and its remaining downloads.
 - **`onPause` holds ⏸ through a handover** (`audio.ended` with more recording or
   a loop to follow); a failed handover, a refused `play()` and an element error
   set it back.
 - A seek anywhere inside the loaded clip seeks in place rather than reloading.
+
+**Playback went silent for ~10 s every 15–20 minutes, and could not be paused**
+(December 2026). A window is up to 20 segments, over Dropbox 20 downloads in a
+row, and 90 s was not enough on a slow connection: `onEnded` waited for the
+whole window. ⚠️ Read from the code; not reproduced on the device.
+
+- **At the end of a clip, what has arrived plays.** `clipCutoff()` tells
+  `buildClip` to stop after the segments it has; the rest is prefetched while
+  that shorter clip plays. A failed download mid-window ends the clip there
+  too. `remoteSegment` shares a download already under way.
+- **Pause works while waiting.** The element has already ended, so it fires no
+  `pause` event. While `waitingForAudio` is set, `_pauseRequested` alone decides
+  whether the next clip plays when it lands.
+- **Between a new source and its `loadedmetadata`, a seek or pause edits the
+  pending request** (`pendingSeekSeconds`, `_autoplayAfterLoad`). Seeking the
+  element directly ended the wait early: the metadata then went back to the old
+  target and played over a pause. Found in review of PR #163.
+- **"Play when ready" is one flag from the start of a load to its metadata**
+  (`_building`, then `pendingSeekSeconds`; `_playWhenReady`). A clip superseded
+  while another is being built neither plays nor ends the wait, and a pause or ▶
+  during a download is obeyed. Capturing `autoplay` as an argument lost both.
+- "Loading…" shows after 400 ms, also in the mini player and the live view.
+- After a failed handover ▶ loads the next segment; it used to start the
+  finished clip over.
 
 ⚠️ **The remaining boundaries are still reloads**, now every window rather than
 every segment, and each is only a switch to a blob already in memory. Truly

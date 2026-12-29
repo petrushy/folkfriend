@@ -766,6 +766,14 @@ await test('a cached download stored as a Blob is never trusted: it is fetched a
     assert.equal(await again.blob.text(), 'headerpayload');
 });
 
+await test('a segment asked for twice at once is downloaded once', async () => {
+    const { f, api } = await load(); await api.syncDropbox(true);
+    const before = f.client.downloads;
+    const [a, b] = await Promise.all([api.remoteSegment('s1', 0), api.remoteSegment('s1', 0)]);
+    assert.equal(f.client.downloads, before + 1);
+    assert.equal(await a.blob.text(), await b.blob.text());
+});
+
 await test('an expired access token with a refresh token is still connected, and backs up', async () => {
     // The whole point of offline access: the four-hour access token running
     // out is not a reason to stop backing up. The coordinator must not decide

@@ -777,6 +777,60 @@ await test('a recording stored as Blobs before this still plays', async () => {
     assert.equal(await clip.blob.text(), 'H0b4b5');
 });
 
+// Both segments only in the backup, the second one never arriving by itself.
+async function withSlowBackup(second, body) {
+    await seedTwoSegments();
+    const stored = [];
+    for (const i of [0, 1]) {
+        const key = store.segmentKey('s1', i);
+        stored.push(await idb.get(key));
+        await idb.del(key);
+    }
+    const asked = [];
+    store.configureCloudAudio({
+        manifest: async () => null,
+        segment: (id, index) => {
+            asked.push(index);
+            const { data, ...rest } = stored[index];
+            return index === 0 ? Promise.resolve({ ...rest, blob: new Blob([data]) }) : second();
+        },
+    });
+    try { await body(asked); } finally { store.configureCloudAudio(null); }
+}
+
+await test('a clip cut off mid-download is the segments that arrived', async () => {
+    await withSlowBackup(() => new Promise(() => {}), async asked => {
+        const { clipCutoff } = await import('../src/js/clipWindow.mjs');
+        const cutoff = clipCutoff();
+        const building = store.buildClip('s1', 0, 6, null, { cutoff });
+        while (asked.length < 2) await new Promise(r => setTimeout(r, 1));
+        cutoff.request();
+        const clip = await building;
+        assert.equal(await clip.blob.text(), 'H0a1a2');
+        assert.equal(clip.endSeconds, 3);
+    });
+});
+
+await test('a cut-off clip still waits for its first segment', async () => {
+    await withSlowBackup(() => new Promise(() => {}), async asked => {
+        const { clipCutoff } = await import('../src/js/clipWindow.mjs');
+        const cutoff = clipCutoff();
+        cutoff.request();
+        const clip = await store.buildClip('s1', 0, 6, null, { cutoff });
+        assert.equal(await clip.blob.text(), 'H0a1a2');
+        assert.deepEqual(asked, [0]);
+    });
+});
+
+await test('a failed download does not cost a prefetch the segments before it', async () => {
+    await withSlowBackup(() => Promise.reject(new Error('offline')), async () => {
+        const { clipCutoff } = await import('../src/js/clipWindow.mjs');
+        const clip = await store.buildClip('s1', 0, 6, null, { cutoff: clipCutoff() });
+        assert.equal(clip.endSeconds, 3);
+        await assert.rejects(store.buildClip('s1', 0, 6), /offline/, 'any other caller still hears of it');
+    });
+});
+
 await test('an unreadable stored Blob is replaced by the backed-up copy', async () => {
     await seedTwoSegments();
     const key = store.segmentKey('s1', 0);

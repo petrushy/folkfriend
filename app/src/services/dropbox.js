@@ -358,6 +358,11 @@ function cachedSegment(entry, meta) {
 }
 const cachedSize = entry => (entry && (entry.data ? entry.data.byteLength : entry.blob && entry.blob.size)) || 0;
 
+// Downloads under way, by cache key. The player can stop waiting for a segment
+// and ask for it again a moment later (clipCutoff()); on the slow connection
+// where that happens, a second download would compete with the first.
+const downloading = new Map();
+
 export async function remoteSegment(id, index) {
     const requestedAccount = account;
     const manifest = await remoteManifest(id);
@@ -372,8 +377,15 @@ export async function remoteSegment(id, index) {
     // anything else that looks in the cache. The download below replaces it.
     if (cached) await del(cacheKey).catch(() => {});
     try {
-        const segment = await downloadSegment(client, manifest, index);
+        let download = downloading.get(cacheKey);
+        const joined = !!download;
+        if (!joined) {
+            download = downloadSegment(client, manifest, index).finally(() => downloading.delete(cacheKey));
+            downloading.set(cacheKey, download);
+        }
+        const segment = await download;
         if (account !== requestedAccount || !dropboxState.enabled) throw new Error('Dropbox connection changed. Open the session again.');
+        if (joined) return segment; // Whoever started the download caches it.
         serialize(async () => {
             if (account !== requestedAccount || !dropboxState.enabled) return;
             const entries = [];

@@ -47,11 +47,11 @@ export default {
         // is separate: it changes several times a second.
         recording() {
             if (this.liveView.source !== 'recording') return null;
-            const { playing, ended, inTune } = this.playerHost.playback;
+            const { playing, ended, inTune, loading } = this.playerHost.playback;
             const player = sessionPlayer();
             return {
                 sessionName: this.playerHost.sessionName,
-                playing, ended, inTune,
+                playing, ended, inTune, loading,
                 error: (player && player.error) || '',
                 // The tune being looped, by name, or ''.
                 loopTitle: (player && player.loop && player.loop.title) || '',

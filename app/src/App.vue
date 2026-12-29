@@ -232,7 +232,7 @@
                     <v-icon>{{ playerHost.playback.playing ? icons.pause : icons.play }}</v-icon>
                 </v-btn>
                 <span class="sessionMiniPlayerLabel" @click="openSessionPlayer">
-                    Session recording · {{ playerHost.playback.label || 'Playing' }}
+                    Session recording · {{ playerHost.playback.loading ? 'Loading…' : playerHost.playback.label || 'Playing' }}
                 </span>
                 <v-btn icon small aria-label="Stop recording playback" @click="closeSessionPlayer">
                     <v-icon small>{{ icons.close }}</v-icon>

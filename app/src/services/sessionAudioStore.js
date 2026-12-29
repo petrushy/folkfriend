@@ -1244,7 +1244,7 @@ async function readHead(parts) {
  * — never later than requested, and possibly earlier, because a cut can only
  * land on a chunk boundary.
  */
-export async function buildClip(sessionId, fromSeconds, toSeconds, manifestIn = null, { requireComplete = false } = {}) {
+export async function buildClip(sessionId, fromSeconds, toSeconds, manifestIn = null, { requireComplete = false, cutoff = null } = {}) {
     const manifest = manifestIn || await readManifest(sessionId);
     if (!manifest) return null;
 
@@ -1280,6 +1280,9 @@ export async function buildClip(sessionId, fromSeconds, toSeconds, manifestIn = 
 
     for (const meta of overlapping) {
         if (meta.trackIndex !== trackIndex) break;   // never cross a track
+        // The caller settles for what has arrived (clipCutoff()): a shorter
+        // clip, whose endSeconds says how far it reaches.
+        if (cutoff && cutoff.requested && parts.length) break;
         if (requireComplete && meta.startSeconds > coveredTo + 0.001) throw incomplete();
         // Nor a hole inside one. A track used to be continuous by
         // construction; a "tunes only" recording deletes segments from the
@@ -1314,13 +1317,20 @@ export async function buildClip(sessionId, fromSeconds, toSeconds, manifestIn = 
         if (!segment && cloudAudio) {
             triedCloud = true;
             let remote = null;
+            let cut = false;
             try {
-                remote = await cloudAudio.segment(sessionId, meta.index);
+                const fetching = cloudAudio.segment(sessionId, meta.index);
+                remote = await (cutoff && parts.length
+                    ? Promise.race([fetching, cutoff.promise.then(() => { cut = true; return null; })])
+                    : fetching);
             } catch (e) {
+                // One failed download must not cost the minutes before it.
+                if (cutoff && parts.length) break;
                 // Only swallowed when the local copy explains the failure
                 // better than the network does.
                 if (!failure) throw e;
             }
+            if (cut && !remote) break;
             if (remote && remote.blob) {
                 wanted = wantedOf(remote);
                 if (!wanted.length) continue;

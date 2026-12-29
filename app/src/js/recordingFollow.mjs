@@ -41,9 +41,10 @@ export function recordingDetection(tune) {
 }
 
 // What the live view says about the playback, in place of the detection LED.
-export function recordingStatus({ playing, ended, inTune } = {}) {
+export function recordingStatus({ playing, ended, inTune, loading } = {}) {
     if (ended && !playing) return 'Recording ended';
     if (!playing) return 'Paused';
+    if (loading) return 'Loading…';
     return inTune ? 'Playing' : 'Between tunes';
 }
 
