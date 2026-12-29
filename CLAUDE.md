@@ -1139,32 +1139,49 @@ be downloaded whole from Dropbox before it played. Any piece of an MP3 plays by
 itself. `js/mp3Convert.mjs` is the pure half, `services/mp3Conversion.js` the
 wiring; the encoder and worker are the session export's.
 
-- **At import**: converted when the format is not sliceable AND the recording
-  is over 10 min (`shouldImportAsMp3`; shorter ones are marked already). The
-  session record is saved first. A conversion that fails or is skipped keeps
-  the original file, and a failure is said.
-- **Already stored** (`ConvertRecording.vue`, under the player): any imported
-  recording that must be played whole, at any length, but only from this
-  device's own copy (`canConvertToMp3`).
-- **Replacing is one manifest write** (`replaceWithMp3`). The MP3 is checked
-  for length and decoded again first; its pieces go in under indices never used
-  before; the old pieces are deleted last. Until that write the original is
-  untouched.
+- **At import** the user chooses, before saving, and only where it matters
+  (`shouldImportAsMp3`: not sliceable and over 10 min): MP3, the default, or the
+  original.
+- **The original is stored FIRST and converted where it is.** A failure, a
+  cancel, too little room for the MP3 or iOS killing the page leaves a session
+  with its audio. Only a file that cannot be stored as it is (over 300 MB, or no
+  room) is converted before it is stored.
+- **Already stored** (`ConvertRecording.vue`): suggested under the player only
+  where it would turn line marking on, and always under Storage and backup. Only
+  from this device's own copy (`canConvertToMp3`). The live view links there.
+- **Replacing is one manifest write** (`replaceWithMp3`): new pieces go in under
+  indices never used before, are read back after the switch, and the old ones go
+  last. Cancel works until that write (`beforeCommit`).
+- **The whole MP3 is checked before that** (`verifyMp3`): every frame header
+  walked to the last byte, the length to 0.25 s, and the start, middle and end
+  decoded. The decoded input has to match the recording to 1 s; a tolerance in
+  per cent let 100 s go missing from an evening.
+- **Audio storage is locked across TABS** (Web Locks, `withLock` in
+  `sessionAudioStore.js`). `chains` and `sweeping` are per tab, so a second tab
+  opening its session list swept pieces the first had written but not yet named,
+  and the conversion then deleted the original. Writers hold the lock shared
+  plus one per session; the sweep takes it exclusively and only if it is free.
 - **`manifest.replaced`** names the old pieces, so the Dropbox backup removes
-  them instead of calling their absence a conflict, as `pruned` does. A device
-  still holding the old cloud manifest gets "updated on another device. Tap
-  play again" once, and reads the new one.
-- **Stereo is kept**, unlike the export: this replaces the stored audio. A dead
-  or duplicate channel is dropped.
+  them instead of calling their absence a conflict, as `pruned` does. The backup
+  skips a recording being converted (`holdBackup`).
+- **A piece missing from Dropbox** makes the other device fetch the manifest
+  again: changed means start over by itself, from the same place
+  (`reloadInPlace`); unchanged means the backup is incomplete, and it says so.
+- 128 kbps mono, 192 stereo, less only where it would not fit. Stereo is kept,
+  unlike the export: this replaces the stored audio. A dead or duplicate
+  channel is dropped.
 - A whole-recording copy already in Dropbox `/recordings` in the old format is
   left there; "Delete Dropbox copy" still removes it.
-- ⚠️ The whole file is decoded at once, as the analysis at import does, so
-  memory is the limit on a phone. Not tried on an iPhone or a real Dropbox
-  account.
+- ⚠️ The whole file is decoded at once, as the analysis at import does (about
+  1.3 GB for an hour of stereo), so memory is the limit on a phone. Decoding in
+  pieces would need a demuxer. Not tried on an iPhone or a real Dropbox account.
 
-Tests: `mp3Convert.test.mjs`, cases in `sessionAudio`, `sessionImport`,
-`sessionAnalysisView`, `dropbox` and `dropboxIntegration`, and a real WAV
-through the real worker in `e2e/session-audio-chain.mjs`.
+Tests: `mp3Convert.test.mjs`, `mp3Conversion.test.mjs`, cases in `sessionAudio`
+(two tabs, by loading the store twice), `sessionImport`, `sessionAnalysisView`,
+`sessionAudioPlayer`, `dropbox` and `dropboxIntegration`, and an 11-minute WAV
+through the real worker in `e2e/session-audio-chain.mjs`. `npm run
+test:convert-recording` (not in `test:e2e`) does it in the built app, from the
+live view's hint to line marking being available.
 
 ### The live view follows a recording that is playing (December 2026)
 

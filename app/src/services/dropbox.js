@@ -4,7 +4,7 @@ import { get, set, del, keys } from 'idb-keyval';
 import eventBus from '@/eventBus.js';
 import store from '@/services/store.js';
 import recorder from '@/services/sessionRecorder.js';
-import { listManifests, readSegment, buildClip, asBlob, fileExtensionFor, headroomBytes, deleteSessionAudio, configureCloudAudio } from '@/services/sessionAudioStore.js';
+import { listManifests, readSegment, buildClip, asBlob, fileExtensionFor, headroomBytes, deleteSessionAudio, configureCloudAudio, isBackupHeld } from '@/services/sessionAudioStore.js';
 import { DropboxClient, DropboxError, base64url } from './dropboxClient.mjs';
 import { authFromTokenResponse, createTokenSource, credentialsUsable } from './dropboxAuth.mjs';
 import { backupSession, backupWholeRecordings, downloadSegment, playableManifest, validateWholeRecordings, validateManifest, validateSession, mayReplaceRemoteSession, sessionPath, deletionPath, deletionRecord, sessionSummary } from './dropboxBackup.mjs';
@@ -231,7 +231,7 @@ export function syncDropbox(force = false) {
                 if (!dropboxState.enabled) break;
                 const id = local.sessionId;
                 const session = sessions.find(s => s.id === id);
-                if (!session || !local.segments.length || await get(key('excluded', id))) continue;
+                if (!session || !local.segments.length || isBackupHeld(id) || await get(key('excluded', id))) continue;
                 try {
                     const fingerprint = json({ local, session, wholeRecordings: dropboxState.wholeRecordings });
                     const receipt = await get(key('receipt', id));
@@ -394,15 +394,35 @@ export async function remoteSegment(id, index) {
         }).catch(() => {}); // Never delay playback behind the upload/cache queue.
         return segment;
     } catch (e) {
-        // The device that holds the recording converted it to MP3: the pieces
-        // this cached manifest names are gone. Read the new one instead.
         if (e.code === 'missing' && account === requestedAccount) {
-            await del(key('manifest', id));
-            changed(id);
-            throw new DropboxError('This recording was updated on another device. Tap play again.', 'missing');
+            const gone = await missingSegment(id, meta);
+            // Not a fault: the player starts over with the new list.
+            if (gone.code !== 'updated') report(gone, id);
+            throw gone;
         }
         report(e, id); throw e;
     }
+}
+// A piece the manifest here names is not in Dropbox. Either the device holding
+// the recording has replaced it (a conversion to MP3) and this list is old, or
+// the backup is damaged. Only the list in Dropbox tells which.
+async function missingSegment(id, meta) {
+    let fresh;
+    try {
+        const result = await client.json(`${sessionPath(id)}/audio-manifest.json`);
+        fresh = result && validateManifest(result.value, id);
+    } catch (e) { return e; }
+    if (!fresh) {
+        await del(key('manifest', id));
+        return new DropboxError('This recording is no longer in Dropbox.', 'missing');
+    }
+    if (fresh.segments.some(s => s.index === meta.index && s.contentHash === meta.contentHash)) {
+        return new DropboxError('The Dropbox backup of this recording is incomplete: part of it is missing.', 'missing');
+    }
+    await set(key('manifest', id), fresh);
+    eventBus.$emit('sessionAudioReplaced', { sessionId: id });
+    changed(id);
+    return new DropboxError('This recording was updated on another device.', 'updated');
 }
 export async function restoreDropboxSessions() {
     return serialize(async () => {

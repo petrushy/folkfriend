@@ -349,6 +349,7 @@ export async function playbackReadManifest(id) { return __manifests.find(m => m.
 export async function reclaimOrphans() { return 0; }
 export const importedMimeType = file => (/\\.mp3$/.test(file.name) ? 'audio/mpeg' : 'audio/mp4');
 export const isSliceable = type => type === 'audio/mpeg';
+export const MAX_IMPORT_AUDIO_BYTES = 300 * 1024 * 1024;
 `);
     // The view reads the backup label and whether a session's backup is
     // waiting on a decision, so the header can say so with the panel closed.
@@ -390,6 +391,8 @@ export function sessionConflictMessage() { return __state.conflict; }
         ["from '@/components/DropboxBackup.vue'", "from './fake-component.mjs'"],
         ["from '@/components/SessionPlan.vue'", "from './fake-component.mjs'"],
         ["from '@/components/ConvertRecording.vue'", "from './fake-component.mjs'"],
+        ["from '@/components/ConversionProgress.vue'", "from './fake-component.mjs'"],
+        ["from '@/js/mp3Convert.mjs'", `from '${path.join(srcDir, 'js', 'mp3Convert.mjs')}'`],
         ["from '@/services/sessionPlayerHost.js'", "from './fake-player-host.mjs'"],
         ["from '@/services/sessionAudioStore.js'", "from './fake-audio-store.mjs'"],
         ["from '@/services/sessionRecorder.js'", "from './fake-recorder.mjs'"],
@@ -1472,24 +1475,25 @@ await test('saving hands over the rows on screen, the file and the chosen date',
     assert.equal(imports.__calls.length, 1, 'a second tap does not save a second copy');
 });
 
-await test('a long M4A is announced as an MP3 conversion, with progress and a way to skip it', async () => {
+await test('the format is chosen before saving, and only where it makes a difference', async () => {
     const { vm, bus, imports } = await mountAnalysedFile();
     bus.__fire('fileAnalysisStage', 'done');
-    assert.equal(vm.importWillConvert, true);
+    assert.equal(vm.importOffersMp3, true, 'an hour of M4A');
+    assert.equal(vm.importFormat, 'mp3', 'what is recommended');
+    assert.equal(vm.importMp3Bytes, 86400000);
+    vm.importSave.format = 'original';
+    assert.equal(vm.importFormat, 'original');
     vm.importSave.keepAudio = false;
-    assert.equal(vm.importWillConvert, false);
+    assert.equal(vm.importOffersMp3, false);
     vm.importSave.keepAudio = true;
-    const saving = vm.saveImportToSessions();
-    const { onConvertProgress, skipConversion } = imports.__calls[0];
-    onConvertProgress(5, 10);
-    assert.equal(vm.importConversion.done, 5);
-    assert.equal(skipConversion(), false);
-    vm.importConversion.skip = true;
-    assert.equal(skipConversion(), true);
-    await saving;
-    assert.equal(vm.importConversion, null);
+    await vm.saveImportToSessions();
+    assert.equal(imports.__calls[0].format, 'original');
+
+    vm.audioFile = { name: 'evening.wav', size: 400 * 1024 * 1024 };
+    assert.equal(vm.importOriginalTooLarge, true);
+    assert.equal(vm.importFormat, 'mp3', 'the original could not be kept');
     vm.audioFile = { name: 'Tuesday.mp3', size: 1 };
-    assert.equal(vm.importWillConvert, false);
+    assert.equal(vm.importOffersMp3, false);
 });
 
 await test('a conversion that failed is said, since line marking will be missing', async () => {

@@ -209,7 +209,7 @@ try {
         // on the left and a steady one on the right, so a piece from the
         // middle says both which second it is and that stereo survived.
         const converted = await (async () => {
-            const rate = 44100, seconds = 330, frames = rate * seconds;
+            const rate = 44100, seconds = 660, frames = rate * seconds;
             const view = new DataView(new ArrayBuffer(44 + frames * 4));
             const text = (at, s) => { for (let i = 0; i < s.length; i++) view.setUint8(at + i, s.charCodeAt(i)); };
             text(0, 'RIFF'); view.setUint32(4, 36 + frames * 4, true); text(8, 'WAVEfmt ');
@@ -225,7 +225,13 @@ try {
                 samples[2 * i + 1] = 12000 * Math.sin(2 * Math.PI * 200 * i / rate);
             }
             await store.importAudioFile('imported', new File([view.buffer], 'evening.wav', { type: 'audio/wav' }), { durationSeconds: seconds });
-            const { convertRecording } = await import('/mp3Conversion.js');
+            const { conversion, convertRecording, cancelConversion } = await import('/mp3Conversion.js');
+            // Stopped while the finished MP3 is being checked: at 100 %.
+            const stop = new Vue({ data: { conversion } });
+            stop.$watch('conversion.stage', (stage) => { if (stage === 'verifying') cancelConversion(); }, { sync: true });
+            const stopped = await convertRecording('imported');
+            stop.$destroy();
+            const afterStop = await store.readManifest('imported');
             const announced = [];
             window.testBus.$on('sessionAudioReplaced', e => announced.push(e.sessionId));
             const ok = await convertRecording('imported');
@@ -238,7 +244,7 @@ try {
                 for (let i = rate; i < 2 * rate; i++) if (data[i - 1] < 0 && data[i] >= 0) n++;
                 return n;
             };
-            return { ok, announced, mime: m.mimeType, seconds: m.totalSeconds, bytes: m.bytes, indices: m.segments.map(s => s.index),
+            return { ok, stopped, afterStop: [afterStop.mimeType, afterStop.segments.length], announced, mime: m.mimeType, seconds: m.totalSeconds, bytes: m.bytes, indices: m.segments.map(s => s.index),
                 replaced: m.replaced.length, clipBytes: clip.blob.size, pieceStart: piece.startSeconds,
                 heardSecond: (hz(pcm.getChannelData(0)) - 300) / 5 - 1, right: hz(pcm.getChannelData(1)) };
         })();
@@ -309,9 +315,10 @@ try {
         assert.ok(pruned.decodedSeconds < whole.decodedSeconds - 1, `${id}: the pruned stretch is left out, not silenced`);
     }
     const c = results.converted;
+    assert.deepEqual([c.stopped, ...c.afterStop], [false, 'audio/wav', c.replaced], 'Cancel at 100 % keeps the original');
     assert.ok(c.ok && c.mime === 'audio/mpeg', JSON.stringify(c));
     assert.deepEqual(c.announced, ['imported']);
-    assert.ok(Math.abs(c.seconds - 330) < 0.1, JSON.stringify(c));
+    assert.ok(Math.abs(c.seconds - 660) < 0.1, JSON.stringify(c));
     assert.equal(c.indices[0], c.replaced, `new pieces after the ${c.replaced} old ones: ${JSON.stringify(c)}`);
     assert.ok(c.clipBytes < c.bytes, 'a piece from the middle is a file of its own');
     assert.ok(Math.abs(c.heardSecond - c.pieceStart) < 1.5, `the piece holds the audio of its own time: ${JSON.stringify(c)}`);

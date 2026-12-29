@@ -1437,6 +1437,37 @@ const SPLIT = {
     ],
 };
 
+await test('a recording converted under the player carries on from where it was', async () => {
+    const converted = { ...GAPPY, mimeType: 'audio/mpeg', segments: [{ index: 7, trackIndex: 0, startSeconds: 0, durationSeconds: 540 }] };
+    for (const playing of [true, false]) {
+        const vm = await mountPlayer(GAPPY);
+        const asked = [];
+        vm.playFrom = async (seconds, options) => { asked.push([seconds, options.autoplay, vm.manifest.segments[0].index]); };
+        vm.currentSeconds = 100;
+        vm.playing = playing;
+        vm.loop = { detectionId: 'a' };
+        store.__setManifest(converted);
+        await vm.reloadInPlace();
+        assert.deepEqual(asked, [[100, playing, 7]], 'with the new pieces');
+        assert.deepEqual(vm.loop, { detectionId: 'a' });
+    }
+    // Never played: nothing to go back to.
+    const vm = await mountPlayer(GAPPY);
+    vm.playFrom = async () => { throw new Error('should not play'); };
+    await vm.reloadInPlace();
+});
+
+await test('a seek that found the recording replaced goes where it was going', async () => {
+    const vm = await mountPlayer(GAPPY);
+    const asked = [];
+    vm.currentSeconds = 10;
+    vm.playFrom = async (seconds, options) => { asked.push([seconds, options.autoplay]); };
+    vm._loadSegment = () => vm.reloadInPlace();
+    await vm.__realPlayFrom(400);
+    assert.deepEqual(asked, [[400, true]]);
+    assert.equal(vm._loadingFor, null);
+});
+
 async function mountSplit() {
     const vm = await mountPlayer(SPLIT);
     store.__setTracks([

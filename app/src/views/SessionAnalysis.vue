@@ -581,7 +581,7 @@
                  This is where it is shown while the page is on screen; see
                  sessionPlayerHost.js. -->
             <div ref="playerSlot" />
-            <ConvertRecording :session-id="audioSessionId" />
+            <ConvertRecording :session-id="audioSessionId" suggest />
             <v-expansion-panels v-model="storagePanel" flat class="mt-3">
                 <v-expansion-panel>
                     <!-- Collapsed, but never silent: the backup state travels
@@ -592,6 +592,7 @@
                         <span class="text--secondary caption ml-2">{{ sessionBackupLabel }}</span>
                     </v-expansion-panel-header>
                     <v-expansion-panel-content>
+                        <ConvertRecording :session-id="audioSessionId" />
                         <DropboxBackup :session-id="audioSessionId" :active="isOpenSession(activeSession)" />
                     </v-expansion-panel-content>
                 </v-expansion-panel>
@@ -904,25 +905,46 @@
                 <p class="caption text--secondary mt-1">
                     Stored on this device so the session plays back from its tune list, and backed up to
                     Dropbox if backup is on. It records whoever was in the room, like a live recording.
-                    <span v-if="importWillConvert">
-                        A recording this long is stored as MP3, which the live view needs to mark the line
-                        being played. Your own file is not changed.
-                    </span>
                 </p>
-                <div v-if="importSave.saving && importConversion" class="mb-3">
-                    <v-progress-linear
-                        :value="importConversion.total ? 100 * importConversion.done / importConversion.total : 0"
-                        :indeterminate="!importConversion.total"
-                        height="6"
-                        rounded
-                    />
-                    <div class="d-flex align-center caption text--secondary mt-1" style="gap: 8px;">
-                        <span>Converting to MP3. This can take a few minutes; keep this page open.</span>
-                        <v-btn x-small text :disabled="importConversion.skip" @click="importConversion.skip = true">
-                            Skip, keep the original format
-                        </v-btn>
-                    </div>
-                </div>
+                <!-- Only where the choice matters: a long recording in a format
+                     line marking cannot read. -->
+                <v-radio-group
+                    v-if="importOffersMp3"
+                    v-model="importSave.format"
+                    class="mt-0 mb-3"
+                    hide-details
+                    :disabled="importSave.saving"
+                    label="Recording format"
+                >
+                    <v-radio value="mp3">
+                        <template #label>
+                            <div>
+                                MP3 (recommended), up to {{ formatFileSize(importMp3Bytes) }}
+                                <div class="caption text--secondary">
+                                    The live view can mark the line being played, and it starts sooner from Dropbox.
+                                    Some sound quality is lost. Takes a few minutes.
+                                </div>
+                            </div>
+                        </template>
+                    </v-radio>
+                    <v-radio value="original" :disabled="importOriginalTooLarge">
+                        <template #label>
+                            <div>
+                                Original, {{ formatFileSize(audioFile.size) }}
+                                <div class="caption text--secondary">
+                                    {{ importOriginalTooLarge ? 'Too large to keep in the app.'
+                                        : 'Keeps the sound as it is. No line marking for this recording.' }}
+                                </div>
+                            </div>
+                        </template>
+                    </v-radio>
+                    <p class="caption text--secondary mt-2 mb-0">Your own file is not changed.</p>
+                </v-radio-group>
+                <ConversionProgress
+                    v-if="importSave.saving && importWillConvert"
+                    :cancel-label="importOriginalTooLarge ? 'Stop, save without audio' : 'Stop, keep the original'"
+                    class="mb-3"
+                />
                 <v-btn
                     color="primary"
                     :loading="importSave.saving"
@@ -969,15 +991,18 @@ import fileSessionAnalysisService from '@/services/fileSessionAnalysis.js';
 import VolumeMeter from '@/components/VolumeMeter.vue';
 import DropboxBackup from '@/components/DropboxBackup.vue';
 import ConvertRecording from '@/components/ConvertRecording.vue';
+import ConversionProgress from '@/components/ConversionProgress.vue';
 import SessionPlan from '@/components/SessionPlan.vue';
 import { playerHost, sessionPlayer, showPlayerIn, parkPlayer } from '@/services/sessionPlayerHost.js';
 import { backupStatus, sessionConflictMessage } from '@/services/dropbox.js';
 import sessionRecorder from '@/services/sessionRecorder.js';
 import {
     listManifests, playbackReadManifest, reclaimOrphans, importedMimeType, isSliceable,
+    MAX_IMPORT_AUDIO_BYTES,
 } from '@/services/sessionAudioStore.js';
 import { openLiveView } from '@/services/liveView.js';
 import { saveImportedSession } from '@/services/sessionImport.js';
+import { largestMp3Bytes } from '@/js/mp3Convert.mjs';
 import { groupIntoRuns, selectionKey, setNameFromSession } from '@/js/sessionSets.mjs';
 import { setsPlayedInRun } from '@/js/setMembership.mjs';
 import {
@@ -1015,6 +1040,7 @@ const emptyImportSave = () => ({
     name: '',
     recordedAt: '',
     keepAudio: true,
+    format: 'mp3',
     saving: false,
     savedSessionId: null,
     savedName: '',
@@ -1050,7 +1076,7 @@ const emptyLiveState = () => ({
 
 export default {
     name: 'SessionAnalysisView',
-    components: { VolumeMeter, DropboxBackup, ConvertRecording, SessionPlan },
+    components: { VolumeMeter, DropboxBackup, ConvertRecording, ConversionProgress, SessionPlan },
     data() {
         return {
             dragActive: false,
@@ -1082,8 +1108,6 @@ export default {
             // what BOTH panels displayed.
             file: emptyFileState(),
             importSave: emptyImportSave(),
-            // { done, total, skip } while an import is saved as MP3.
-            importConversion: null,
             live: emptyLiveState(),
             pastSessions: [],
             selectedSession: null,
@@ -1355,10 +1379,20 @@ export default {
             return this.viewMode === 'file' && !!this.audioFile && this.file.stage === 'done' &&
                 (this.file.detections.length > 0 || !!this.importSave.savedSessionId);
         },
-        importWillConvert() {
+        importOffersMp3() {
             return !!this.audioFile && this.importSave.keepAudio &&
                 shouldImportAsMp3(isSliceable(importedMimeType(this.audioFile)), this.file.summary.durationSeconds);
         },
+        importOriginalTooLarge() {
+            return !!this.audioFile && this.audioFile.size > MAX_IMPORT_AUDIO_BYTES;
+        },
+        // The original cannot be chosen where it would be refused.
+        importFormat() {
+            return this.importOffersMp3 && (this.importSave.format === 'mp3' || this.importOriginalTooLarge)
+                ? 'mp3' : 'original';
+        },
+        importWillConvert() { return this.importFormat === 'mp3'; },
+        importMp3Bytes() { return largestMp3Bytes(this.file.summary.durationSeconds, MAX_IMPORT_AUDIO_BYTES); },
         importRecordedAtValid() {
             return Number.isFinite(fromDateTimeLocal(this.importSave.recordedAt));
         },
@@ -1811,7 +1845,6 @@ export default {
         async saveImportToSessions() {
             if (this.importSave.saving || this.importSave.savedSessionId || !this.audioFile) return;
             const form = this.importSave;
-            const conversion = this.importConversion = this.importWillConvert ? { done: 0, total: 0, skip: false } : null;
             form.error = '';
             form.audioNote = '';
             form.saving = true;
@@ -1823,8 +1856,7 @@ export default {
                     startedAt: fromDateTimeLocal(form.recordedAt),
                     name: form.name,
                     keepAudio: form.keepAudio,
-                    onConvertProgress: (done, total) => { conversion.done = done; conversion.total = total; },
-                    skipConversion: () => !!(conversion && conversion.skip),
+                    format: this.importFormat,
                 });
                 form.savedSessionId = session.id;
                 form.savedName = session.name || this.sessionLabel(session);
@@ -1833,7 +1865,7 @@ export default {
                 // as a warning beside the success, not as a failure of the
                 // save — the tune list was the part worth keeping.
                 if (form.keepAudio && !audio.kept) {
-                    form.audioNote = `Saved without its audio: ${audio.error}`;
+                    form.audioNote = `Saved without its audio: ${audio.conversionError ? `the MP3 could not be made (${audio.conversionError})` : audio.error}`;
                 } else if (audio.conversionError) {
                     form.audioNote = `Saved in its original format, because it could not be converted to MP3: ${audio.conversionError}.`;
                 }
@@ -1842,7 +1874,6 @@ export default {
                 form.error = `Could not save the session: ${(e && e.message) || e}`;
             } finally {
                 form.saving = false;
-                this.importConversion = null;
                 this.persistState();
             }
         },

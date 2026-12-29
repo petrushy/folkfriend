@@ -460,12 +460,41 @@ const chains = new Map();
 // payload-first ordering exists to prevent.
 let sweeping = null;
 
+// The two above are per TAB, and tabs share one IndexedDB. Unguarded, a second
+// tab opening its session list swept the pieces this one had written but not
+// yet named — and a conversion then deleted the original on the strength of a
+// manifest naming audio that was gone.
+//
+// Writers hold AUDIO_LOCK shared plus their session's own lock; the sweep takes
+// AUDIO_LOCK exclusively, and only if it is free, since a queued exclusive
+// request would hold up every writer behind it.
+const AUDIO_LOCK = 'folkfriend-session-audio';
+
+async function withLock(name, options, fn) {
+    const locks = typeof navigator !== 'undefined' && navigator.locks;
+    if (!locks || !locks.request) return fn(true);
+    let started = false;
+    try {
+        return await locks.request(name, options, (lock) => { started = true; return fn(lock); });
+    } catch (e) {
+        // Refused outright (a page being torn down): no worse than having none.
+        if (!started) return fn(true);
+        throw e;
+    }
+}
+
+function acrossTabs(sessionId, fn) {
+    return withLock(AUDIO_LOCK, { mode: 'shared' },
+        () => withLock(`${AUDIO_LOCK}:${sessionId}`, { mode: 'exclusive' }, fn));
+}
+
 async function withSession(sessionId, fn) {
     // Waited BEFORE joining the chain, never inside it: the sweep waits on the
     // chains, so a chain entry waiting on the sweep would deadlock.
     if (sweeping) { try { await sweeping; } catch (e) { /* sweep failures are its own */ } }
     const previous = chains.get(sessionId) || Promise.resolve();
-    const next = previous.then(fn, fn);
+    const run = () => acrossTabs(sessionId, fn);
+    const next = previous.then(run, run);
     chains.set(sessionId, next.catch(() => {}));
     return next;
 }
@@ -619,6 +648,13 @@ export function canConvertToMp3(manifest) {
         manifest.segments.length > 0 && playsWhole(manifest.tracks[0]);
 }
 
+// Sessions whose stored audio is about to be replaced: the Dropbox backup leaves
+// them for a later pass.
+const backupHolds = new Set();
+export function holdBackup(sessionId) { backupHolds.add(sessionId); }
+export function releaseBackup(sessionId) { backupHolds.delete(sessionId); }
+export function isBackupHeld(sessionId) { return backupHolds.has(sessionId); }
+
 export class ImportAudioError extends Error {
     constructor(message, code) {
         super(message);
@@ -654,11 +690,14 @@ export async function importAudioFile(sessionId, file, { durationSeconds } = {})
 // Replaces an imported recording with its MP3, on the same timeline.
 //
 // The new pieces get indices the old ones never had, so both exist until one
-// manifest write switches over; only then are the old ones deleted. Interrupted
+// manifest write switches over; only then are the old ones deleted, and only
+// once the new ones are seen to be there: a browser without Web Locks has
+// nothing to stop another tab's sweep. `beforeCommit` runs just before that
+// write and may throw to call it off. Interrupted
 // before that write the original is untouched, after it reclaimOrphans() sweeps
 // what is left. `replaced` tells the Dropbox backup that the old pieces went on
 // purpose, as `pruned` does for a break between tunes.
-export async function replaceWithMp3(sessionId, source, file, { durationSeconds }) {
+export async function replaceWithMp3(sessionId, source, file, { durationSeconds, beforeCommit = null }) {
     if (!file || !file.size || importedMimeType(file) !== 'audio/mpeg' || !(durationSeconds > 0)) {
         throw new ImportAudioError('The converted recording is empty.', 'empty');
     }
@@ -668,6 +707,7 @@ export async function replaceWithMp3(sessionId, source, file, { durationSeconds 
     }
     return withSession(sessionId, async () => {
         const { state, manifest } = await probeManifest(sessionId);
+        const stored = await get(manifestKey(sessionId));
         const indices = m => m.segments.map(s => s.index).join();
         if (state !== 'ok' || !canConvertToMp3(manifest) || indices(manifest) !== indices(source)) {
             throw new ImportAudioError('The recording changed while it was being converted.', 'changed');
@@ -675,8 +715,23 @@ export async function replaceWithMp3(sessionId, source, file, { durationSeconds 
         const replaced = [...(manifest.replaced || []), ...manifest.segments];
         const next = await storeWholeFile(sessionId, file, durationSeconds, {
             firstIndex: Math.max(...replaced.map(s => s.index)) + 1,
-            extra: { replaced, convertedFrom: manifest.tracks[0].mimeType || manifest.mimeType, updatedAt: Date.now() },
+            beforeCommit,
+            extra: {
+                replaced,
+                convertedFrom: {
+                    fileName: manifest.sourceFileName || '',
+                    mimeType: manifest.tracks[0].mimeType || manifest.mimeType,
+                    bytes: manifest.bytes,
+                    at: Date.now(),
+                },
+            },
         });
+        for (const { index, bytes } of next.segments) {
+            const piece = await get(segmentKey(sessionId, index)).catch(() => null);
+            if (piece && piece.data && piece.data.byteLength === bytes) continue;
+            await set(manifestKey(sessionId), stored);
+            throw new ImportAudioError('The MP3 could not be stored.', 'storage');
+        }
         for (const old of manifest.segments) {
             try { await del(segmentKey(sessionId, old.index)); } catch (e) { /* an orphan; swept later */ }
         }
@@ -685,7 +740,7 @@ export async function replaceWithMp3(sessionId, source, file, { durationSeconds 
 }
 
 // Inside withSession(). Payload first, manifest last.
-async function storeWholeFile(sessionId, file, durationSeconds, { firstIndex = 0, extra = {} } = {}) {
+async function storeWholeFile(sessionId, file, durationSeconds, { firstIndex = 0, extra = {}, beforeCommit = null } = {}) {
     const mimeType = importedMimeType(file);
     const total = file.size;
     const written = [];
@@ -739,6 +794,7 @@ async function storeWholeFile(sessionId, file, durationSeconds, { firstIndex = 0
             finalizedAt: Date.now(),
             ...extra,
         };
+        if (beforeCommit) beforeCommit();
         await set(manifestKey(sessionId), manifest);
         return withInitBlobs(manifest);
     } catch (e) {
@@ -894,29 +950,33 @@ export async function reclaimOrphans() {
         // Let writes already past the gate finish, so a payload whose manifest
         // is still on its way is not mistaken for an orphan.
         await Promise.allSettled([...chains.values()]);
-
-        let view;
-        try {
-            view = await claimedSegments();
-        } catch (e) {
-            console.warn('Not reclaiming session audio — could not read what is claimed:',
-                e && e.message);
-            return 0;
-        }
-
-        let reclaimed = 0;
-        for (const key of view.all) {
-            if (typeof key !== 'string' || !key.startsWith(SEGMENT_PREFIX)) continue;
-            if (view.claimed.has(key)) continue;
-            const sessionId = key.slice(SEGMENT_PREFIX.length).split(':')[0];
-            if (view.protectedSessions.has(sessionId)) continue;
-            try { await del(key); reclaimed++; } catch (e) { /* best effort */ }
-        }
-        return reclaimed;
+        return await withLock(AUDIO_LOCK, { mode: 'exclusive', ifAvailable: true },
+            lock => (lock ? sweepOrphans() : 0));
     } finally {
         sweeping = null;
         release();
     }
+}
+
+async function sweepOrphans() {
+    let view;
+    try {
+        view = await claimedSegments();
+    } catch (e) {
+        console.warn('Not reclaiming session audio — could not read what is claimed:',
+            e && e.message);
+        return 0;
+    }
+
+    let reclaimed = 0;
+    for (const key of view.all) {
+        if (typeof key !== 'string' || !key.startsWith(SEGMENT_PREFIX)) continue;
+        if (view.claimed.has(key)) continue;
+        const sessionId = key.slice(SEGMENT_PREFIX.length).split(':')[0];
+        if (view.protectedSessions.has(sessionId)) continue;
+        try { await del(key); reclaimed++; } catch (e) { /* best effort */ }
+    }
+    return reclaimed;
 }
 
 // Audio belonging to sessions that no longer exist. Deleting a session deletes

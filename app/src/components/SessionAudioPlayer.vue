@@ -1001,7 +1001,7 @@ export default {
         };
         eventBus.$on('dropboxConnected', this._onDropboxConnected);
         // Converted to MP3: the pieces this manifest names are gone.
-        this._onAudioReplaced = ({ sessionId }) => { if (sessionId === this.sessionId) this.reload(); };
+        this._onAudioReplaced = ({ sessionId }) => { if (sessionId === this.sessionId) this.reloadInPlace(); };
         eventBus.$on('sessionAudioReplaced', this._onAudioReplaced);
     },
     beforeDestroy() {
@@ -1059,6 +1059,18 @@ export default {
             })();
             this._reloading = loading;
             return loading;
+        },
+
+        // The same recording in new pieces (converted to MP3): carries on from
+        // where it was, or where the seek it interrupted was going.
+        async reloadInPlace() {
+            const { seconds, autoplay } = this._loadingFor ||
+                { seconds: this.currentSeconds, autoplay: this.playing };
+            const { loop, sessionId } = this;
+            await this.reload();
+            if (sessionId !== this.sessionId || !this.manifest || !(seconds > 0 || autoplay)) return;
+            this.loop = loop;
+            await this.playFrom(Math.min(seconds, Math.max(0, this.totalSeconds - 0.1)), { autoplay });
         },
 
         // Picks up segments written since the manifest was last read, without
@@ -1186,7 +1198,12 @@ export default {
                 if (autoplay) this._play();
                 return;
             }
-            await this._loadSegment(segment, target, autoplay);
+            const loading = this._loadingFor = { seconds: target, autoplay };
+            try {
+                await this._loadSegment(segment, target, autoplay);
+            } finally {
+                if (this._loadingFor === loading) this._loadingFor = null;
+            }
         },
 
         // The stretch of recording a detection was actually HEARD in.

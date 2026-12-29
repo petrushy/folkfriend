@@ -136,6 +136,9 @@
                     <span v-if="target && autoCenter && positionReadout" class="positionReadout">
                         {{ positionReadout }}
                     </span>
+                    <button v-if="autoCenter && needsMp3" class="rivalBtn" @click="$emit('convert')">
+                        Review conversion
+                    </button>
                     <span v-if="capturing && !recording" class="captureFlag">
                         ● REC this tune
                     </span>
@@ -468,6 +471,8 @@ export default {
             // What auto-centre currently thinks, as a few words beside the
             // match score — the only way to judge it on a device.
             positionReadout: '',
+            // This recording has no line marking until it is an MP3.
+            needsMp3: false,
             // The highlighted line, in the score body's own scroll
             // coordinates, or null.
             followBand: null,
@@ -714,6 +719,7 @@ export default {
             const source = this.recording
                 ? { position: recordingPosition.position, nowMs: recordingPosition.nowMs(), note: recordingPosition.note }
                 : { position: liveAnalysisService.scorePosition, nowMs: Date.now(), note: '' };
+            this.needsMp3 = !!this.recording && !!recordingPosition.needsMp3;
             const display = this.$refs && this.$refs.abcDisplay;
             const target = this.target;
             const setting = this.abcSetting;

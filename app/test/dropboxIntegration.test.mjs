@@ -113,6 +113,7 @@ export const buildClip = async () => ({ blob: new Blob(['headerpayload']), mimeT
 export const fileExtensionFor = () => 'm4a';
 export const asBlob = (value, type = '') => (value instanceof Blob ? value : new Blob([value], { type }));
 export const headroomBytes = async () => 10000000;
+export const isBackupHeld = id => !!f.held && f.held === id;
 export const deleteSessionAudio = async id => { f.locals = f.locals.filter(m => m.sessionId !== id); f.deletedLocal.push(id); };
 export const configureCloudAudio = p => { f.provider = p; };
 export class DropboxClient { constructor() { return f.client; } }
@@ -157,9 +158,31 @@ await test('a recording converted on one device is replaced in the backup and fo
     assert.ok(a.f.client.deletes.some(p => p.includes('/segments/000000')), 'the original is gone from Dropbox');
 
     globalThis.__dropboxFixture = b.f;
-    await assert.rejects(b.api.remoteSegment('s1', 0), /updated on another device/);
+    b.f.events.length = 0;
+    await assert.rejects(b.api.remoteSegment('s1', 0), e => e.code === 'updated');
+    assert.deepEqual(b.f.events.filter(e => e[0] === 'sessionAudioReplaced'), [['sessionAudioReplaced', { sessionId: 's1' }]],
+        'which is what makes the player start over by itself');
+    assert.equal(b.api.dropboxState.error, '', 'and it is not an error');
     assert.equal((await b.api.remoteManifest('s1')).segments[0].index, 1);
     assert.equal(await (await b.api.remoteSegment('s1', 1)).blob.text(), 'headerpayload');
+});
+await test('a piece missing from an unchanged backup is reported as that, not as an update', async () => {
+    const { f, api } = await load(); await api.syncDropbox(true);
+    await api.remoteManifest('s1');
+    const piece = [...f.client.files.keys()].find(k => k.includes('/segments/'));
+    f.client.files.delete(piece); f.events.length = 0;
+    await assert.rejects(api.remoteSegment('s1', 0), /incomplete/);
+    f.client.files.delete('/sessions/s1/audio-manifest.json');
+    await assert.rejects(api.remoteSegment('s1', 0), /no longer in Dropbox/);
+    assert.ok(!f.events.some(e => e[0] === 'sessionAudioReplaced'), 'nothing to start over with');
+});
+await test('a recording being converted is left for a later pass', async () => {
+    const { f, api } = await load(); f.held = 's1';
+    await api.syncDropbox(true);
+    assert.ok(!f.client.writes.some(p => p.includes('/segments/')));
+    f.held = null;
+    await api.syncDropbox(true);
+    assert.equal(api.backupStatus('s1'), 'Backed up');
 });
 await test('active recording never reports its pending audio as backed up', async () => {
     const { api } = await load({ active: true }); await api.syncDropbox(true); assert.equal(api.backupStatus('s1'), 'Syncing');

@@ -2745,6 +2745,9 @@ await test('a converted recording replaces the original under new piece numbers'
     assert.deepEqual(after.replaced.map(s => s.index), [0, 1, 2], 'the backup is told these went on purpose');
     assert.ok(after.finalizedAt, 'and it is a finished recording');
     assert.equal(store.canConvertToMp3(after), false);
+    const { at, ...from } = after.convertedFrom;
+    assert.deepEqual(from, { fileName: 'Tuesday.m4a', mimeType: 'audio/mp4', bytes: before.bytes });
+    assert.ok(at > 0);
     await assertWhole(after, 'converted');
     for (const { index } of before.segments) assert.equal(idb.__db.has(store.segmentKey('imp', index)), false);
 });
@@ -2764,6 +2767,81 @@ await test('whatever fails while replacing, a whole recording remains', async ()
     idb.__failDeletes.add(store.segmentKey('imp', 0));
     await store.replaceWithMp3('imp', before, convertedFile(), { durationSeconds: 60 });
     await assertWhole(await store.readManifest('imp'), 'an original piece that would not delete');
+});
+
+await test('a conversion called off just before the switch leaves the original, and no MP3 pieces', async () => {
+    const before = await storeM4a();
+    await assert.rejects(store.replaceWithMp3('imp', before, convertedFile(), {
+        durationSeconds: 60, beforeCommit: () => { throw new Error('cancelled'); },
+    }), /cancelled/);
+    await assertWhole(await store.readManifest('imp'), 'called off');
+    assert.equal(idb.__db.has(store.segmentKey('imp', 3)), false);
+});
+
+// Web Locks as every tab of one browser shares them: requests queue in order,
+// and one waits for whatever conflicts with it.
+function fakeLocks() {
+    const held = [];
+    const queue = [];
+    const clash = (a, b) => a.name === b.name && (a.mode === 'exclusive' || b.mode === 'exclusive');
+    const pump = () => {
+        for (const r of [...queue]) {
+            const ahead = queue.slice(0, queue.indexOf(r));
+            if (held.some(h => clash(h, r)) || ahead.some(q => clash(q, r))) continue;
+            queue.splice(queue.indexOf(r), 1);
+            held.push(r);
+            r.grant();
+        }
+    };
+    return { async request(name, { mode = 'exclusive', ifAvailable = false }, fn) {
+        const r = { name, mode };
+        const granted = new Promise((resolve) => { r.grant = resolve; });
+        if (ifAvailable && [...held, ...queue].some(h => clash(h, r))) return fn(null);
+        queue.push(r); pump();
+        await granted;
+        try { return await fn({ name, mode }); } finally { held.splice(held.indexOf(r), 1); pump(); }
+    } };
+}
+async function withLocks(locks, fn) {
+    const had = Object.getOwnPropertyDescriptor(navigator, 'locks');
+    Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+    try { await fn(); } finally {
+        if (had) Object.defineProperty(navigator, 'locks', had); else delete navigator.locks;
+    }
+}
+// A second tab: its own module, the same IndexedDB.
+const otherTab = await import(`${path.join(tmpDir, 'sessionAudioStore.mjs')}?tab=2`);
+
+await test('another tab opening its session list during a conversion costs nothing', async () => {
+    for (const locks of [fakeLocks(), undefined]) {
+        const label = locks ? 'with Web Locks' : 'without Web Locks';
+        const before = await storeM4a();   // resets navigator too
+        await withLocks(locks, async () => {
+            // Held open between the MP3's first piece and its second.
+            idb.__slowWrites.add(store.segmentKey('imp', 4));
+            const converting = store.replaceWithMp3('imp', before, convertedFile(store.IMPORT_PIECE_BYTES + 10), { durationSeconds: 60 })
+                .then(() => true, () => false);
+            while (!idb.__db.has(store.segmentKey('imp', 3))) await new Promise(r => setTimeout(r, 0));
+            await otherTab.reclaimOrphans();
+            const ok = await converting;
+            if (locks) assert.equal(ok, true, 'the sweep stood aside');
+            await assertWhole(await store.readManifest('imp'), label);
+        });
+    }
+});
+
+await test('two tabs writing one session take turns, and a sweep still works when nobody writes', async () => {
+    await storeM4a();
+    await withLocks(fakeLocks(), async () => {
+        await Promise.all([
+            store.patchManifest('imp', { fromA: 1 }), otherTab.patchManifest('imp', { fromB: 2 }),
+            store.patchManifest('imp', { fromC: 3 }),
+        ]);
+        const manifest = await store.readManifest('imp');
+        assert.deepEqual([manifest.fromA, manifest.fromB, manifest.fromC], [1, 2, 3]);
+        idb.__db.set(store.segmentKey('gone', 0), {});
+        assert.equal(await otherTab.reclaimOrphans(), 1);
+    });
 });
 
 await test('nothing is replaced when the recording changed, went, or the MP3 is not one', async () => {

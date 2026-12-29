@@ -13,6 +13,7 @@
             :mic-starting="liveView.starting"
             @close="close"
             @open-tune="openTune"
+            @convert="reviewConversion"
             @transport="onTransport"
             @listen="listen"
         />
@@ -141,6 +142,12 @@ export default {
                 settingID: String(settingID || ''),
                 displayName: displayName || '',
             } }).catch(() => {}); // already on that page
+        },
+        // Offered under the player, on the page of the session being played.
+        reviewConversion() {
+            const session = this.playerHost.sessionId;
+            closeLiveView();
+            this.$router.push({ name: 'session-analysis', query: { session } }).catch(() => {});
         },
         onSnackbar(visible) {
             if (!visible) liveView.error = '';
