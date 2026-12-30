@@ -709,7 +709,7 @@ class SessionRecorder {
             recording = await this._native.startRecording({
                 trackIndex: this._trackIndex,
                 startSeconds: this._committedSeconds,
-                bitsPerChannel: this.bitsPerSecond,
+                bitsPerSecond: this.bitsPerSecond,
                 muted: micService.recordingMuted,
                 ...(limit ? { limitSeconds: limit } : {}),
             });
@@ -967,7 +967,7 @@ class SessionRecorder {
     _recordActualFormat() {
         const sessionId = this.sessionId;
         if (!sessionId) return;
-        // The iOS recorder is asked for a rate per channel, and reports the whole.
+        // The iOS recorder takes the nearest rate its encoder has, and reports it.
         const bitsPerSecond = (this._native && this._native.recording && this._native.recording.bitRate) ||
             this.bitsPerSecond;
         if (this.mimeType === this._manifestMimeType &&

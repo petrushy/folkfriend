@@ -473,6 +473,8 @@ await test('a muted session comes back muted, from its first sample', async () =
     await p.live.start(10, 5);
     const starts = phone.calls.filter(([name]) => name === 'startRecording');
     assert.equal(starts.at(-1)[1].muted, true);
+    // The rate chosen in Settings is the whole recording's, not each channel's.
+    assert.equal(starts.at(-1)[1].bitsPerSecond, 64000);
 });
 
 await test('a one-tune recording has a limit, and loses it when the session is recorded instead', async () => {

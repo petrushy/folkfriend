@@ -236,7 +236,7 @@
             </v-row>
             <p v-if="installState.native" class="caption text--secondary mb-0 pl-2">
                 Recordings are in stereo, from the phone's own microphones or a connected
-                USB microphone. The quality below is per channel.
+                USB microphone.
             </p>
             <p v-if="!installState.native" class="caption text--secondary mb-0 pl-2">
                 Off records one channel, which is what most phones actually capture and
@@ -1102,7 +1102,7 @@ import geoService from '@/services/geo.js';
 import micService from '@/services/mic.js';
 import sessionRecorder from '@/services/sessionRecorder.js';
 import {
-    BITRATE_CHOICES_KBPS, bytesPerHour, formatBytes as formatAudioBytes,
+    BITRATE_CHOICES_KBPS, IOS_BITRATE_CHOICES_KBPS, bytesPerHour, formatBytes as formatAudioBytes,
     listManifests as listAudioManifests, deleteSessionAudio, headroomBytes,
     reclaimOrphans,
 } from '@/services/sessionAudioStore.js';
@@ -1295,7 +1295,8 @@ export default {
         // choice is really a storage decision and the number is the whole
         // basis for making it.
         bitrateChoices() {
-            return BITRATE_CHOICES_KBPS.map(kbps => ({
+            const choices = this.installState.native ? IOS_BITRATE_CHOICES_KBPS : BITRATE_CHOICES_KBPS;
+            return choices.map(kbps => ({
                 value: kbps,
                 text: `${kbps} kbps — ${formatAudioBytes(bytesPerHour(kbps))} per hour`,
             }));
@@ -1307,9 +1308,9 @@ export default {
         },
         bitrateHint() {
             const kbps = this.userSettings.sessionAudioBitrateKbps || 64;
-            const threeHours = bytesPerHour(kbps) * 3 * (this.installState.native ? 2 : 1);
+            const threeHours = bytesPerHour(kbps) * 3;
             return `About ${formatAudioBytes(threeHours)} for a three-hour session. ` +
-                'Below 64 kbps a recording is still good to listen to, but less useful ' +
+                `Below ${this.installState.native ? 128 : 64} kbps a recording is still good to listen to, but less useful ` +
                 'to re-analyse later' +
                 (this.userSettings.sessionAudioStereo && !this.installState.native
                     ? ' — and stereo splits it across two channels, so consider one step up.'

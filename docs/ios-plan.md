@@ -152,7 +152,7 @@ without a recognised tune and reopens it when the app is. A session never does.
 - **The page hands over its loaded index**, all selected datasets and imports
   included, whenever that changes. The engine works offline from its own copy.
 - **Audio is 48 kHz AAC in ADTS files of 60 s**, encoded in one run, so the
-  pieces join without a gap. The Settings quality is per channel. The bit rate is
+  pieces join without a gap. The rate in Settings is the whole recording's, both channels. The bit rate is
   constant: ADTS has no length, WebKit derives it from the byte rate, and with a
   varying rate a 40 s piece read as 35 s.
 - **A killed app** loses at most the end of the audio that had not reached the

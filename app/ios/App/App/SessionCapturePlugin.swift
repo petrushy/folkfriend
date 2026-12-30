@@ -108,10 +108,10 @@ final class SessionCapturePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func startRecording(_ call: CAPPluginCall) {
         let track = call.getInt("trackIndex") ?? 0, at = call.getDouble("startSeconds") ?? 0
-        let bitRate = call.getInt("bitsPerChannel") ?? 64000, limit = call.getDouble("limitSeconds")
+        let bitRate = call.getInt("bitsPerSecond") ?? 128_000, limit = call.getDouble("limitSeconds")
         let muted = call.getBool("muted") ?? false
         run(call) {
-            try $0.startRecording(track: track, at: at, bitRatePerChannel: bitRate, muted: muted, limit: limit)
+            try $0.startRecording(track: track, at: at, bitRate: bitRate, muted: muted, limit: limit)
             return $0.status()
         }
     }

@@ -66,6 +66,9 @@ export const STORAGE_RESERVE_BYTES = 150 * 1024 * 1024;
 // the recording (which is half the value of keeping it) starts to suffer, and
 // above it three hours gets expensive fast.
 export const BITRATE_CHOICES_KBPS = [32, 48, 64, 96, 128, 160];
+// The iOS app records stereo: 64 is the least its AAC encoder takes, 320 the most.
+// Like the others, these are for the whole recording, not per channel.
+export const IOS_BITRATE_CHOICES_KBPS = [64, 96, 128, 160, 192, 256, 320];
 export const DEFAULT_BITRATE_KBPS = 64;
 
 // Preferred first, because an MP4/AAC file opens in every player app, in

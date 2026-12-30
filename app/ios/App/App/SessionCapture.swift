@@ -814,7 +814,7 @@ final class SessionCapture: @unchecked Sendable {
 
     // Never earlier than audio already on disk, which the page may not have
     // read yet. The caller uses what is returned.
-    func startRecording(track: Int, at: Double, bitRatePerChannel: Int, muted: Bool, limit: Double?) throws {
+    func startRecording(track: Int, at: Double, bitRate: Int, muted: Bool, limit: Double?) throws {
         guard running, let id = sessionID, let format else { throw Failure.notCapturing }
         recordingLimit = limit
         // Still going from before the page was reloaded, muted or not.
@@ -828,7 +828,7 @@ final class SessionCapture: @unchecked Sendable {
             track: max(track, (waiting.map(\.track).max() ?? -1) + 1),
             // To the millisecond, as the file names have it.
             startSeconds: (max(at, waiting.map(\.endSeconds).max() ?? 0) * 1000).rounded(.up) / 1000,
-            bitRate: bitRatePerChannel * Int(format.channelCount))
+            bitRate: bitRate)
         // Before the first sample: a muted session must come back muted.
         self.muted = muted
         log.write("recording started, \(format.channelCount) ch, \(writer?.bitRate ?? 0) bit/s")

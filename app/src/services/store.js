@@ -69,7 +69,8 @@ const USER_SETTING_DEFAULTS = {
     // this app will ever put in storage. Neither is something to opt someone
     // into. See sessionAudioStore.js.
     recordSessionAudio: false,
-    sessionAudioBitrateKbps: 64,
+    // For the whole recording. The iOS app records two channels.
+    sessionAudioBitrateKbps: process.env.VUE_APP_IOS === 'true' ? 128 : 64,
     // Record two channels rather than one.
     //
     // Off by default, and the default is the load-bearing half of this: asking
