@@ -235,7 +235,8 @@ export async function backupWholeRecordings(client, session, manifest, buildClip
         // of a split track is named by its first segment, offset clear of any
         // track index, so it stays the same however many breaks follow it.
         // (A number either way, which older builds' inventory check requires.)
-        const trackIndex = part.wholeTrack ? part.trackIndex : SPLIT_PART_ID_BASE + part.firstSegmentIndex;
+        // So is a recording made smaller since: the name must not be the old file's.
+        const trackIndex = part.wholeTrack && !manifest.resampledAt ? part.trackIndex : SPLIT_PART_ID_BASE + part.firstSegmentIndex;
         const from = part.startSeconds;
         const to = part.endSeconds;
 

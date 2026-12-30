@@ -155,6 +155,12 @@ without a recognised tune and reopens it when the app is. A session never does.
   pieces join without a gap. The rate in Settings is the whole recording's, both channels. The bit rate is
   constant: ADTS has no length, WebKit derives it from the byte rate, and with a
   varying rate a 40 s piece read as 35 s.
+- **A stored recording can be made smaller** (Storage and backup, *Make
+  smaller…*): `AACResampler.swift` encodes it again at a lower rate, piece for
+  piece with the same number of frames and no shift, one encoder per continuous
+  stretch. `shrinkRecording.js` makes all of it before `replaceWithSmaller()`
+  switches the manifest over. A whole-recording copy in Dropbox `/recordings`
+  gets a new file; the old one stays until "Delete Dropbox copy".
 - **A killed app** loses at most the end of the audio that had not reached the
   disk. The next launch stores the interrupted piece and, under the existing
   30 minute rule, resumes the session.

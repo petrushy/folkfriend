@@ -48,6 +48,20 @@ struct AACSegment {
         channels = frames.channels
     }
 
+    // What goes in front of an encoded frame of `size` bytes.
+    static func header(_ size: Int, channels: Int) -> Data {
+        let length = size + 7
+        // MPEG-4, no CRC; AAC-LC; 48 kHz is index 3.
+        return Data([
+            0xFF, 0xF1,
+            UInt8(1 << 6 | 3 << 2 | channels >> 2),
+            UInt8((channels & 3) << 6 | length >> 11),
+            UInt8(length >> 3 & 0xFF),
+            UInt8((length & 7) << 5 | 0x1F),
+            0xFC
+        ])
+    }
+
     // How much of `data` is whole ADTS frames.
     static func wholeFrames(_ data: Data) -> (count: Int, bytes: Int, channels: Int) {
         data.withUnsafeBytes { raw in
@@ -191,7 +205,7 @@ final class AACTrackWriter {
         var closed = false
         for i in 0..<Int(output.packetCount) {
             let size = Int(descriptions[i].mDataByteSize)
-            var frame = header(size)
+            var frame = AACSegment.header(size, channels: channels)
             frame.append(output.data.advanced(by: Int(descriptions[i].mStartOffset))
                 .assumingMemoryBound(to: UInt8.self), count: size)
             if handle == nil { try open() }
@@ -222,18 +236,5 @@ final class AACTrackWriter {
         handle = nil
         current = nil
         try FileManager.default.moveItem(at: url, to: url.deletingPathExtension())
-    }
-
-    private func header(_ size: Int) -> Data {
-        let length = size + 7
-        // MPEG-4, no CRC; AAC-LC; 48 kHz is index 3.
-        return Data([
-            0xFF, 0xF1,
-            UInt8(1 << 6 | 3 << 2 | channels >> 2),
-            UInt8((channels & 3) << 6 | length >> 11),
-            UInt8(length >> 3 & 0xFF),
-            UInt8((length & 7) << 5 | 0x1F),
-            0xFC
-        ])
     }
 }

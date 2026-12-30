@@ -259,6 +259,17 @@ await test('a track split by a pruned break backs up as one whole file per side'
     assert.ok(recordingFileName(finished, 0, 1, 'm4a').endsWith(`[${session.id}-track-0].m4a`));
 });
 
+await test('a recording made smaller gets a file of its own beside the old whole one', async () => {
+    const c = new FakeDropbox(); c.uploadLarge = c.upload.bind(c);
+    const finished = { ...session, endedAt: 100 };
+    const clip = text => async () => ({ blob: new Blob([text]), mimeType: 'audio/mp4' });
+    const before = await backupWholeRecordings(c, finished, local, clip('BIG'), extension);
+    const smaller = { ...local, resampledAt: 5, segments: local.segments.map(s => ({ ...s, index: s.index + 10 })) };
+    const after = await backupWholeRecordings(c, finished, smaller, clip('SMALL'), extension, before);
+    assert.notEqual(after[0], before[0]);
+    assert.equal(await c.files.get(after[0]).blob.text(), 'SMALL');
+});
+
 await test('whole-recording backup refuses an incomplete export before publishing inventory or bytes', async () => {
     const c = new FakeDropbox(); c.uploadLarge = c.upload.bind(c);
     let requestedComplete = false;

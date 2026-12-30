@@ -6,6 +6,7 @@ final class FolkFriendBridge: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(SessionCapturePlugin())
         bridge?.registerPluginInstance(WebLoginPlugin())
+        bridge?.registerPluginInstance(AudioShrinkPlugin())
         #if DEBUG
         bridge?.registerPluginInstance(NativeRecordingPlugin())
         #endif

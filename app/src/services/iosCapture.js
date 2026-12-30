@@ -10,16 +10,19 @@ import sessionRecorder from './sessionRecorder.js';
 import store from './store.js';
 import { NativeCapture } from './nativeCapture.js';
 import { openLiveView } from './liveView.js';
+import { useNativeShrinker } from './shrinkRecording.js';
 
 export function startIosCapture() {
     if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('SessionCapture')) return;
+    const readFile = async path => (await fetch(Capacitor.convertFileSrc(path))).arrayBuffer();
     const native = new NativeCapture(registerPlugin('SessionCapture'), {
         beforeStart: () => micService.releaseForNative(),
-        readFile: async path => (await fetch(Capacitor.convertFileSrc(path))).arrayBuffer(),
+        readFile,
     });
     micService.useNative(native);
     sessionRecorder.useNative(native);
     liveAnalysisService.useNative(native);
+    useNativeShrinker({ plugin: registerPlugin('AudioShrink'), readFile, capturing: () => native.held('listen') });
 
     // For a session or the live view. mic.js does it for what it opens itself.
     let wasListening = false;

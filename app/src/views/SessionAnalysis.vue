@@ -595,6 +595,7 @@
                     </v-expansion-panel-header>
                     <v-expansion-panel-content>
                         <ConvertRecording :session-id="audioSessionId" />
+                        <ShrinkRecording v-if="!isOpenSession(activeSession)" :session-id="audioSessionId" />
                         <DropboxBackup :session-id="audioSessionId" :active="isOpenSession(activeSession)" />
                     </v-expansion-panel-content>
                 </v-expansion-panel>
@@ -997,6 +998,7 @@ import fileSessionAnalysisService from '@/services/fileSessionAnalysis.js';
 import VolumeMeter from '@/components/VolumeMeter.vue';
 import DropboxBackup from '@/components/DropboxBackup.vue';
 import ConvertRecording from '@/components/ConvertRecording.vue';
+import ShrinkRecording from '@/components/ShrinkRecording.vue';
 import ConversionProgress from '@/components/ConversionProgress.vue';
 import SessionPlan from '@/components/SessionPlan.vue';
 import NativeTakes from '@/components/NativeTakes.vue';
@@ -1084,7 +1086,7 @@ const emptyLiveState = () => ({
 
 export default {
     name: 'SessionAnalysisView',
-    components: { VolumeMeter, DropboxBackup, ConvertRecording, ConversionProgress, SessionPlan, NativeTakes },
+    components: { VolumeMeter, DropboxBackup, ConvertRecording, ShrinkRecording, ConversionProgress, SessionPlan, NativeTakes },
     data() {
         return {
             dragActive: false,

@@ -762,6 +762,79 @@ export async function replaceWithMp3(sessionId, source, file, { durationSeconds,
     });
 }
 
+// Whether a stored recording is one the iOS app made, on this device and
+// finished: pieces of whole AAC frames, which can be encoded again one by one.
+export function canShrink(manifest) {
+    return !!manifest && !manifest.cloudSchema && manifest.finalizedAt !== null && manifest.segments.length > 0 &&
+        manifest.tracks.every(t => t.live && containerOf(t.mimeType) === 'audio/aac');
+}
+
+// Replaces every piece of a recording with a smaller one of the same stretch of
+// audio. `pieces` is [{ index, read() -> ArrayBuffer }], `index` being the piece
+// it replaces. New piece numbers, one manifest write, old pieces last, as in
+// replaceWithMp3(). No Web Locks asked for: the iOS app has only one page.
+export async function replaceWithSmaller(sessionId, source, pieces, { bitsPerSecond, onPiece = null, beforeCommit = null }) {
+    return withSession(sessionId, async () => {
+        const indices = m => m.segments.map(s => s.index).join();
+        const { state, manifest } = await probeManifest(sessionId);
+        const unchanged = m => canShrink(m) && indices(m) === indices(source);
+        if (state !== 'ok' || !unchanged(manifest) || pieces.length !== manifest.segments.length) {
+            throw new ImportAudioError('The recording changed meanwhile.', 'changed');
+        }
+        const replaced = [...(manifest.replaced || []), ...manifest.segments];
+        let index = Math.max(...replaced.map(s => s.index), ...(manifest.pruned || []).map(s => s.index)) + 1;
+        const segments = [];
+        const written = [];
+        let next;
+        try {
+            for (const piece of pieces) {
+                if (onPiece) onPiece();
+                const old = manifest.segments.find(s => s.index === piece.index);
+                const data = await piece.read();
+                if (!old || !data || !data.byteLength) throw new Error('part of the new recording is missing');
+                const { writer, ...span } = old;
+                const meta = { ...span, index: index++, bytes: data.byteLength };
+                written.push(meta.index);
+                await set(segmentKey(sessionId, meta.index), {
+                    sessionId,
+                    ...meta,
+                    chunks: [{ startSeconds: meta.startSeconds, bytes: meta.bytes }],
+                    mimeType: 'audio/aac',
+                    data,
+                });
+                const stored = await get(segmentKey(sessionId, meta.index));
+                if (!stored || !stored.data || stored.data.byteLength !== meta.bytes) {
+                    throw new ImportAudioError('The new recording could not be stored.', 'storage');
+                }
+                segments.push(meta);
+            }
+            if (beforeCommit) beforeCommit();
+            next = await commitAudio(sessionId, (current) => {
+                if (!current || !unchanged(current)) throw new ImportAudioError('The recording changed meanwhile.', 'changed');
+                return {
+                    ...current,
+                    updatedAt: Date.now(),
+                    resampledAt: Date.now(),
+                    bitsPerSecond,
+                    tracks: current.tracks.map(t => ({ ...t, bitsPerSecond })),
+                    segments,
+                    replaced,
+                    bytes: segments.reduce((n, s) => n + s.bytes, 0),
+                };
+            });
+        } catch (e) {
+            for (const i of written) {
+                try { await del(segmentKey(sessionId, i)); } catch (err) { /* swept later */ }
+            }
+            throw e;
+        }
+        for (const old of manifest.segments) {
+            try { await del(segmentKey(sessionId, old.index)); } catch (e) { /* an orphan; swept later */ }
+        }
+        return withInitBlobs(next);
+    });
+}
+
 // Inside withSession(). Payload first, manifest last.
 async function storeWholeFile(sessionId, file, durationSeconds, { firstIndex = 0, extra = {}, beforeCommit = null } = {}) {
     const mimeType = importedMimeType(file);

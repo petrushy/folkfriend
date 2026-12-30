@@ -1149,6 +1149,10 @@ changing shared code:
 - **A native audio file is released only after its IndexedDB write succeeded.**
 - Tracks from the engine are `audio/aac`, `wholeFile: true` and `live: true`:
   playable piece by piece like an imported AAC, exported like a live session.
+- **"Make smaller…"** encodes a recording made there at a lower bitrate
+  (`services/shrinkRecording.js`, `AACResampler.swift`). Pieces keep their times
+  and get new numbers; `replaced` and `resampledAt` tell the Dropbox backup. The
+  bitrate in Settings and in the manifest is the whole recording's.
 - **The window matches are saved apart there** (`openLiveMatches`, every 10 min
   and after an edit; `_matchesDue`), not with the session's state every minute:
   they reach several MB, and iOS reported 1 GB written in 4.9 h. Whatever is
