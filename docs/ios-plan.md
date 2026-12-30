@@ -247,6 +247,26 @@ weeks for native background recognition, Live Activity and device validation,
 subject to the index and parity tests. A full SwiftUI rewrite would take
 several months.
 
+## Signing in
+
+Google refuses sign-in inside an app's web view, and a popup cannot return to
+the app. `WebLoginPlugin.swift` therefore shows the page with
+`ASWebAuthenticationSession`, and listening continues underneath.
+`services/iosLogin.js` hands it to the store and to `dropbox.js`;
+`services/webLogin.mjs` is the OAuth part (PKCE, no secret).
+
+- **Google.** The code is traded for an ID token, which Firebase accepts.
+  The client ID in `iosLogin.js` is that of the iOS app "FolkFriend iOS" in the
+  Firebase project, registered for `io.github.petrushy.folkfriend`.
+- **Firebase Auth** is opened with `initializeAuth` in the iOS build only.
+- **Dropbox** returns to `db-<app key>://2/token`. Dropbox accepts that for
+  this app key without registration in its console (checked December 2026;
+  other unregistered addresses are refused).
+
+Checked on an iPhone: Google sign-in, and favourites and sessions syncing. Not
+yet checked: a complete Dropbox login, staying signed in after a restart, and
+signing in while listening.
+
 ## Distribution
 
 Keep the Swift and shared sources together under GPLv3. Rust specifies

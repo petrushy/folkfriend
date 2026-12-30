@@ -5,6 +5,7 @@ import UIKit
 final class FolkFriendBridge: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(SessionCapturePlugin())
+        bridge?.registerPluginInstance(WebLoginPlugin())
         #if DEBUG
         bridge?.registerPluginInstance(NativeRecordingPlugin())
         #endif

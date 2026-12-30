@@ -1889,6 +1889,7 @@ export default {
                     'auth/unauthorized-domain': 'This domain is not authorised in Firebase. Add it under Authentication → Authorized domains in the Firebase console.',
                     'auth/popup-blocked': 'The sign-in popup was blocked. Allow popups for this site and try again.',
                     'auth/popup-closed-by-user': 'Sign-in cancelled.',
+                    cancelled: 'Sign-in cancelled.',
                 };
                 this.authError = messages[err.code] || `Sign-in failed: ${err.message}`;
             } finally {

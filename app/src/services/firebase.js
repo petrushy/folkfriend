@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { getAuth, initializeAuth, indexedDBLocalPersistence } from 'firebase/auth';
 import { getFirestore, enableMultiTabIndexedDbPersistence } from 'firebase/firestore';
 
 // This **IS** okay to be public !!!
@@ -22,7 +22,12 @@ const firebaseConfig = {
 };
 
 const firebaseApp = initializeApp(firebaseConfig);
-export const firebaseAuth = getAuth(firebaseApp);
+// The iOS app signs in without a popup (iosLogin.js), and getAuth() would load
+// Google's popup helper into a page it cannot work from. Browsers must keep
+// getAuth(): initializeAuth() caused regressions there.
+export const firebaseAuth = process.env.VUE_APP_IOS === 'true'
+    ? initializeAuth(firebaseApp, { persistence: indexedDBLocalPersistence })
+    : getAuth(firebaseApp);
 
 // The single Firestore instance. It lives here rather than in sync.js because
 // persistence has to be enabled before anything else touches Firestore, and

@@ -54,6 +54,8 @@ backed up.
 3. Register the exact application base URL as an OAuth redirect URI, including
    its trailing slash. Register development and preview URLs separately when
    needed. For example, `http://localhost:8080/` for local development.
+   The iOS app needs none of these: it returns to `db-<app key>://2/token`,
+   which Dropbox accepts unregistered (see `ios-plan.md`, Signing in).
 4. This build uses the public FolkFriend app key `zl982bc269ijgda`.
    To use a different Dropbox app, set `VUE_APP_DROPBOX_APP_KEY=<public app key>`
    in `app/.env.local`, then rebuild.

@@ -1150,6 +1150,8 @@ changing shared code:
 - Tracks from the engine are `audio/aac`, `wholeFile: true` and `live: true`:
   playable piece by piece like an imported AAC, exported like a live session.
 - The install page is hidden there (`installPrompt.js`, `native`).
+- Google and Dropbox sign in through the system's login page
+  (`services/iosLogin.js`), never a popup.
 
 ### Imported recordings are stored as MP3 (December 2026)
 

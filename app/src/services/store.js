@@ -2276,7 +2276,13 @@ class Store {
         eventBus.$emit('authStateChanged', null);
     }
 
+    // The iOS app signs in through the system's login page (iosLogin.js).
+    useNativeSignIn(signIn) {
+        this._nativeSignIn = signIn;
+    }
+
     async signIn() {
+        if (this._nativeSignIn) return this._nativeSignIn(this.auth);
         const provider = new GoogleAuthProvider();
         // Pass browserPopupRedirectResolver explicitly — WKWebView (iOS PWA) cannot
         // auto-detect it, causing "null is not an object (t_popupRedirectResolver)".

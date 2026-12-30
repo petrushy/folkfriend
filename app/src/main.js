@@ -8,6 +8,7 @@ import { applyTheme } from './services/theme.js';
 
 import { handleDropboxCallback, startDropbox } from './services/dropbox.js';
 import { startIosCapture } from './services/iosCapture.js';
+import { startIosLogin } from './services/iosLogin.js';
 
 Vue.config.productionTip = false;
 
@@ -39,6 +40,12 @@ if (!isCallbackTab) {
         startIosCapture();
     } catch (e) {
         console.error('Could not set up the iOS recorder', e);
+    }
+
+    try {
+        startIosLogin();
+    } catch (e) {
+        console.error('Could not set up signing in', e);
     }
 
     new Vue({
