@@ -31,7 +31,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const src = path.join(here, '..', '..', 'src', 'js');
 const { biasResultsTowardPrevious } = await import(path.join(src, 'biasResults.mjs'));
 const { confirmSpanSeconds } = await import(path.join(src, 'liveCadence.mjs'));
-const { normaliseQueryResults, buildSessionDetections, buildLiveDetections, SESSION_ANALYSIS_DEFAULTS } = await loadSessionAnalysisModule();
+const { normaliseQueryResults, canReleaseLiveTitle, buildSessionDetections, buildLiveDetections, SESSION_ANALYSIS_DEFAULTS } = await loadSessionAnalysisModule();
 
 const argv = process.argv.slice(2);
 const opt = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
@@ -152,7 +152,7 @@ for (let s = 1; s <= end; s++) {
         const prev = biasScreen ? (detections.length ? detections[detections.length - 1].tuneId : null) : heardTuneId;
         const n = normaliseQueryResults(biasResultsTowardPrevious(results, prev, options.previousTuneBiasDelta), options);
         if (!n) continue;
-        matches.push({ startSeconds: w.t, audioSeconds: null, ...n });
+        matches.push({ startSeconds: w.t, audioSeconds: null, ...n, releaseLiveTitle: canReleaseLiveTitle(results, n.tuneId, w.contour?.length) });
         if (holdStrong === null) {
             ({ detections, heardTuneId } = buildLiveDetections(matches, options, { confirmSpanSeconds: confirmSpan }));
         } else {

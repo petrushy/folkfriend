@@ -4,7 +4,7 @@ import geoService from './geo.js';
 import store from './store.js';
 import sessionRecorder from './sessionRecorder.js';
 import {
-    normaliseQueryResults, buildLiveDetections, SESSION_ANALYSIS_DEFAULTS, windowMatchesFromTunes,
+    normaliseQueryResults, buildLiveDetections, canReleaseLiveTitle, SESSION_ANALYSIS_DEFAULTS, windowMatchesFromTunes,
 } from '@/js/sessionAnalysis.js';
 import { biasResultsTowardPrevious } from '@/js/biasResults.mjs';
 import { detectionFreshness } from '@/js/detectionFreshness.mjs';
@@ -724,7 +724,10 @@ class LiveAnalysisService {
     // re-cluster the same matches and the row would pop back.
     removeDetection(id) {
         const target = this.detections.find(d => d.id === id);
-        if (!target) return;
+        if (target) this._removeWindowMatches(target);
+    }
+
+    _removeWindowMatches(target) {
         const epsilon = 1e-6;
         this._windowMatches = this._windowMatches.filter(match => !(
             match.tuneId === target.tuneId &&
@@ -775,6 +778,19 @@ class LiveAnalysisService {
         if (this.isListening && !this.isRunning) {
             eventBus.$emit('liveViewUpdate', this.liveDetections);
             return;
+        }
+
+        // An early live title can still be awaiting confirmation in the
+        // session. Reject its pending matches too, or they can reappear.
+        if (String(this._heardTuneId) === key &&
+            String(this.detections[this.detections.length - 1]?.tuneId) !== key) {
+            const { detections } = buildLiveDetections(this._windowMatches, this.options);
+            const pending = detections[detections.length - 1];
+            if (pending && String(pending.tuneId) === key) {
+                this._removeWindowMatches(pending);
+                eventBus.$emit('liveViewUpdate', this.liveDetections);
+                return;
+            }
         }
 
         let removedAny = false;
@@ -1145,7 +1161,14 @@ class LiveAnalysisService {
                         };
 
                         // The live view's list hears everything.
-                        this._liveMatches.push({ ...heard, startSeconds: this.listenSeconds, audioSeconds: null });
+                        this._liveMatches.push({
+                            ...heard,
+                            startSeconds: this.listenSeconds,
+                            audioSeconds: null,
+                            releaseLiveTitle: canReleaseLiveTitle(
+                                response.results, heard.tuneId, response.contour?.length,
+                            ),
+                        });
                         const horizon = this.listenSeconds - LIVE_HISTORY_SECONDS;
                         if (this._liveMatches[0].startSeconds < horizon) {
                             this._liveMatches = this._liveMatches.filter(m => m.startSeconds >= horizon);
