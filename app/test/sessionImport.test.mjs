@@ -150,6 +150,14 @@ export async function importAudioFile(id, file, options) {
     __calls.push(['import', id, file.name, options.durationSeconds]);
     if (__fail) throw __fail;
     return { sessionId: id };
+}
+export const importedMimeType = file => (file.name.endsWith('.mp3') ? 'audio/mpeg' : 'audio/mp4');
+export const isSliceable = type => type === 'audio/mpeg';`);
+    await writeFile(path.join(tmpDir, 'fake-mp3.mjs'), `
+export const __calls = [];
+export async function importAsMp3(id, file, seconds) {
+    __calls.push([id, file.name, seconds]);
+    return { kept: true, converted: true, conversionError: '', error: '', code: '' };
 }`);
     await writeFile(path.join(tmpDir, 'fake-dropbox.mjs'), `
 export const __calls = [];
@@ -160,6 +168,7 @@ export function syncDropbox() { __calls.push('sync'); return Promise.resolve(); 
         ["from './store.js'", "from './fake-store.mjs'"],
         ["from './sessionAudioStore.js'", "from './fake-audio-store.mjs'"],
         ["from './dropbox.js'", "from './fake-dropbox.mjs'"],
+        ["from './mp3Conversion.js'", "from './fake-mp3.mjs'"],
         ["from '@/js/sessionAnalysis.js'", `from '${path.join(sessionAnalysisTmpDir, 'sessionAnalysis.mjs')}'`],
         ["from '@/js/sessionImport.mjs'", `from '${path.join(srcDir, 'js', 'sessionImport.mjs')}'`],
     ];
@@ -175,13 +184,16 @@ export function syncDropbox() { __calls.push('sync'); return Promise.resolve(); 
         store: await import(path.join(tmpDir, 'fake-store.mjs')),
         audio: await import(path.join(tmpDir, 'fake-audio-store.mjs')),
         dropbox: await import(path.join(tmpDir, 'fake-dropbox.mjs')),
+        mp3: await import(path.join(tmpDir, 'fake-mp3.mjs')),
     };
 }
 
-const { service, store, audio, dropbox } = await loadService();
+const { service, store, audio, dropbox, mp3 } = await loadService();
+const imports = () => audio.__calls;
 const reset = () => {
     store.__calls.length = 0; audio.__calls.length = 0; dropbox.__calls.length = 0;
     store.__setFail(null); audio.__setFail(null);
+    mp3.__calls.length = 0;
 };
 const file = { name: 'Tuesday.mp3', size: 1000 };
 const args = (over = {}) => ({ file, rows: [row()], durationSeconds: 600, startedAt: 1000, name: '', keepAudio: true, ...over });
@@ -193,7 +205,7 @@ await test('the session is saved first, then its audio under the same id, then b
     const result = await service.saveImportedSession(args());
     assert.equal(store.__calls.length, 1);
     const record = store.__calls[0][1];
-    assert.deepEqual(audio.__calls, [['import', record.id, 'Tuesday.mp3', 600]]);
+    assert.deepEqual(imports(), [['import', record.id, 'Tuesday.mp3', 600]]);
     assert.equal(result.session.id, record.id);
     assert.equal(result.session.name, 'Sep 20, 2026, 21:00', 'the name the store gave it');
     assert.equal(result.audio.kept, true);
@@ -234,6 +246,28 @@ await test('nothing is saved without a length or a valid start', async () => {
     await assert.rejects(service.saveImportedSession(args({ durationSeconds: 0 })), /Analyse/);
     await assert.rejects(service.saveImportedSession(args({ startedAt: Number.NaN })), /recorded/);
     assert.equal(store.__calls.length, 0);
+});
+
+const m4a = { name: 'Tuesday.m4a', size: 1000 };
+
+const longM4a = (over = {}) => args({ file: m4a, durationSeconds: 3600, format: 'mp3', ...over });
+
+await test('a long recording that is to be an MP3 is handed over whole, then backed up', async () => {
+    reset();
+    const result = await service.saveImportedSession(longM4a());
+    assert.deepEqual(mp3.__calls, [[store.__calls[0][1].id, 'Tuesday.m4a', 3600]]);
+    assert.deepEqual(imports(), []);
+    assert.deepEqual([result.audio.kept, result.audio.converted], [true, true]);
+    assert.deepEqual(dropbox.__calls, ['sync']);
+});
+
+await test('nothing is converted unless asked for, nor an MP3, nor a short recording', async () => {
+    reset();
+    await service.saveImportedSession(longM4a({ format: 'original' }));
+    await service.saveImportedSession(longM4a({ file }));
+    await service.saveImportedSession(longM4a({ durationSeconds: 600 }));
+    assert.deepEqual(mp3.__calls, []);
+    assert.equal(imports().length, 3);
 });
 
 await rm(sessionAnalysisTmpDir, { recursive: true, force: true });

@@ -15,19 +15,26 @@
 // points at, which is the largest orphan this app can produce.
 
 import store from './store.js';
-import { importAudioFile } from './sessionAudioStore.js';
+import { importAudioFile, importedMimeType, isSliceable } from './sessionAudioStore.js';
+import { importAsMp3 } from './mp3Conversion.js';
 import { syncDropbox } from './dropbox.js';
 import { parseClockTime } from '@/js/sessionAnalysis.js';
 import {
     importedSessionRecord,
     importedTunes,
     newImportedSessionId,
+    shouldImportAsMp3,
 } from '@/js/sessionImport.mjs';
 
-// Returns { session, audio: { kept, error, code } }. Throws only when the
+// With `format` 'mp3', a long file that cannot be read in pieces is converted
+// as well (importAsMp3() in mp3Conversion.js).
+//
+// Returns { session, audio: { kept, converted, conversionError, error, code } }.
+// Throws only when the
 // session record itself could not be saved, in which case nothing was stored.
 export async function saveImportedSession({
     file, rows, durationSeconds, startedAt, name = '', keepAudio = true,
+    format = 'original',
 }) {
     if (!file) throw new Error('No recording is selected.');
     if (!(durationSeconds > 0)) throw new Error('Analyse the recording before saving it.');
@@ -44,8 +51,10 @@ export async function saveImportedSession({
     });
     const session = await store.upsertLiveSession(record);
 
-    const audio = { kept: false, error: '', code: '' };
-    if (keepAudio) {
+    let audio = { kept: false, converted: false, conversionError: '', error: '', code: '' };
+    if (keepAudio && format === 'mp3' && shouldImportAsMp3(isSliceable(importedMimeType(file)), durationSeconds)) {
+        audio = await importAsMp3(id, file, durationSeconds);
+    } else if (keepAudio) {
         try {
             await importAudioFile(id, file, { durationSeconds });
             audio.kept = true;

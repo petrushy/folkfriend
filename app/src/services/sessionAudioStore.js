@@ -460,12 +460,49 @@ const chains = new Map();
 // payload-first ordering exists to prevent.
 let sweeping = null;
 
+// The two above are per TAB, and tabs share one IndexedDB. Unguarded, a second
+// tab opening its session list swept the pieces this one had written but not
+// yet named — and a conversion then deleted the original on the strength of a
+// manifest naming audio that was gone.
+//
+// Writers hold AUDIO_LOCK shared plus their session's own lock; the sweep takes
+// AUDIO_LOCK exclusively, and only if it is free, since a queued exclusive
+// request would hold up every writer behind it.
+//
+// Without the lock (an old browser, or a request refused) nothing says whether
+// another tab is half way through a write. A new recording is still written,
+// but nothing is deleted on a guess: no sweep, and no replacing of a recording.
+const AUDIO_LOCK = 'folkfriend-session-audio';
+
+export function hasAudioLocks() {
+    return typeof navigator !== 'undefined' && !!navigator.locks && !!navigator.locks.request;
+}
+
+// Runs `fn` with the lock, or with null where it could not be had.
+async function withLock(name, options, fn) {
+    if (!hasAudioLocks()) return fn(null);
+    let started = false;
+    try {
+        return await navigator.locks.request(name, options, (lock) => { started = true; return fn(lock); });
+    } catch (e) {
+        if (!started) return fn(null);   // the request itself was refused
+        throw e;
+    }
+}
+
+// `fn` is told whether both locks are held.
+function acrossTabs(sessionId, fn) {
+    return withLock(AUDIO_LOCK, { mode: 'shared' },
+        shared => withLock(`${AUDIO_LOCK}:${sessionId}`, { mode: 'exclusive' }, own => fn(!!(shared && own))));
+}
+
 async function withSession(sessionId, fn) {
     // Waited BEFORE joining the chain, never inside it: the sweep waits on the
     // chains, so a chain entry waiting on the sweep would deadlock.
     if (sweeping) { try { await sweeping; } catch (e) { /* sweep failures are its own */ } }
     const previous = chains.get(sessionId) || Promise.resolve();
-    const next = previous.then(fn, fn);
+    const run = () => acrossTabs(sessionId, fn);
+    const next = previous.then(run, run);
     chains.set(sessionId, next.catch(() => {}));
     return next;
 }
@@ -603,9 +640,28 @@ export const MAX_IMPORT_AUDIO_BYTES = 300 * 1024 * 1024;
 // imported get it without being imported again. M4A, WAV, FLAC and Ogg keep the
 // whole-file rule: their pieces are not files.
 const SLICEABLE_CONTAINERS = ['audio/mpeg', 'audio/aac'];
-export function playsWhole(track) {
-    return !!(track && track.wholeFile) && !SLICEABLE_CONTAINERS.includes(containerOf(track.mimeType));
+export function isSliceable(mimeType) {
+    return SLICEABLE_CONTAINERS.includes(containerOf(mimeType));
 }
+export function playsWhole(track) {
+    return !!(track && track.wholeFile) && !isSliceable(track.mimeType);
+}
+
+// Whether a stored recording is an imported file that MP3 would improve. Only
+// for this device's own copy (a cloud manifest has `cloudSchema`): replacing it
+// from elsewhere would leave the device that holds the original unable to back
+// up.
+export function canConvertToMp3(manifest) {
+    return !!manifest && !manifest.cloudSchema && manifest.tracks.length === 1 &&
+        manifest.segments.length > 0 && playsWhole(manifest.tracks[0]);
+}
+
+// Sessions whose stored audio is about to be replaced: the Dropbox backup leaves
+// them for a later pass.
+const backupHolds = new Set();
+export function holdBackup(sessionId) { backupHolds.add(sessionId); }
+export function releaseBackup(sessionId) { backupHolds.delete(sessionId); }
+export function isBackupHeld(sessionId) { return backupHolds.has(sessionId); }
 
 export class ImportAudioError extends Error {
     constructor(message, code) {
@@ -617,7 +673,7 @@ export class ImportAudioError extends Error {
 // Stores `file` as the recording of `sessionId`. Payload first, manifest last,
 // exactly as appendSegment() does, so an interrupted import leaves orphans for
 // reclaimOrphans() and never a manifest naming audio that is not there.
-export async function importAudioFile(sessionId, file, { durationSeconds } = {}) {
+export async function importAudioFile(sessionId, file, { durationSeconds, beforeCommit = null } = {}) {
     if (!file || !file.size) throw new ImportAudioError('The recording is empty.', 'empty');
     if (!(durationSeconds > 0)) throw new ImportAudioError('The recording\'s length is unknown.', 'duration');
     if (file.size > MAX_IMPORT_AUDIO_BYTES) {
@@ -636,74 +692,134 @@ export async function importAudioFile(sessionId, file, { durationSeconds } = {})
         throw new ImportAudioError('This session already has a recording.', 'exists');
     }
 
+    return withSession(sessionId, () => storeWholeFile(sessionId, file, durationSeconds, { beforeCommit }));
+}
+
+// Replaces an imported recording with its MP3, on the same timeline.
+//
+// The new pieces get indices the old ones never had, so both exist until one
+// manifest write switches over; only then are the old ones deleted, and only
+// once the new ones are seen to be there: a browser without Web Locks has
+// nothing to stop another tab's sweep. `beforeCommit` runs just before that
+// write and may throw to call it off. Interrupted
+// before that write the original is untouched, after it reclaimOrphans() sweeps
+// what is left. `replaced` tells the Dropbox backup that the old pieces went on
+// purpose, as `pruned` does for a break between tunes.
+export async function replaceWithMp3(sessionId, source, file, { durationSeconds, beforeCommit = null }) {
+    if (!file || !file.size || importedMimeType(file) !== 'audio/mpeg' || !(durationSeconds > 0)) {
+        throw new ImportAudioError('The converted recording is empty.', 'empty');
+    }
+    const headroom = await headroomBytes();
+    if (headroom !== null && headroom < file.size) {
+        throw new ImportAudioError('Not enough free storage: the MP3 is written before the original is removed.', 'storage');
+    }
+    return withSession(sessionId, async (locked) => {
+        if (!locked) {
+            throw new ImportAudioError('This browser cannot keep other tabs away from the recording meanwhile.', 'unlocked');
+        }
+        const { state, manifest } = await probeManifest(sessionId);
+        const stored = await get(manifestKey(sessionId));
+        const indices = m => m.segments.map(s => s.index).join();
+        if (state !== 'ok' || !canConvertToMp3(manifest) || indices(manifest) !== indices(source)) {
+            throw new ImportAudioError('The recording changed while it was being converted.', 'changed');
+        }
+        const replaced = [...(manifest.replaced || []), ...manifest.segments];
+        const next = await storeWholeFile(sessionId, file, durationSeconds, {
+            firstIndex: Math.max(...replaced.map(s => s.index)) + 1,
+            beforeCommit,
+            extra: {
+                replaced,
+                convertedFrom: {
+                    fileName: manifest.sourceFileName || '',
+                    mimeType: manifest.tracks[0].mimeType || manifest.mimeType,
+                    bytes: manifest.bytes,
+                    at: Date.now(),
+                },
+            },
+        });
+        for (const { index, bytes } of next.segments) {
+            const piece = await get(segmentKey(sessionId, index)).catch(() => null);
+            if (piece && piece.data && piece.data.byteLength === bytes) continue;
+            await set(manifestKey(sessionId), stored);
+            throw new ImportAudioError('The MP3 could not be stored.', 'storage');
+        }
+        for (const old of manifest.segments) {
+            try { await del(segmentKey(sessionId, old.index)); } catch (e) { /* an orphan; swept later */ }
+        }
+        return next;
+    });
+}
+
+// Inside withSession(). Payload first, manifest last.
+async function storeWholeFile(sessionId, file, durationSeconds, { firstIndex = 0, extra = {}, beforeCommit = null } = {}) {
     const mimeType = importedMimeType(file);
     const total = file.size;
-    return withSession(sessionId, async () => {
-        const written = [];
-        const segments = [];
-        try {
-            for (let from = 0, index = 0; from < total; from += IMPORT_PIECE_BYTES, index++) {
-                const to = Math.min(total, from + IMPORT_PIECE_BYTES);
-                const startSeconds = durationSeconds * from / total;
-                const meta = {
-                    index,
-                    trackIndex: 0,
-                    startSeconds,
-                    durationSeconds: durationSeconds * to / total - startSeconds,
-                    bytes: to - from,
-                };
-                const data = await file.slice(from, to).arrayBuffer();
-                await set(segmentKey(sessionId, index), {
-                    sessionId,
-                    ...meta,
-                    // One chunk per piece, and only the first carries the
-                    // file's header — which is what tells buildClip() never
-                    // to prepend one.
-                    chunks: [{ startSeconds, bytes: meta.bytes, ...(index === 0 ? { init: true } : {}) }],
-                    mimeType,
-                    data,
-                });
-                written.push(index);
-                segments.push(meta);
-            }
-            const manifest = {
-                ...createManifest({
-                    sessionId,
-                    mimeType,
-                    bitsPerSecond: Math.round(total * 8 / durationSeconds),
-                }),
-                source: 'import',
-                sourceFileName: String(file.name || ''),
-                tracks: [{
-                    index: 0,
-                    startSeconds: 0,
-                    durationSeconds,
-                    init: null,
-                    mimeType,
-                    wholeFile: true,
-                }],
-                segments,
-                totalSeconds: durationSeconds,
-                bytes: total,
-                // Complete on arrival: nothing will ever be appended, so the
-                // whole-file Dropbox copy need not wait for anything.
-                finalizedAt: Date.now(),
+    const written = [];
+    const segments = [];
+    try {
+        for (let from = 0, index = firstIndex; from < total; from += IMPORT_PIECE_BYTES, index++) {
+            const to = Math.min(total, from + IMPORT_PIECE_BYTES);
+            const startSeconds = durationSeconds * from / total;
+            const meta = {
+                index,
+                trackIndex: 0,
+                startSeconds,
+                durationSeconds: durationSeconds * to / total - startSeconds,
+                bytes: to - from,
             };
-            await set(manifestKey(sessionId), manifest);
-            return withInitBlobs(manifest);
-        } catch (e) {
-            // Nothing names these yet, so they are ours to take back — and
-            // leaving 300 MB for the next sweep is not a kindness.
-            for (const index of written) {
-                try { await del(segmentKey(sessionId, index)); } catch (err) { /* swept later */ }
-            }
-            const message = (e && e.message) || String(e);
-            if (/quota/i.test(message) || (e && e.name === 'QuotaExceededError')) {
-                throw new ImportAudioError('Not enough free storage to keep this recording.', 'storage');
-            }
-            throw e;
+            const data = await file.slice(from, to).arrayBuffer();
+            await set(segmentKey(sessionId, index), {
+                sessionId,
+                ...meta,
+                // One chunk per piece, and only the first carries the
+                // file's header — which is what tells buildClip() never
+                // to prepend one.
+                chunks: [{ startSeconds, bytes: meta.bytes, ...(from === 0 ? { init: true } : {}) }],
+                mimeType,
+                data,
+            });
+            written.push(index);
+            segments.push(meta);
         }
-    });
+        const manifest = {
+            ...createManifest({
+                sessionId,
+                mimeType,
+                bitsPerSecond: Math.round(total * 8 / durationSeconds),
+            }),
+            source: 'import',
+            sourceFileName: String(file.name || ''),
+            tracks: [{
+                index: 0,
+                startSeconds: 0,
+                durationSeconds,
+                init: null,
+                mimeType,
+                wholeFile: true,
+            }],
+            segments,
+            totalSeconds: durationSeconds,
+            bytes: total,
+            // Complete on arrival: nothing will ever be appended, so the
+            // whole-file Dropbox copy need not wait for anything.
+            finalizedAt: Date.now(),
+            ...extra,
+        };
+        if (beforeCommit) beforeCommit();
+        await set(manifestKey(sessionId), manifest);
+        return withInitBlobs(manifest);
+    } catch (e) {
+        // Nothing names these yet, so they are ours to take back — and
+        // leaving 300 MB for the next sweep is not a kindness.
+        for (const index of written) {
+            try { await del(segmentKey(sessionId, index)); } catch (err) { /* swept later */ }
+        }
+        const message = (e && e.message) || String(e);
+        if (/quota/i.test(message) || (e && e.name === 'QuotaExceededError')) {
+            throw new ImportAudioError('Not enough free storage to keep this recording.', 'storage');
+        }
+        throw e;
+    }
 }
 
 function mergeTrack(tracks, patch) {
@@ -845,29 +961,33 @@ export async function reclaimOrphans() {
         // Let writes already past the gate finish, so a payload whose manifest
         // is still on its way is not mistaken for an orphan.
         await Promise.allSettled([...chains.values()]);
-
-        let view;
-        try {
-            view = await claimedSegments();
-        } catch (e) {
-            console.warn('Not reclaiming session audio — could not read what is claimed:',
-                e && e.message);
-            return 0;
-        }
-
-        let reclaimed = 0;
-        for (const key of view.all) {
-            if (typeof key !== 'string' || !key.startsWith(SEGMENT_PREFIX)) continue;
-            if (view.claimed.has(key)) continue;
-            const sessionId = key.slice(SEGMENT_PREFIX.length).split(':')[0];
-            if (view.protectedSessions.has(sessionId)) continue;
-            try { await del(key); reclaimed++; } catch (e) { /* best effort */ }
-        }
-        return reclaimed;
+        return await withLock(AUDIO_LOCK, { mode: 'exclusive', ifAvailable: true },
+            lock => (lock ? sweepOrphans() : 0));
     } finally {
         sweeping = null;
         release();
     }
+}
+
+async function sweepOrphans() {
+    let view;
+    try {
+        view = await claimedSegments();
+    } catch (e) {
+        console.warn('Not reclaiming session audio — could not read what is claimed:',
+            e && e.message);
+        return 0;
+    }
+
+    let reclaimed = 0;
+    for (const key of view.all) {
+        if (typeof key !== 'string' || !key.startsWith(SEGMENT_PREFIX)) continue;
+        if (view.claimed.has(key)) continue;
+        const sessionId = key.slice(SEGMENT_PREFIX.length).split(':')[0];
+        if (view.protectedSessions.has(sessionId)) continue;
+        try { await del(key); reclaimed++; } catch (e) { /* best effort */ }
+    }
+    return reclaimed;
 }
 
 // Audio belonging to sessions that no longer exist. Deleting a session deletes

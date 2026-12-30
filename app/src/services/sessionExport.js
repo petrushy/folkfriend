@@ -61,9 +61,9 @@ function workerEncoder(options) {
     };
     const ready = call({ type: 'init', options });
     return {
-        async encode(samples) {
+        async encode(...samples) {
             await ready;
-            await call({ type: 'encode', samples }, [samples.buffer]);
+            await call({ type: 'encode', samples }, samples.map(s => s.buffer));
         },
         async finish() {
             await ready;
@@ -80,8 +80,8 @@ async function inlineEncoder(options) {
     ]);
     const encoder = createMp3Encoder(Mp3Encoder, options);
     return {
-        async encode(samples) {
-            encoder.encode(samples);
+        async encode(...samples) {
+            encoder.encode(...samples);
             // Let the page breathe between windows.
             await new Promise(resolve => setTimeout(resolve, 0));
         },
@@ -90,11 +90,16 @@ async function inlineEncoder(options) {
     };
 }
 
+// options: { sampleRate, kbps, channels }. finish() gives a Blob; close() after.
+export async function createMp3FileEncoder(options) {
+    return typeof Worker !== 'undefined' ? workerEncoder(options) : inlineEncoder(options);
+}
+
 // The whole recording of `sessionId` as one MP3 File.
 export async function exportWholeSessionMp3(sessionId, manifest, { onProgress, isCancelled, name, maxWindowSeconds } = {}) {
     const parts = recordingParts(manifest);
     const options = { sampleRate: EXPORT_SAMPLE_RATE, kbps: mp3KbpsFor(manifest.bitsPerSecond) };
-    const encoder = typeof Worker !== 'undefined' ? workerEncoder(options) : await inlineEncoder(options);
+    const encoder = await createMp3FileEncoder(options);
     try {
         const { result, seconds } = await exportSession({
             manifest,

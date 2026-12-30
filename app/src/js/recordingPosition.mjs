@@ -36,7 +36,7 @@ export const POLL_MS = 250;
 export const MAX_FAILURES = 3;
 
 export const NOTE_FINDING = 'finding the place…';
-export const NOTE_TOO_LONG = 'line marking is not available for this imported file';
+export const NOTE_TOO_LONG = 'line marking needs an MP3 of this recording';
 export const NOTE_FAILED = 'the line cannot be read from this recording';
 
 // Playback moved by more than playing for `wallMs` explains.
@@ -74,6 +74,9 @@ export class RecordingPosition {
         this._run = 0;
         this._clear();
     }
+
+    // Marking is off only for want of an MP3, which the user can do something about.
+    get needsMp3() { return this.note === NOTE_TOO_LONG; }
 
     _clear() {
         this.position = null;

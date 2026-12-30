@@ -10,6 +10,8 @@
 // only additions are `source: 'import'` and the original file name, both
 // informational.
 
+import { MAX_WHOLE_SECONDS } from './recordingPosition.mjs';
+
 // Plausible file dates. Before this, a timestamp is a default (0, or a camera
 // that was never set); after "now" by more than a little, a clock is wrong.
 const EARLIEST_PLAUSIBLE_MS = Date.UTC(2000, 0, 1);
@@ -54,6 +56,13 @@ export function fromDateTimeLocal(text) {
     // new Date() rolls 31 February into March rather than refusing it.
     if (at.getMonth() !== mo - 1 || at.getDate() !== d) return Number.NaN;
     return at.getTime();
+}
+
+// Whether an imported file should be stored as MP3 instead: only where its own
+// format costs line marking. A shorter one works as it is, and converting it
+// would only lose quality. `sliceable` is sessionAudioStore's isSliceable().
+export function shouldImportAsMp3(sliceable, durationSeconds) {
+    return !sliceable && durationSeconds > MAX_WHOLE_SECONDS;
 }
 
 const numberOrNull = value => (typeof value === 'number' && Number.isFinite(value) ? value : null);

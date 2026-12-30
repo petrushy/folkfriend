@@ -113,6 +113,7 @@ export const buildClip = async () => ({ blob: new Blob(['headerpayload']), mimeT
 export const fileExtensionFor = () => 'm4a';
 export const asBlob = (value, type = '') => (value instanceof Blob ? value : new Blob([value], { type }));
 export const headroomBytes = async () => 10000000;
+export const isBackupHeld = id => !!f.held && f.held === id;
 export const deleteSessionAudio = async id => { f.locals = f.locals.filter(m => m.sessionId !== id); f.deletedLocal.push(id); };
 export const configureCloudAudio = p => { f.provider = p; };
 export class DropboxClient { constructor() { return f.client; } }
@@ -129,6 +130,8 @@ export { DropboxError, base64url } from ${JSON.stringify(new URL('dropboxClient.
         .replace("from './dropboxAuth.mjs'", `from '${new URL('dropboxAuth.mjs', services).href}'`)
         .replace("from './dropboxStorage.mjs'", `from '${new URL('dropboxStorage.mjs', services).href}'`)
         .replace("from './dropboxBackup.mjs'", `from '${new URL('dropboxBackup.mjs', services).href}'`);
+    // What the 'storage' event does when another tab connects a different account.
+    source += '\nglobalThis.__dropboxFixture.switchAccount = (id) => { account = id; };';
     const target = new URL(`coordinator-${index}.mjs`, directory); await writeFile(target, source);
     return { f, api: await import(target.href) };
 }
@@ -142,6 +145,72 @@ await test('completed backup preserves local originals and stores a durable rece
     const { f, api } = await load(); await api.syncDropbox(true);
     assert.equal(api.backupStatus('s1'), 'Backed up'); assert.equal(f.deletedLocal.length, 0);
     assert.ok(f.db.get('dropbox:account-1:receipt:s1').verifiedAt);
+});
+await test('a recording converted on one device is replaced in the backup and found again by another', async () => {
+    const a = await load(); await a.api.syncDropbox(true);
+    const b = await load({ shareWith: a.f }); b.f.locals = [];
+    assert.equal((await b.api.remoteManifest('s1')).segments[0].index, 0);
+
+    // Fakes are per load() through a global: put device A's back.
+    globalThis.__dropboxFixture = a.f;
+    a.f.locals = [{ ...structuredClone(local), updatedAt: 2, replaced: structuredClone(local.segments),
+        segments: [{ ...local.segments[0], index: 1 }] }];
+    await a.api.syncDropbox(true);
+    assert.equal(a.api.backupStatus('s1'), 'Backed up');
+    assert.ok(a.f.client.deletes.some(p => p.includes('/segments/000000')), 'the original is gone from Dropbox');
+
+    globalThis.__dropboxFixture = b.f;
+    b.f.events.length = 0;
+    await assert.rejects(b.api.remoteSegment('s1', 0), e => e.code === 'updated');
+    assert.deepEqual(b.f.events.filter(e => e[0] === 'sessionAudioReplaced'), [['sessionAudioReplaced', { sessionId: 's1' }]],
+        'which is what makes the player start over by itself');
+    assert.equal(b.api.dropboxState.error, '', 'and it is not an error');
+    assert.equal((await b.api.remoteManifest('s1')).segments[0].index, 1);
+    assert.equal(await (await b.api.remoteSegment('s1', 1)).blob.text(), 'headerpayload');
+});
+await test('a piece missing from an unchanged backup is reported as that, not as an update', async () => {
+    const { f, api } = await load(); await api.syncDropbox(true);
+    await api.remoteManifest('s1');
+    const piece = [...f.client.files.keys()].find(k => k.includes('/segments/'));
+    f.client.files.delete(piece); f.events.length = 0;
+    await assert.rejects(api.remoteSegment('s1', 0), /incomplete/);
+    f.client.files.delete('/sessions/s1/audio-manifest.json');
+    await assert.rejects(api.remoteSegment('s1', 0), /no longer in Dropbox/);
+    assert.ok(!f.events.some(e => e[0] === 'sessionAudioReplaced'), 'nothing to start over with');
+});
+await test('another account connected while the list is fetched again gets none of it', async () => {
+    // [what the first account's list says, whether fetching it fails]
+    for (const [label, fails] of [['a new list', false], ['a failed request', true]]) {
+        const { f, api } = await load(); await api.syncDropbox(true);
+        await api.remoteManifest('s1');
+        const before = JSON.stringify(f.db.get('dropbox:account-1:manifest:s1'));
+        const path = '/sessions/s1/audio-manifest.json';
+        const list = JSON.parse(await f.client.files.get(path).blob.text());
+        list.segments[0].index = 1;
+        f.client.files.get(path).blob = new Blob([JSON.stringify(list)]);
+        f.client.files.delete([...f.client.files.keys()].find(k => k.includes('/segments/')));
+        const json = f.client.json.bind(f.client);
+        f.client.json = async (p) => {
+            const result = await json(p);
+            f.switchAccount('account-2');
+            if (fails) throw new DropboxError('Expired.', 'auth');
+            return result;
+        };
+        f.events.length = 0;
+        await assert.rejects(api.remoteSegment('s1', 0), e => e.code === 'changed', label);
+        assert.ok(![...f.db.keys()].some(k => k.startsWith('dropbox:account-2')), 'nothing filed under the new account');
+        assert.equal(JSON.stringify(f.db.get('dropbox:account-1:manifest:s1')), before);
+        assert.ok(!f.events.some(e => e[0] === 'sessionAudioReplaced'));
+        assert.deepEqual([api.dropboxState.error, api.dropboxState.connected], ['', true], 'nor blamed on it');
+    }
+});
+await test('a recording being converted is left for a later pass', async () => {
+    const { f, api } = await load(); f.held = 's1';
+    await api.syncDropbox(true);
+    assert.ok(!f.client.writes.some(p => p.includes('/segments/')));
+    f.held = null;
+    await api.syncDropbox(true);
+    assert.equal(api.backupStatus('s1'), 'Backed up');
 });
 await test('active recording never reports its pending audio as backed up', async () => {
     const { api } = await load({ active: true }); await api.syncDropbox(true); assert.equal(api.backupStatus('s1'), 'Syncing');

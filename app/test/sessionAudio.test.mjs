@@ -62,7 +62,7 @@ export const __failDeletes = new Set();
 export const __failReads = new Set();
 export function __reset() {
     __db.clear(); __failWrites.clear(); __failDeletes.clear();
-    __failReads.clear(); __slowWrites.clear();
+    __failReads.clear(); __slowWrites.clear(); __hold.deletes = null;
 }
 export async function get(key) {
     if (__failReads.has(key)) throw new Error('read failed');
@@ -81,8 +81,11 @@ export async function set(key, value) {
     await Promise.resolve();
     __db.set(key, value);
 }
+// Set to a promise: deletes asked for meanwhile happen once it settles.
+export const __hold = { deletes: null };
 export async function del(key) {
     if (__failDeletes.has(key)) throw new Error('delete failed');
+    if (__hold.deletes) await __hold.deletes;
     __db.delete(key);
 }
 export async function keys() { return [...__db.keys()]; }
@@ -230,7 +233,9 @@ globalThis.MediaRecorder = FakeMediaRecorder;
 
 // Node exposes a getter-only `navigator`, so it has to be redefined rather
 // than assigned.
+// Every browser this app runs in has Web Locks; tests of one without say so.
 function installNavigator(value) {
+    value = { locks: fakeLocks(), ...value };
     Object.defineProperty(globalThis, 'navigator', {
         value, configurable: true, writable: true,
     });
@@ -2764,6 +2769,202 @@ await test('an import that fails part way leaves no manifest and takes its piece
         e => e.code === 'storage');
     assert.equal(await store.readManifest('imp'), null);
     assert.equal(idb.__db.size, 0, `left behind: ${[...idb.__db.keys()]}`);
+});
+
+// The recording being replaced may be the only copy there is.
+const convertedFile = (bytes = 5000) => importFile(bytes, { name: 'Tuesday.mp3' });
+async function storeM4a() {
+    await resetAll();
+    await store.importAudioFile('imp', importFile(store.IMPORT_PIECE_BYTES * 2 + 10, { name: 'Tuesday.m4a', type: 'audio/mp4' }),
+        { durationSeconds: 60 });
+    return store.readManifest('imp');
+}
+async function assertWhole(manifest, label) {
+    assert.ok(manifest, `${label}: a recording is still there`);
+    const clip = await store.buildClip('imp', 0, 60, manifest, { requireComplete: true });
+    assert.equal(clip.blob.size, manifest.bytes, `${label}: and all of it can be read`);
+}
+
+await test('only an imported file on this device that must be played whole can be converted', async () => {
+    const m4a = await storeM4a();
+    assert.equal(store.canConvertToMp3(m4a), true);
+    assert.equal(store.canConvertToMp3({ ...m4a, cloudSchema: 1 }), false, 'a backup of another device\'s recording');
+    assert.equal(store.canConvertToMp3(null), false);
+    await store.importAudioFile('mp3', importFile(5000), { durationSeconds: 60 });
+    assert.equal(store.canConvertToMp3(await store.readManifest('mp3')), false);
+});
+
+await test('a converted recording replaces the original under new piece numbers', async () => {
+    const before = await storeM4a();
+    await store.replaceWithMp3('imp', before, convertedFile(), { durationSeconds: 60.02 });
+    const after = await store.readManifest('imp');
+    assert.equal(after.mimeType, 'audio/mpeg');
+    assert.equal(after.totalSeconds, 60.02);
+    assert.deepEqual(after.segments.map(s => s.index), [3]);
+    assert.deepEqual(after.replaced.map(s => s.index), [0, 1, 2], 'the backup is told these went on purpose');
+    assert.ok(after.finalizedAt, 'and it is a finished recording');
+    assert.equal(store.canConvertToMp3(after), false);
+    const { at, ...from } = after.convertedFrom;
+    assert.deepEqual(from, { fileName: 'Tuesday.m4a', mimeType: 'audio/mp4', bytes: before.bytes });
+    assert.ok(at > 0);
+    await assertWhole(after, 'converted');
+    for (const { index } of before.segments) assert.equal(idb.__db.has(store.segmentKey('imp', index)), false);
+});
+
+await test('whatever fails while replacing, a whole recording remains', async () => {
+    for (const key of [store.segmentKey('imp', 3), store.segmentKey('imp', 4), store.manifestKey('imp')]) {
+        const before = await storeM4a();
+        idb.__failWrites.add(key);
+        await assert.rejects(store.replaceWithMp3('imp', before, convertedFile(store.IMPORT_PIECE_BYTES + 10), { durationSeconds: 60 }));
+        idb.__failWrites.clear();
+        const now = await store.readManifest('imp');
+        assert.equal(now.mimeType, 'audio/mp4', key);
+        await assertWhole(now, key);
+        assert.equal(idb.__db.has(store.segmentKey('imp', 3)), false, `${key}: the unused MP3 pieces are taken back`);
+    }
+    const before = await storeM4a();
+    idb.__failDeletes.add(store.segmentKey('imp', 0));
+    await store.replaceWithMp3('imp', before, convertedFile(), { durationSeconds: 60 });
+    await assertWhole(await store.readManifest('imp'), 'an original piece that would not delete');
+});
+
+await test('a conversion called off just before the switch leaves the original, and no MP3 pieces', async () => {
+    const before = await storeM4a();
+    await assert.rejects(store.replaceWithMp3('imp', before, convertedFile(), {
+        durationSeconds: 60, beforeCommit: () => { throw new Error('cancelled'); },
+    }), /cancelled/);
+    await assertWhole(await store.readManifest('imp'), 'called off');
+    assert.equal(idb.__db.has(store.segmentKey('imp', 3)), false);
+});
+
+// Web Locks as every tab of one browser shares them: requests queue in order,
+// and one waits for whatever conflicts with it.
+function fakeLocks() {
+    const held = [];
+    const queue = [];
+    const clash = (a, b) => a.name === b.name && (a.mode === 'exclusive' || b.mode === 'exclusive');
+    const pump = () => {
+        for (const r of [...queue]) {
+            const ahead = queue.slice(0, queue.indexOf(r));
+            if (held.some(h => clash(h, r)) || ahead.some(q => clash(q, r))) continue;
+            queue.splice(queue.indexOf(r), 1);
+            held.push(r);
+            r.grant();
+        }
+    };
+    return { async request(name, { mode = 'exclusive', ifAvailable = false }, fn) {
+        const r = { name, mode };
+        const granted = new Promise((resolve) => { r.grant = resolve; });
+        if (ifAvailable && [...held, ...queue].some(h => clash(h, r))) return fn(null);
+        queue.push(r); pump();
+        await granted;
+        try { return await fn({ name, mode }); } finally { held.splice(held.indexOf(r), 1); pump(); }
+    } };
+}
+async function withLocks(locks, fn) {
+    const had = Object.getOwnPropertyDescriptor(navigator, 'locks');
+    Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+    try { await fn(); } finally {
+        if (had) Object.defineProperty(navigator, 'locks', had); else delete navigator.locks;
+    }
+}
+// A second tab: its own module, the same IndexedDB.
+const otherTab = await import(`${path.join(tmpDir, 'sessionAudioStore.mjs')}?tab=2`);
+
+await test('another tab opening its session list during a conversion costs nothing', async () => {
+    const before = await storeM4a();   // two tabs of one browser, sharing its locks
+    // Held open between the MP3's first piece and its second.
+    idb.__slowWrites.add(store.segmentKey('imp', 4));
+    const converting = store.replaceWithMp3('imp', before, convertedFile(store.IMPORT_PIECE_BYTES + 10), { durationSeconds: 60 });
+    while (!idb.__db.has(store.segmentKey('imp', 3))) await new Promise(r => setTimeout(r, 0));
+    assert.equal(await otherTab.reclaimOrphans(), 0, 'the sweep stood aside');
+    await converting;
+    const after = await store.readManifest('imp');
+    assert.equal(after.mimeType, 'audio/mpeg');
+    await assertWhole(after, 'converted');
+});
+
+const refusedLocks = { request: async () => { throw new Error('SecurityError'); } };
+
+await test('without a lock, a slow sweep in another tab cannot take the pieces after they were checked', async () => {
+    for (const [label, locks] of [['no Web Locks', undefined], ['Web Locks refused', refusedLocks]]) {
+        const before = await storeM4a();
+        await withLocks(locks, async () => {
+            // The sweep lists the unnamed MP3 piece, and deletes it only once
+            // the replacement has finished.
+            let release;
+            idb.__hold.deletes = new Promise((resolve) => { release = resolve; });
+            idb.__slowWrites.add(store.segmentKey('imp', 4));
+            const converting = store.replaceWithMp3('imp', before, convertedFile(store.IMPORT_PIECE_BYTES + 10), { durationSeconds: 60 })
+                .then(() => true, () => false);
+            await new Promise(r => setTimeout(r, 0));
+            const sweeping = otherTab.reclaimOrphans();
+            await new Promise(r => setTimeout(r, 30));
+            idb.__hold.deletes = null;
+            release();
+            await Promise.all([converting, sweeping]);
+            await assertWhole(await store.readManifest('imp'), label);
+        });
+    }
+});
+
+await test('without a lock nothing is swept or replaced, but a new recording is still stored', async () => {
+    for (const locks of [undefined, refusedLocks]) {
+        await resetAll();
+        await withLocks(locks, async () => {
+            await store.importAudioFile('imp', importFile(5000, { name: 'Tuesday.m4a', type: 'audio/mp4' }), { durationSeconds: 60 });
+            const before = await store.readManifest('imp');
+            await assertWhole(before, 'stored');
+            idb.__db.set(store.segmentKey('gone', 0), {});
+            assert.equal(await store.reclaimOrphans(), 0);
+            assert.ok(idb.__db.has(store.segmentKey('gone', 0)), 'it might be a write under way in another tab');
+            await assert.rejects(store.replaceWithMp3('imp', before, convertedFile(), { durationSeconds: 60 }), { code: 'unlocked' });
+            await assertWhole(await store.readManifest('imp'), 'not replaced');
+        });
+    }
+});
+
+await test('an MP3 piece that did not survive being stored brings the original back', async () => {
+    const before = await storeM4a();
+    await assert.rejects(store.replaceWithMp3('imp', before, convertedFile(), {
+        durationSeconds: 60, beforeCommit: () => { idb.__db.delete(store.segmentKey('imp', 3)); },
+    }), /could not be stored/);
+    const now = await store.readManifest('imp');
+    assert.equal(now.mimeType, 'audio/mp4');
+    await assertWhole(now, 'restored');
+});
+
+await test('an import called off just before it is complete stores nothing', async () => {
+    await resetAll();
+    await assert.rejects(store.importAudioFile('imp', convertedFile(), {
+        durationSeconds: 60, beforeCommit: () => { throw new Error('cancelled'); },
+    }), /cancelled/);
+    assert.equal(idb.__db.size, 0);
+});
+
+await test('two tabs writing one session take turns, and a sweep still works when nobody writes', async () => {
+    await storeM4a();
+    await withLocks(fakeLocks(), async () => {
+        await Promise.all([
+            store.patchManifest('imp', { fromA: 1 }), otherTab.patchManifest('imp', { fromB: 2 }),
+            store.patchManifest('imp', { fromC: 3 }),
+        ]);
+        const manifest = await store.readManifest('imp');
+        assert.deepEqual([manifest.fromA, manifest.fromB, manifest.fromC], [1, 2, 3]);
+        idb.__db.set(store.segmentKey('gone', 0), {});
+        assert.equal(await otherTab.reclaimOrphans(), 1);
+    });
+});
+
+await test('nothing is replaced when the recording changed, went, or the MP3 is not one', async () => {
+    const before = await storeM4a();
+    await assert.rejects(store.replaceWithMp3('imp', before, importFile(0), { durationSeconds: 60 }), e => e.code === 'empty');
+    await assert.rejects(store.replaceWithMp3('imp', { ...before, segments: before.segments.slice(1) }, convertedFile(), { durationSeconds: 60 }),
+        e => e.code === 'changed');
+    await assertWhole(await store.readManifest('imp'), 'refused');
+    await store.deleteSessionAudio('imp');
+    await assert.rejects(store.replaceWithMp3('imp', before, convertedFile(), { durationSeconds: 60 }), e => e.code === 'changed');
+    assert.equal(await store.readManifest('imp'), null, 'a deleted recording does not come back');
 });
 
 await test('imported types are canonical, and name the right export extension', () => {
