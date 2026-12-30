@@ -11,7 +11,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         let liveTest = arguments.contains("--live-test") || connectionOptions.shortcutItem?.type == liveShortcut
-        if arguments.contains("--stereo-test") || liveTest {
+        #if targetEnvironment(simulator)
+        let preview = arguments.contains("--activity-test")
+        #else
+        let preview = false
+        #endif
+        if arguments.contains("--stereo-test") || preview || liveTest {
             window?.rootViewController = StereoTestController(liveTest: liveTest)
         }
         #endif

@@ -15,11 +15,11 @@ final class LiveCapture {
     private var nextQuery = 0
     private var pendingQuery = DispatchSemaphore(value: 1)
     private var failure: String?
-    private let onResult: (String) -> Void
+    private let onResult: (Int, String?) -> Void
     private let onFailure: (String) -> Void
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
 
-    init(detector: NativeDetector, onResult: @escaping (String) -> Void,
+    init(detector: NativeDetector, onResult: @escaping (Int, String?) -> Void,
          onFailure: @escaping (String) -> Void) {
         self.detector = detector
         self.onResult = onResult
@@ -106,8 +106,7 @@ final class LiveCapture {
             defer { self.pendingQuery.signal() }
             do {
                 let result = try self.detector.query(window, rate: UInt32(rate))
-                let name = result.title ?? "Listening"
-                DispatchQueue.main.async { self.onResult("\(seconds) s · \(name)") }
+                DispatchQueue.main.async { self.onResult(seconds, result.title) }
             } catch {
                 self.writer.async { self.fail(error.localizedDescription) }
             }

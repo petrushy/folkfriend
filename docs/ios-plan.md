@@ -41,7 +41,19 @@ first query runs after five seconds, then every five seconds on the latest
 ten seconds of audio. The counter shows the end of the latest analyzed
 window. Lock the phone for at least 30 seconds during a tune and unlock it
 while still recording. Check that the counter advanced and the title is
-correct, then stop and share the CAF. The debug test has no Lock Screen UI.
+correct, then stop and share the CAF. On iOS 16.2 or later, the debug test
+starts a Live Activity when recording starts. The Lock Screen shows the
+latest accepted title and elapsed time. It switches to Listening when no
+title passes the filter, marks updates stale after 20 seconds and ends on
+stop or audio interruption. The widget also supports Dynamic Island.
+Recording works with Live Activities disabled.
+
+For a microphone-free simulator check, launch the Debug build with
+`--activity-test`. The app requests an activity and sends The Golden Keyboard
+as a sample title. The iPhone 16 Pro simulator on iOS 18.5 launched the
+extension and showed the sample title in the app. The actual Lock Screen
+layout, background updates, iPad presentation and hardware behavior still
+need verification.
 The native engine is built by app/ios/build-detector.sh for arm64 devices
 and Apple Silicon simulators. The regular app still uses web audio.
 
@@ -100,9 +112,8 @@ through screen lock. Test both orientations and external routes. Follow
    liveCadence.mjs. Compare native results with WASM on identical windows.
    Persist timestamped detections while the web view is suspended. Reconcile
    on foreground without duplicate markers or a second microphone.
-3. **Lock Screen.** Add a WidgetKit extension and ActivityKit Live Activity
-   with local updates from confirmed native detections. Check availability
-   and user settings, use a stale date and end the activity on stop. Test
+3. **Lock Screen.** Connect the existing WidgetKit extension and ActivityKit
+   Live Activity to confirmed native detections in the regular app. Test
    iPhone and iPad separately. Handle the system activity lifetime and
    disabled activities without affecting capture. See
    [ActivityKit](https://developer.apple.com/documentation/activitykit).
