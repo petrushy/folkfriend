@@ -42,6 +42,15 @@ const CHECKPOINT_DEBOUNCE_MS = 10_000;
 // during exactly the long unbroken session it exists for.
 const CHECKPOINT_MAX_WAIT_MS = 60_000;
 
+// How often the raw window matches are saved when the native recorder keeps a
+// journal of its own. They grow all evening, to several MB, and rewriting them
+// every minute made iOS report the app for writing 1 GB in five hours.
+// Whatever is newer than the last save is read back from the journal.
+const MATCHES_SAVE_MS = 10 * 60_000;
+
+// The least time between saves caused by the tune changing.
+const MIN_TUNE_SAVE_GAP_MS = 15_000;
+
 // How recently a paused session must have been active for the one-tap "Follow
 // session" entry point to CONTINUE it rather than start a new one.
 //
@@ -310,6 +319,8 @@ class LiveAnalysisService {
         this._nativeSeq = 0;
         this._clearedAtMs = 0;
         this._unreported = [];
+        this._matchesSaved = null;
+        this._matchesEditedAt = -Infinity;
         native.on('windows', () => { if (this.isListening) this._readNative(); });
         native.on('status', status => {
             if (!this.isListening || !status.running || !status.problem === this.micHealthy) return;
@@ -789,6 +800,7 @@ class LiveAnalysisService {
         // The loop itself carries on: the live view may be using it.
         this._captureGeneration++;
         this._clearedAtMs = this._nowMs();
+        this._matchesEditedAt = this._nowMs();
         this._windowMatches = [];
         this.detections = [];
         this._lastSavedTuneId = null;
@@ -857,6 +869,7 @@ class LiveAnalysisService {
             this.tuneCapture = { ...capture, tuneId: String(selection.tuneId) };
         }
 
+        this._matchesEditedAt = this._nowMs();
         const epsilon = 1e-6;
         for (const match of this._windowMatches) {
             const withinRow = match.tuneId === target.tuneId &&
@@ -881,6 +894,7 @@ class LiveAnalysisService {
     removeDetection(id) {
         const target = this.detections.find(d => d.id === id);
         if (!target) return;
+        this._matchesEditedAt = this._nowMs();
         const epsilon = 1e-6;
         this._windowMatches = this._windowMatches.filter(match => !(
             match.tuneId === target.tuneId &&
@@ -906,6 +920,7 @@ class LiveAnalysisService {
         if (tuneId == null) return;
         const key = String(tuneId);
         this._rejectedTunes.set(key, this._nowMs());
+        this._matchesEditedAt = this._nowMs();
         if (this.native) this.native.rejectTune(key).catch(() => {});
         // The user is saying the NAME was wrong, not that the music stopped:
         // the room is still playing whatever made them press record. Unbind
@@ -1229,7 +1244,10 @@ class LiveAnalysisService {
             // worse than no detection, because the list then claims tunes were
             // played that were not. Skip the cycle and try again next time;
             // mic.js is backing off and retrying underneath.
-            const pcm = healthy ? micService.getContinuousAudio() : new Float32Array(0);
+            // The same goes for a window with too much sound missing: its pieces
+            // joined together match random tunes (js/captureHealth.mjs).
+            const usable = healthy && !micService.checkSoundLost();
+            const pcm = usable ? micService.getContinuousAudio() : new Float32Array(0);
             // Read here rather than after the transcription: this is the moment
             // the analysed window ends, and a backend call can take seconds. A
             // stamp taken afterwards would place every tune that much late in
@@ -1274,6 +1292,7 @@ class LiveAnalysisService {
                 // Only a completed analysis says how fast this device is; a
                 // timeout would just pin the step at its configured maximum.
                 if (!response.error) {
+                    micService.noteAnalysisTime(Date.now() - analysisStart);
                     latencyMs = updateLatencyEstimate(latencyMs, Date.now() - analysisStart);
                     // What the windows are about to be spaced by, which is
                     // what decides how much a run of matches is worth.
@@ -1368,7 +1387,13 @@ class LiveAnalysisService {
     _sessionHeard() {
         this._recluster();
         this._recordSighting();
-        this._maybeSaveSessionSnapshot();
+        // Not at every change of tune: each save rewrites every stored
+        // session, so a list that is jumping about would load a slow device
+        // just when it can least afford it. The next window or the checkpoint
+        // below picks it up.
+        if (Date.now() - (this._lastCheckpointAt || 0) >= MIN_TUNE_SAVE_GAP_MS) {
+            this._maybeSaveSessionSnapshot();
+        }
         // Even when the tail tune has not changed, the tune's duration, the
         // elapsed time and the resume state have — so a tune played for twenty
         // minutes would otherwise store nothing after its first cycle.
@@ -1860,14 +1885,23 @@ class LiveAnalysisService {
     // rather than starting a second one beside it. They are also several times
     // the size of the record itself and of no interest to another device, so
     // they have no business on the synced document.
-    _saveResumeState() {
-        if (!this.sessionId) return Promise.resolve();
-        return store.setOpenLiveSession({
+    async _saveResumeState() {
+        if (!this.sessionId) return;
+        // Before the state that relies on them.
+        if (this.native && this._matchesDue()) {
+            const saved = { sessionId: this.sessionId, at: this._nowMs() };
+            await store.setOpenLiveMatches({
+                sessionId: this.sessionId, windowMatches: [...this._windowMatches], nativeCursor: this._nativeCursor,
+            });
+            this._matchesSaved = saved;
+            if (this.sessionId !== saved.sessionId) return;
+        }
+        await store.setOpenLiveSession({
             sessionId: this.sessionId,
             startedAt: this._sessionStartedAt,
             elapsedSeconds: this.elapsedSeconds,
             options: this.options,
-            windowMatches: this._windowMatches,
+            ...(this.native ? { matchesApart: true } : { windowMatches: this._windowMatches }),
             lastSightingTuneId: this._lastSightingTuneId,
             lastSavedTuneId: this._lastSavedTuneId,
             lastActiveAt: this._lastActiveAt,
@@ -1877,8 +1911,19 @@ class LiveAnalysisService {
             // false (stop() flushes after clearing isRunning), which is what
             // keeps a session the user paused from coming back on its own.
             capturing: this.isRunning,
-            ...(this.native ? { nativeCursor: this._nativeCursor, clearedAtMs: this._clearedAtMs } : {}),
+            ...(this.native ? { clearedAtMs: this._clearedAtMs } : {}),
         });
+    }
+
+    // The journal holds what was heard, not what the user made of it. So an
+    // edit is saved with the next checkpoint, and again for as long as a
+    // rejection keeps changing what the windows count as.
+    _matchesDue() {
+        const saved = this._matchesSaved;
+        if (!saved || saved.sessionId !== this.sessionId || !this.isRunning) return true;
+        const now = this._nowMs();
+        return now - saved.at >= MATCHES_SAVE_MS || this._matchesEditedAt >= saved.at ||
+            now - this._matchesEditedAt < (REJECT_COOLDOWN_SECONDS + 60) * 1000;
     }
 
     _clearResumeState() {
@@ -1905,6 +1950,14 @@ class LiveAnalysisService {
     async _restoreOpenSession() {
         const saved = await store.getOpenLiveSession();
         if (!saved || !saved.sessionId) return false;
+
+        if (saved.matchesApart) {
+            const apart = await store.getOpenLiveMatches();
+            const own = apart && apart.sessionId === saved.sessionId ? apart : null;
+            // Without them the journal is read from its beginning.
+            saved.windowMatches = own ? own.windowMatches : [];
+            saved.nativeCursor = own ? own.nativeCursor : 0;
+        }
 
         // Strict: a read that FAILED must not be read as "the record is gone",
         // because the next line would then throw away recoverable state over a

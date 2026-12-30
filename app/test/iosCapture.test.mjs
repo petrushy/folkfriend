@@ -182,7 +182,7 @@ let page = null;
 
 function reset() {
     Object.assign(world, {
-        db: new Map(), sessions: [], open: null, sightings: [], failWrites: false, readsFail: false,
+        db: new Map(), sessions: [], open: null, matches: null, matchSaves: 0, sightings: [], failWrites: false, readsFail: false,
         settings: { recordSessionAudio: false, geoTagDetections: false, sessionAudioBitrateKbps: 64 },
     });
     phone = new Phone();
@@ -228,7 +228,8 @@ export default {
     async deleteLiveSession(id) { w.sessions = w.sessions.filter(s => s.id !== id); },
     async getLiveSessionsStrict() { if (w.readsFail) throw new Error('read failed'); return w.sessions; },
     async setOpenLiveSession(s) { w.open = structuredClone(s); }, async getOpenLiveSession() { return structuredClone(w.open); },
-    async clearOpenLiveSession() { w.open = null; },
+    async clearOpenLiveSession() { w.open = null; w.matches = null; },
+    async setOpenLiveMatches(m) { w.matches = structuredClone(m); w.matchSaves++; }, async getOpenLiveMatches() { return structuredClone(w.matches); },
 };`,
 };
 
@@ -338,6 +339,44 @@ await test('a page killed mid-session is replaced by one that has the whole even
     assert.equal(phone.files[id], undefined);
     assert.equal(phone.journals[id], undefined);
     assert.equal(phone.running, false);
+});
+
+await test('the whole evening is not written again every minute, and is still all there afterwards', async () => {
+    reset();
+    world.settings.geoTagDetections = true;
+    const { live } = await load();
+    await live.start(10, 5);
+    for (const tune of [1, 2, 3, 4]) {
+        phone.play(tune, 60);
+        await settle();
+        await live._persistSession();
+    }
+    assert.equal(world.matchSaves, 1);
+    assert.equal(world.open.windowMatches, undefined);
+
+    const next = await load();
+    await next.live.restoreOnLaunch({});
+    phone.play(5, 60);
+    await settle();
+    assert.deepEqual(titles(next.live), ['1', '2', '3', '4', '5']);
+    assert.equal(next.live._windowMatches.length, 60, 'every window once');
+    assert.deepEqual(world.sightings.map(s => s.tuneID), ['1', '2', '3', '4', '5']);
+});
+
+await test('a correction and a removal survive a page that dies after the next save', async () => {
+    reset();
+    const p = await load();
+    await p.live.start(10, 5);
+    phone.wall = Date.now() - 400_000;
+    for (const tune of [1, 2, 3]) phone.play(tune, 60);
+    await settle();
+    await p.live._persistSession();
+    p.live.removeDetection(p.live.detections[1].id);
+    await p.live._persistSession();
+    const next = await load();
+    await next.live.restoreOnLaunch({});
+    await settle();
+    assert.deepEqual(titles(next.live), ['1', '3']);
 });
 
 await test('an app that was killed keeps its audio and tunes, and new audio follows the old', async () => {

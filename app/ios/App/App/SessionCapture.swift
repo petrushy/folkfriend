@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import UIKit
 
@@ -13,7 +14,7 @@ import UIKit
 //
 // All state belongs to `queue`. Recognition has a queue of its own, so a slow
 // query never holds up the recorder.
-final class SessionCapture {
+final class SessionCapture: @unchecked Sendable {
     static let shared = SessionCapture()
 
     struct Window: Codable {
@@ -59,7 +60,8 @@ final class SessionCapture {
     private static let storageReserve: Int64 = 200 * 1024 * 1024
 
     let queue = DispatchQueue(label: "folkfriend.capture", qos: .userInitiated)
-    private let analysis = DispatchQueue(label: "folkfriend.recognition", qos: .userInitiated)
+    // No class of its own: each query says how urgent it is.
+    private let analysis = DispatchQueue(label: "folkfriend.recognition")
     private let session = AVAudioSession.sharedInstance()
 
     // ---- listening
@@ -94,6 +96,18 @@ final class SessionCapture {
     #if DEBUG
     private var fileSource: DispatchSourceTimer?
     #endif
+
+    // ---- what went wrong, for the log on the phone
+    private let log = CaptureLog()
+    private var startedAt = Date()
+    private var checkedAt = Date()
+    private var reportedAt = Date()
+    private var lostAt: Date?
+    private var lastRefusal: String?
+    private var nextSample: AVAudioFramePosition?
+    private var gaps = 0
+    private var gapSeconds = 0.0
+    private var extraTime = UIBackgroundTaskIdentifier.invalid
 
     // ---- recognition
     private var detector: NativeDetector?
@@ -133,16 +147,24 @@ final class SessionCapture {
             let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             let began = raw == AVAudioSession.InterruptionType.began.rawValue
             self?.queue.async {
-                if began { self?.lost("Another app is using the microphone.") } else { self?.reopen() }
+                guard let self else { return }
+                if began { return self.lost("Another app is using the microphone.") }
+                self.log.write("interruption over")
+                // The watchdog may have been first. Opening again would only make a hole.
+                if self.problem != nil || self.engine?.isRunning != true { self.reopen() }
             }
         }
         center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: nil) { [weak self] _ in
-            self?.queue.async { self?.reopen() }
+            self?.queue.async {
+                self?.log.write("media services were reset")
+                self?.reopen()
+            }
         }
         center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] note in
             let changed = note.object as AnyObject?
             self?.queue.async {
                 guard let self, self.engine === changed, self.engine?.isRunning == false else { return }
+                self.log.write("audio route changed")
                 self.reopen()
             }
         }
@@ -197,6 +219,11 @@ final class SessionCapture {
         silenceLimit = 10
         problem = nil
         running = true
+        startedAt = Date()
+        checkedAt = startedAt
+        reportedAt = startedAt
+        gaps = 0
+        gapSeconds = 0
         do {
             try open()
         } catch {
@@ -241,6 +268,9 @@ final class SessionCapture {
     func stop() {
         guard running else { return }
         endSession()
+        report("microphone closed")
+        lostAt = nil
+        endExtraTime()
         keep = false
         running = false
         streaming = nil
@@ -270,16 +300,26 @@ final class SessionCapture {
         try session.setActive(true)
         chooseMicrophone()
         let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let native = input.outputFormat(forBus: 0)
-        guard native.sampleRate > 0, native.channelCount > 0 else { throw Failure.noMicrophone }
-        try accept(native)
-        input.installTap(onBus: 0, bufferSize: 4096, format: native) { [weak self] buffer, _ in
-            self?.enqueue(buffer)
-        }
         self.engine = engine
-        engine.prepare()
-        try engine.start()
+        var failure: Error?
+        let raised = FFCatching {
+            do {
+                let input = engine.inputNode
+                let native = input.outputFormat(forBus: 0)
+                guard native.sampleRate > 0, native.channelCount > 0 else { throw Failure.noMicrophone }
+                try self.accept(native)
+                input.installTap(onBus: 0, bufferSize: 4096, format: native) { [weak self] buffer, time in
+                    self?.enqueue(buffer, at: time.isSampleTimeValid ? time.sampleTime : nil)
+                }
+                engine.prepare()
+                try engine.start()
+            } catch { failure = error }
+        }
+        if let failure { throw failure }
+        if let raised {
+            log.write("the audio engine refused: \(raised)")
+            throw Failure.noMicrophone
+        }
         opened()
     }
 
@@ -316,6 +356,14 @@ final class SessionCapture {
     }
 
     private func opened() {
+        let away = lostAt.map { String(format: " after %.1f s without audio", Date().timeIntervalSince($0)) } ?? ""
+        log.write("microphone open\(away): \(session.currentRoute.inputs.first?.portName ?? "none"), "
+            + "\(Int(session.sampleRate)) Hz, \(format?.channelCount ?? 0) ch\(inBackground ? ", in the background" : "")",
+                  battery: true)
+        lostAt = nil
+        lastRefusal = nil
+        nextSample = nil
+        endExtraTime()
         lastBufferAt = Date()
         silentFrames = 0
         // A window must not join audio from before a break to audio after it.
@@ -341,7 +389,14 @@ final class SessionCapture {
     private func lost(_ reason: String) {
         guard running else { return }
         close()
+        if lostAt == nil {
+            lostAt = lastBufferAt
+            // With no audio running iOS suspends a locked app within seconds.
+            // This is long enough to sit out a call that is not answered.
+            DispatchQueue.main.async { self.beginExtraTime() }
+        }
         let changed = problem != reason
+        if changed { log.write("microphone lost: \(reason)\(inBackground ? " (in the background)" : "")") }
         problem = reason
         // The clock has stopped, so nothing on the Lock Screen is current.
         confirmer.clear()
@@ -352,13 +407,48 @@ final class SessionCapture {
     private func reopen() {
         guard mayListen else { return }
         close()
-        do { try open() } catch { lost(error.localizedDescription) }
+        if lostAt == nil { lostAt = lastBufferAt }
+        // While it keeps failing, the first reason is the one worth showing.
+        do { try open() } catch {
+            let refusal = "\((error as NSError).domain) \((error as NSError).code)"
+            if refusal != lastRefusal { log.write("could not open the microphone: \(refusal)") }
+            lastRefusal = refusal
+            lost(problem ?? error.localizedDescription)
+        }
+    }
+
+    @MainActor private func beginExtraTime() {
+        guard extraTime == .invalid else { return }
+        extraTime = UIApplication.shared.beginBackgroundTask(withName: "microphone") { self.finishExtraTime() }
+        // It may have come back in the meantime.
+        queue.async { if self.problem == nil || !self.running { self.endExtraTime() } }
+    }
+
+    @MainActor private func finishExtraTime() {
+        guard extraTime != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(extraTime)
+        extraTime = .invalid
+    }
+
+    private func endExtraTime() { DispatchQueue.main.async { self.finishExtraTime() } }
+
+    // One line saying whether anything is missing: audio heard against time passed.
+    private func report(_ what: String) {
+        reportedAt = Date()
+        log.write(String(format: "%@: %.1f s heard in %.1f s, %d gaps (%.3f s), %d windows, %.0f ms each%@%@",
+                         what, seconds, Date().timeIntervalSince(startedAt), gaps, gapSeconds, seq, (latency ?? 0) * 1000,
+                         writer == nil ? "" : ", recording", inBackground ? ", in the background" : ""), battery: true)
     }
 
     // Every two seconds. An interruption's end is not always announced, and a
     // microphone can go quiet without any notification at all.
     private func check() {
+        let since = Date().timeIntervalSince(checkedAt)
+        checkedAt = Date()
+        // Opened for a session, but the app itself did not run.
+        if since > 6 { log.write(String(format: "the app was stopped for %.0f s", since)) }
         guard mayListen else { return }
+        if Date().timeIntervalSince(reportedAt) >= 300 { report("listening") }
         if inBackground, sessionID == nil, Date().timeIntervalSince(lastTuneAt) > Self.dozeAfter {
             dozing = true
             close()
@@ -383,11 +473,12 @@ final class SessionCapture {
     private func movedToBackground(_ background: Bool) {
         inBackground = background
         guard running else { return }
+        log.write(background ? "went to the background" : "came to the front")
         if background {
             lastTuneAt = Date()
             if !kept { close() }
         } else {
-            if dozing || !kept { dozing = false; reopen() }
+            if dozing || !kept || problem != nil { dozing = false; reopen() }
             // It may have been refused while out of sight.
             startActivity()
         }
@@ -396,7 +487,7 @@ final class SessionCapture {
 
     // MARK: - Audio
 
-    private func enqueue(_ buffer: AVAudioPCMBuffer) {
+    private func enqueue(_ buffer: AVAudioPCMBuffer, at sample: AVAudioFramePosition?) {
         // The tap's memory is only valid during this callback.
         guard backlog.wait(timeout: .now()) == .success else { return }
         guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
@@ -410,8 +501,22 @@ final class SessionCapture {
         }
         queue.async {
             defer { self.backlog.signal() }
+            self.count(sample, copy)
             self.handle(copy)
         }
+    }
+
+    // The hardware numbers its samples, so audio that never arrived shows.
+    private func count(_ sample: AVAudioFramePosition?, _ buffer: AVAudioPCMBuffer) {
+        guard let sample else { return }
+        if let nextSample, sample != nextSample {
+            let missing = Double(sample - nextSample) / buffer.format.sampleRate
+            gaps += 1
+            gapSeconds += abs(missing)
+            // A steady fault must not fill the log; the report has the total.
+            if gaps <= 50 { log.write(String(format: "gap of %.3f s at %.1f s", missing, seconds)) }
+        }
+        nextSample = sample + AVAudioFramePosition(buffer.frameLength)
     }
 
     private func converted(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
@@ -434,20 +539,23 @@ final class SessionCapture {
         guard running, problem == nil, let buffer = converted(raw), let data = buffer.floatChannelData else { return }
         lastBufferAt = Date()
         let count = Int(buffer.frameLength), channels = Int(buffer.format.channelCount)
-        var loudest: Float = 0
-        mono.reserveCapacity(mono.count + count)
-        for i in 0..<count {
-            var sum: Float = 0
-            for channel in 0..<channels {
-                let sample = data[channel][i]
-                sum += sample
-                loudest = max(loudest, abs(sample))
+        // Accelerate: this runs for every sample of a whole evening.
+        let length = vDSP_Length(count)
+        var loudest: Float = 0, energy: Float = 0
+        var mixed = [Float](repeating: 0, count: count)
+        for channel in 0..<channels {
+            var highest: Float = 0, share = 1 / Float(channels)
+            vDSP_maxmgv(data[channel], 1, &highest, length)
+            loudest = max(loudest, highest)
+            mixed.withUnsafeMutableBufferPointer {
+                guard let to = $0.baseAddress else { return }
+                vDSP_vsma(data[channel], 1, &share, to, 1, to, 1, length)
             }
-            let mixed = sum / Float(channels)
-            mono.append(mixed)
-            streaming?.append(mixed)
-            rmsSum += Double(mixed * mixed)
         }
+        vDSP_svesq(mixed, 1, &energy, length)
+        mono.append(contentsOf: mixed)
+        streaming?.append(contentsOf: mixed)
+        rmsSum += Double(energy)
         rmsCount += count
         peak = max(peak, loudest)
         frames += count
@@ -510,7 +618,9 @@ final class SessionCapture {
         let at = seconds, atMs = Date().timeIntervalSince1970 * 1000
         let session = sessionID, inSession = sessionSeconds, inAudio = writer?.seconds
         let length = Double(samples.count) / Self.rate
-        analysis.async {
+        // Out of sight nobody waits for it, so the efficient cores will do.
+        let hidden = inBackground
+        analysis.async(qos: hidden ? .utility : .userInitiated, flags: .enforceQoS) {
             let began = Date()
             let result = try? self.detector?.query(samples, rate: UInt32(Self.rate))
             let took = Date().timeIntervalSince(began)
@@ -520,7 +630,7 @@ final class SessionCapture {
                 // Twice the analysis time keeps the phone idle half of the
                 // time at most; never faster than 2 s. Out of sight there is
                 // nobody to see it sooner, so the slower configured step.
-                if result != nil { self.latency = self.latency.map { $0 + 0.3 * (took - $0) } ?? took }
+                if result != nil, hidden == self.inBackground { self.latency = self.latency.map { $0 + 0.3 * (took - $0) } ?? took }
                 let quick = self.latency.map { max(2, 2 * $0) } ?? self.stepSeconds
                 let step = self.inBackground ? self.stepSeconds : min(self.stepSeconds, quick)
                 self.nextQuery = max(self.frames, Int(at * Self.rate) + Int(step * Self.rate))
@@ -721,6 +831,7 @@ final class SessionCapture {
             bitRate: bitRatePerChannel * Int(format.channelCount))
         // Before the first sample: a muted session must come back muted.
         self.muted = muted
+        log.write("recording started, \(format.channelCount) ch, \(writer?.bitRate ?? 0) bit/s")
         updateActivity()
     }
 
@@ -757,6 +868,7 @@ final class SessionCapture {
     // The session carries on without its recording.
     private func endRecording(_ reason: String, _ message: String) {
         let end = stopRecording()
+        log.write("recording ended: \(reason) \(message)")
         lastStop = ["reason": reason, "message": message, "endSeconds": end ?? 0, "sessionId": sessionID ?? ""]
         emitState()
     }
@@ -767,8 +879,10 @@ final class SessionCapture {
 
     func releaseSegment(_ id: String, name: String) throws {
         let folder = try Self.folder(for: id)
-        guard let segment = try segments(id).first(where: { $0.url.lastPathComponent == name }) else { return }
-        try FileManager.default.removeItem(at: folder.appendingPathComponent(segment.url.lastPathComponent))
+        // Only a closed piece, and only by its own name.
+        guard name.range(of: "^t[0-9-]+\\.aac$", options: .regularExpression) != nil else { return }
+        let file = folder.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
     }
 
     // Sessions that still have something here.

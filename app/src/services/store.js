@@ -236,6 +236,8 @@ const KEY_LIVE_SESSIONS = 'liveSessions';
 // cannot continue this device's capture), and it is scratch state — the
 // session itself is already safely in 'liveSessions'.
 const KEY_OPEN_LIVE_SESSION = 'openLiveSession';
+// Its window matches, where they are saved apart (the iOS app).
+const KEY_OPEN_LIVE_MATCHES = 'openLiveMatches';
 
 // A version stamp on every session write, and the ONE field that says which of
 // two devices' copies of a session is newer.
@@ -1872,6 +1874,16 @@ class Store {
 
     async clearOpenLiveSession() {
         await this._dbSetStrict(KEY_OPEN_LIVE_SESSION, null);
+        await this._dbSetStrict(KEY_OPEN_LIVE_MATCHES, null);
+    }
+
+    // Both strict: a failed read is not an empty evening.
+    async setOpenLiveMatches(matches) {
+        await this._dbSetStrict(KEY_OPEN_LIVE_MATCHES, matches);
+    }
+
+    async getOpenLiveMatches() {
+        return await get(KEY_OPEN_LIVE_MATCHES) || null;
     }
 
     // Rethrows rather than answering "no sessions" for a read that failed.

@@ -17,7 +17,7 @@
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox="-1 -1 26 26"
                 class="analyze-svg mx-auto"
-                :style="searchState === 'listening' ? { '--analyze-scale': analyzeScale } : {}"
+                ref="pulse"
             >
                 <circle
                     class="analyze-ring"
@@ -125,7 +125,7 @@
             <template v-if="!indexError">
                 <v-progress-linear
                     :class="{ Transparent: indexLoaded }"
-                    :indeterminate="downloadPercent === null"
+                    :indeterminate="!indexLoaded && downloadPercent === null"
                     :value="downloadPercent || 0"
                     rounded
                 />
@@ -190,7 +190,6 @@ export default {
             downloadProgress: null,
             indexError: null,
             searchState: store.searchState,
-            analyzeScale: 1.0,
 
             missingDatasets: [],
             // Stored manifests of the missing datasets — an imported one is
@@ -282,6 +281,7 @@ export default {
     },
     beforeDestroy() {
         this._destroyed = true;
+        this._stopPulse();
         eventBus.$off('indexLoaded', this._onIndexLoaded);
         eventBus.$off('tuneIndexError', this._onIndexError);
         eventBus.$off('indexStatusChanged', this._onIndexStatus);
@@ -307,18 +307,26 @@ export default {
                 // Names fall back to the raw id; the note still appears.
             }
         },
+        // Shows that the microphone is on. Once a second, on the element
+        // itself and never through data: as a reactive value set every frame it
+        // re-rendered this whole page 60 times a second for as long as anything
+        // listened — under the live view too — and kept an older tablet too
+        // busy to collect sound.
         _startPulse() {
-            if (this._pulseRunning) return;
-            this._pulseRunning = true;
-            const pulse = () => {
+            if (this._pulseTimer) return;
+            this._pulseTimer = setInterval(() => {
                 if (!store.isListening()) {
-                    this._pulseRunning = false;
+                    this._stopPulse();
                     return;
                 }
-                this.analyzeScale = 0.85 + 0.15 * Math.random();
-                window.requestAnimationFrame(pulse);
-            };
-            window.requestAnimationFrame(pulse);
+                const ring = this.$refs.pulse;
+                if (!ring || liveView.open || document.hidden) return;
+                ring.style.setProperty('--analyze-scale', (0.85 + 0.15 * Math.random()).toFixed(3));
+            }, 1000);
+        },
+        _stopPulse() {
+            clearInterval(this._pulseTimer);
+            this._pulseTimer = null;
         },
         async toggleMonitor() {
             // A live session OWNS the capture. Closing it here left the session
@@ -466,7 +474,7 @@ export default {
 }
 
 .analyze-ring--active {
-    transform: scale(var(--analyze-scale));
+    transform: scale(var(--analyze-scale, 1));
 }
 
 .analyze-circle:active .analyze-ring {

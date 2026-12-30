@@ -64,6 +64,20 @@ struct AACSegment {
         }
     }
 
+    // Closed segments never change, and reading one means reading all of it.
+    // After hours with the phone locked there are hundreds waiting, and the
+    // page asks again and again while it stores them.
+    private final class Known { let segment: AACSegment; init(_ segment: AACSegment) { self.segment = segment } }
+    private static let known = NSCache<NSString, Known>()
+
+    private static func closed(_ url: URL) -> AACSegment? {
+        let key = url.path as NSString
+        if let known = known.object(forKey: key) { return known.segment }
+        guard let segment = AACSegment(url: url) else { return nil }
+        known.setObject(Known(segment), forKey: key)
+        return segment
+    }
+
     // The closed segments in `folder`, oldest first. A `.part` that nothing is
     // writing was left by an app that died: cut it at its last whole frame and
     // keep it.
@@ -71,7 +85,7 @@ struct AACSegment {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return files.compactMap { file -> AACSegment? in
             if file.lastPathComponent == writing?.lastPathComponent { return nil }
-            if file.pathExtension == "aac" { return AACSegment(url: file) }
+            if file.pathExtension == "aac" { return closed(file) }
             guard file.pathExtension == "part", let found = AACSegment(url: file) else { return nil }
             guard found.packets > 0 else {
                 try? FileManager.default.removeItem(at: file)
@@ -84,7 +98,7 @@ struct AACSegment {
                 try handle.close()
                 try FileManager.default.moveItem(at: file, to: closed)
             } catch { return nil }
-            return AACSegment(url: closed)
+            return Self.closed(closed)
         }.sorted { ($0.track, $0.firstPacket) < ($1.track, $1.firstPacket) }
     }
 }

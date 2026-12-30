@@ -173,6 +173,53 @@ recording, monitoring and the live view link were run the same way. The tap itse
 and the Lock Screen layout need a device. Page logic is covered by
 app/test/iosCapture.test.mjs.
 
+### Stability on the iPhone comes first (iPad is on hold)
+
+The engine writes `Captures/capture-log.txt` on the phone: every opening and
+loss of the microphone, every gap in the hardware's sample count, every time
+iOS stopped the app, and every five minutes the audio heard against the time
+passed, with battery and heat. It holds nothing that was heard. Read it with:
+
+```sh
+xcrun devicectl device copy from --device <UDID> --domain-type appDataContainer \
+  --domain-identifier io.github.petrushy.folkfriend \
+  --source "Library/Application Support/Captures/capture-log.txt" --destination .
+```
+
+- The audio engine's Objective-C exceptions are caught (`FFCatching`). One is
+  raised when the hardware changes format while it is opened, and it ended the app.
+- When the microphone is lost, the app asks iOS for extra time, so a call that is
+  not answered does not suspend it. ⚠️ After a longer call with the phone locked,
+  iOS decides whether the app may record again before it is opened.
+- Coming to the front reopens a lost microphone at once.
+- Waiting audio pieces are read once, not once for each piece released: storing
+  three hours of them took 5.8 s of processor time, now 2.0 s.
+
+Detection for the live view and sessions is native Rust. One 10 s window costs
+36 ms on an M-series Mac (features 10, notes 1, search 26), so under 1 % of a
+core at the 5 s step used in the background. Mixing and metering use Accelerate:
+the plain loop cost 2 % of a core in a debug build. Out of sight the analysis
+runs at low priority, on the efficient cores. Battery use is not yet measured.
+
+First real evening (iPhone 16, 2026-12-30, the build before the log): 4 h 36 min,
+6420 windows, 3.5 s of the time not heard, including 24 min locked. The app
+restarted twice, for an unknown reason; no crash report. Two faults, both fixed:
+
+- Sync broke and made a stored session look unsaved. See "A broken Firestore
+  client is replaced" in CLAUDE.md.
+- The page rewrote all window matches every minute, the likely main part of the
+  1 GB iOS reported written in 4.9 h. They are now saved every 10 min and after
+  an edit. ⚠️ All stored sessions are still rewritten at each checkpoint; look
+  for a new disk-write report after the next long session.
+
+From the web app's PR 170 this app gets the quieter Search page, cheaper sync,
+fewer saves and the second-window rule for a new tune. Its AudioWorklet and
+lost-sound check are for the browser's microphone, which is not used here.
+
+To check on the phone, then read the log: 1. a recorded session, locked for an
+hour; 2. a call declined and a call answered while locked; 3. the live view and
+the recording afterwards; 4. playing a recording while capturing.
+
 Not checked on a device: the microphone through this engine, screen lock,
 calls and other interruptions, Bluetooth routes, playing a recording while
 capturing, long sessions, low storage, battery, and iPad.

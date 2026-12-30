@@ -1149,9 +1149,77 @@ changing shared code:
 - **A native audio file is released only after its IndexedDB write succeeded.**
 - Tracks from the engine are `audio/aac`, `wholeFile: true` and `live: true`:
   playable piece by piece like an imported AAC, exported like a live session.
+- **The window matches are saved apart there** (`openLiveMatches`, every 10 min
+  and after an edit; `_matchesDue`), not with the session's state every minute:
+  they reach several MB, and iOS reported 1 GB written in 4.9 h. Whatever is
+  newer is read back from the engine's journal.
 - The install page is hidden there (`installPrompt.js`, `native`).
 - Google and Dropbox sign in through the system's login page
   (`services/iosLogin.js`), never a popup.
+
+### A broken Firestore client is replaced, and cannot fail a save (December 2026)
+
+From an iPhone session: "This session could not be saved: FIRESTORE INTERNAL
+ASSERTION FAILED (ID: b815)". The session WAS stored on the phone. iOS had
+broken Firestore's own IndexedDB; after that the SDK's client throws from every
+call, synchronously, until it is replaced. The throw went through
+`_syncPush` into the session's save, which also stopped it from being closed.
+
+- **Every SDK call in `sync.js` goes through `attempt()`**, which only ever
+  rejects. A new call must too.
+- **`renewIfBroken()` starts a new client** (`firebase.js` `renewFirestore`) over
+  the same offline database, reattaches every listener (`listen()`), compares in
+  full again and re-sends what was refused. Only while visible, at most every
+  30 s, and without a snackbar.
+- A broken client's listeners only go quiet, so the 30 s check probes it.
+
+Checked against the real SDK in Chrome with IndexedDB made to fail with the same
+message: the same error, then a working client with the queued writes. ⚠️ Not yet
+seen recovering on an iPhone.
+
+### Sound is collected on the audio thread, and lost sound is measured (December 2026)
+
+Reported from a session: an iPad 10.5 jumped between unplayed tunes all evening
+while a newer iPad beside it worked. `js/captureHealth.mjs` is the pure half.
+
+- **Cause (inferred, not measured on that iPad):** the `ScriptProcessorNode`
+  handler runs on the MAIN thread. When that is busy, sound is dropped, or
+  handed over with old contents (the node owns two buffers), and the pieces
+  were searched as if continuous. Simulated on the clean clips: 10 % lost costs
+  nothing; 60 % lost accepts a wrong tune in 55–73 % of windows; a page busy for
+  500 ms at a time, free for 170, gives 3 % right and 61 % wrong. Desktop Chrome
+  queues the buffers and loses nothing, so it cannot reproduce this.
+- **`micService` uses an AudioWorklet**, whose messages queue instead. The
+  module is inlined and loaded from a blob (a missing file would be answered
+  with index.html). It falls back to `ScriptProcessorNode` if it will not load
+  in 3 s, or opened and never delivered anything.
+- **Loss is chunks against the clock**, stamped on the collecting thread, with
+  repeated contents counted as missing. Time in the background or with the
+  microphone closed is not loss (`afterBreak`).
+- **Above `MAX_AUDIO_LOSS` (0.3) a window is not searched** and
+  `MicSilenceNotice` says so. It is not reported as break evidence either.
+  ⚠️ 0.3 is from clean clips, not a room.
+- **What kept the main thread busy** (measured in Chrome slowed 6x, and worse
+  with a session open, as reported). The Search page set its pulsing circle
+  through `data` on every animation frame, re-rendering the page 60 times a
+  second while anything listened, under the live view too: 98 % busy, 8 % now
+  (`searchPulse.test.mjs`). Its hidden loading bar also animated for ever.
+  **Never drive an animation through reactive data.**
+- **A session save no longer touches every session twice.** Our own write
+  echoed back is not merged, and after the first server snapshot only sessions
+  the server changed are compared (`subscribeCollection`); comparing 100 took
+  1.1-1.3 s. Saves caused by a change of tune are 15 s apart
+  (`MIN_TUNE_SAVE_GAP_MS`), since a jumping list saved at every jump.
+- **Settings → Audio → Last live listening**: how sound was collected, sound
+  lost, checks skipped and analysis time. Kept in `localStorage.captureStats`,
+  local only.
+- **A new tune needs a second agreeing window at ANY speed**
+  (`MIN_CONFIRM_SPAN_SECONDS`). `confirmSpanSeconds` was 0 at the configured
+  step, so on a slow device one weak match changed the tune. 12 synthetic hard
+  sessions at a 5 s step: unplayed tune shown 6.0 → 0.9 %, right 84.9 → 84.7 %,
+  median to show 7.0 → 8.2 s.
+
+Tests: `captureHealth.test.mjs`, cases in `mic`, `liveSessions`, `liveCadence`.
 
 ### Imported recordings are stored as MP3 (December 2026)
 
@@ -1933,8 +2001,8 @@ both in `js/liveCadence.mjs` (pure) and wired in `liveAnalysis._runLoop`:
   `CONFIRM_RELEASE_SCORE` (0.6; it was 0.7, briefly 0.55 — see "Measured on
   a real session" below).
   `confirmSpanSeconds(configured, actual)` (`liveCadence.mjs`) is the
-  configured step minus the measured one: **0 on a slow device, so it behaves
-  exactly as before**, 3 s at a 2 s step. `_liveStepSeconds` is null until the
+  configured step minus the measured one, and at least 1 s (it was 0 on a slow
+  device until December 2026), 3 s at a 2 s step. `_liveStepSeconds` is null until the
   first analysis has been timed, i.e. nothing is held back before then. Not
   applied when `final`.
 

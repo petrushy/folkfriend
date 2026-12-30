@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, initializeAuth, indexedDBLocalPersistence } from 'firebase/auth';
-import { getFirestore, enableMultiTabIndexedDbPersistence } from 'firebase/firestore';
+import { getFirestore, terminate, enableMultiTabIndexedDbPersistence } from 'firebase/firestore';
 
 // This **IS** okay to be public !!!
 const firebaseConfig = {
@@ -33,7 +33,8 @@ export const firebaseAuth = process.env.VUE_APP_IOS === 'true'
 // persistence has to be enabled before anything else touches Firestore, and
 // exporting it keeps a second getFirestore() call from creating a parallel
 // view of the same data.
-export const firestore = getFirestore(firebaseApp);
+// `let`: renewFirestore() replaces it, and importers see the new one.
+export let firestore = getFirestore(firebaseApp);
 
 // Sightings and live sessions are synced as one document per record, so a
 // device that re-downloaded every one of them on each launch would spend real
@@ -45,8 +46,21 @@ export const firestore = getFirestore(firebaseApp);
 // working exactly as it did before, in memory. Sync correctness must not
 // depend on it, and does not: the app's own IndexedDB is the source of truth
 // for everything it displays, and Firestore is only the transport.
-enableMultiTabIndexedDbPersistence(firestore).catch(e => {
-    console.warn('[folkfriend sync] offline cache unavailable, using memory:', e && e.code, e);
-});
+function keepOffline() {
+    enableMultiTabIndexedDbPersistence(firestore).catch(e => {
+        console.warn('[folkfriend sync] offline cache unavailable, using memory:', e && e.code, e);
+    });
+}
+keepOffline();
+
+// One unexpected error from its local database, which iOS causes when it
+// suspends the app, and the SDK's client refuses every call for good. A new
+// client over the same database carries on, with the writes still queued there.
+export function renewFirestore() {
+    // Gives the old one up before its shutdown fails, as it will.
+    try { terminate(firestore).catch(() => {}); } catch (e) { /* it was broken */ }
+    firestore = getFirestore(firebaseApp);
+    keepOffline();
+}
 
 export default firebaseApp;

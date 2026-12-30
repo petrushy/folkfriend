@@ -1,6 +1,6 @@
 <template>
     <v-alert
-        v-if="silentInput"
+        v-if="message"
         type="warning"
         dense
         text
@@ -12,24 +12,33 @@
 </template>
 
 <script>
-// Says that the open microphone is delivering nothing, and which one it is.
-// micService decides when (see silentInput there); this only shows it.
+// Says that the open microphone is delivering nothing, and which one it is, or
+// that too much of its sound is lost to recognise tunes. micService decides
+// when (silentInput, soundLost); this only shows it.
 import micService from '@/services/mic.js';
 import eventBus from '@/eventBus.js';
 import { silentInputMessage } from '@/js/micInput.mjs';
 
 export default {
     name: 'MicSilenceNotice',
-    data: () => ({ silentInput: micService.silentInput }),
+    data: () => ({ silentInput: micService.silentInput, soundLost: micService.soundLost }),
     computed: {
-        message() { return silentInputMessage(this.silentInput); },
+        message() {
+            if (this.silentInput) return silentInputMessage(this.silentInput);
+            if (!this.soundLost) return '';
+            return 'This device is too busy to hear everything: sound is being lost, ' +
+                'so tunes are not looked up right now. Recording off and other apps closed can help.';
+        },
     },
     created() {
         this._onSilence = value => { this.silentInput = value; };
+        this._onSoundLost = value => { this.soundLost = value; };
         eventBus.$on('micSilence', this._onSilence);
+        eventBus.$on('micSoundLost', this._onSoundLost);
     },
     beforeDestroy() {
         eventBus.$off('micSilence', this._onSilence);
+        eventBus.$off('micSoundLost', this._onSoundLost);
     },
 };
 </script>

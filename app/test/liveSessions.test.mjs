@@ -204,6 +204,8 @@ export default {
     async stopContinuous() {},
     async ensureMicHealthy() { return __healthy; },
     getContinuousAudio() { return __pcm; },
+    checkSoundLost() { return !!globalThis.__soundLost; },
+    noteAnalysisTime() {},
 };`;
 // Controllable: a test can hold a transcription open across a Pause, which is
 // the window in which a stale loop does its damage.
@@ -1133,6 +1135,48 @@ async function run() {
         await service.stop();
         assert.equal(service.detections.length, 1,
             'the contour bar is only for partial windows — a full one is unchanged');
+    });
+
+    await test('a window with too much sound missing is not searched, nor judged a break', async () => {
+        const { service, mic, backend } = await loadService();
+        mic.__setPcm(44100);
+        backend.__respondWith(TUNE_RESULT('a'.repeat(12)));
+        let judged = 0;
+        service._reportAnalysedWindow = () => { judged++; };
+        globalThis.__soundLost = true;
+        try {
+            await service.start(1, 0.05);
+            await new Promise(r => setTimeout(r, 1300));
+            assert.deepEqual([backend.__calls.length, judged, service.detections.length], [0, 0, 0]);
+            globalThis.__soundLost = false;
+            for (let i = 0; i < 200 && !service.detections.length; i++) await new Promise(r => setTimeout(r, 10));
+            assert.equal(service.detections.length, 1, 'and it carries on once the sound is complete');
+        } finally {
+            globalThis.__soundLost = false;
+            await service.stop();
+        }
+    });
+
+    await test('a list that keeps jumping does not save at every jump', async () => {
+        const { service, mic, backend } = await loadService();
+        mic.__setPcm(44100);
+        backend.__respondWith(TUNE_RESULT('a'.repeat(12)));
+        const asked = [];
+        service._maybeSaveSessionSnapshot = () => { asked.push(service.detections.length); return Promise.resolve(); };
+        await service.start(1, 0.05);
+        try {
+            service._lastCheckpointAt = Date.now();
+            for (let i = 0; i < 200 && !service.detections.length; i++) await new Promise(r => setTimeout(r, 10));
+            await new Promise(r => setTimeout(r, 200));
+            assert.equal(service.detections.length, 1);
+            assert.equal(asked.length, 0, 'just saved: wait');
+            assert.ok(service._checkpointTimer, 'but the checkpoint still holds it');
+            service._lastCheckpointAt = Date.now() - 16_000;
+            for (let i = 0; i < 200 && !asked.length; i++) await new Promise(r => setTimeout(r, 10));
+            assert.ok(asked.length > 0);
+        } finally {
+            await service.stop();
+        }
     });
 
     await test('offline Follow gets a contour without a query or break judgement', async () => {
