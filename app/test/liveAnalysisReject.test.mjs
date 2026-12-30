@@ -164,23 +164,6 @@ await mkdir(tmpDir, { recursive: true });
 
 console.log('\nshort detections leaving the live tune list');
 
-await test('rejecting an early live title clears the held session match too', async () => {
-    const { service } = await loadService();
-    service.isRunning = true;
-    service.isListening = true;
-    service._liveStepSeconds = 2;
-    play(service, 1, 0, 4);
-    play(service, 2, 20, 1, 0.51);
-    service._liveMatches.at(-1).releaseLiveTitle = true;
-    service._reclusterLive();
-    assert.deepEqual(service.liveDetections.map(d => d.tuneId), [1, 2]);
-    assert.deepEqual(service.detections.map(d => d.tuneId), [1]);
-    service.rejectTune(2);
-    assert.deepEqual(service.liveDetections.map(d => d.tuneId), [1]);
-    assert.equal(service._windowMatches.some(m => m.tuneId === 2), false);
-    assert.equal(service._heardTuneId, 1);
-});
-
 await test('a one-window blip drops off once the next tune starts', async () => {
     const { service } = await loadService();
 

@@ -22,6 +22,7 @@
 //   live     — those windows replayed through the live loop's own decision
 //              code (bias, normalise, buildLiveDetections with the fast
 //              device's confirmation), i.e. what the screen would have shown.
+import { sessionStartAccuracy } from './sessionStartAccuracy.mjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -152,7 +153,12 @@ for (let s = 1; s <= end; s++) {
         const prev = biasScreen ? (detections.length ? detections[detections.length - 1].tuneId : null) : heardTuneId;
         const n = normaliseQueryResults(biasResultsTowardPrevious(results, prev, options.previousTuneBiasDelta), options);
         if (!n) continue;
-        matches.push({ startSeconds: w.t, audioSeconds: null, ...n, releaseLiveTitle: canReleaseLiveTitle(results, n.tuneId, w.contour?.length) });
+        // Continuous file replay has one clock. Stamp the window end just
+        // as a recorder would, so the real cluster code computes the seek point.
+        matches.push({
+            startSeconds: w.t, audioSeconds: w.t, ...n,
+            releaseLiveTitle: canReleaseLiveTitle(results, n.tuneId, w.contour?.length),
+        });
         if (holdStrong === null) {
             ({ detections, heardTuneId } = buildLiveDetections(matches, options, { confirmSpanSeconds: confirmSpan }));
         } else {
@@ -206,6 +212,7 @@ const latency = tag => {
     for (let s = Math.ceil(tag.start) + 1; s <= tag.end; s++) if (tag.tuneIds.has(shown.get(s))) return s - tag.start;
     return null;
 };
+const startAccuracy = sessionStartAccuracy(tags, final);
 const finalIds = final.map(d => d.tuneId);
 const detectorLatency = tag => {
     const w = windows.find(x => x.t > tag.start && x.t <= tag.end && x.results && x.results.length && tag.tuneIds.has(String(x.results[0].tune_id)));
@@ -235,7 +242,7 @@ if (asJson) {
     for (const id of shown.values()) if (id !== null) shownIds.set(id, (shownIds.get(id) || 0) + 1);
     console.log(JSON.stringify({
         windows: scored, top1, top5, empty, seconds: total, right, wrong, stale, blank,
-        breakSeconds, breakShownNew,
+        breakSeconds, breakShownNew, startAccuracy,
         latency: median(tags.filter(t => t.tuneIds.size).map(latency).filter(x => x !== null)),
         finalIds, mostShown: [...shownIds.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null,
         rightScores: tags.flatMap(t => perTag.get(t).scores), wrongScores: tags.flatMap(t => perTag.get(t).wrongScores),
@@ -253,6 +260,14 @@ const dl = tags.filter(t => t.tuneIds.size).map(detectorLatency).filter(x => x !
 console.log(`Tunes shown at all: ${found.length}/${lats.length} · median time to show ${median(found)?.toFixed(0)} s (first right search result after ${median(dl)?.toFixed(0)} s)`);
 console.log(`By half: right ${pct(half[0].right, half[0].total)} / ${pct(half[1].right, half[1].total)} · wrong ${pct(half[0].wrong, half[0].total)} / ${pct(half[1].wrong, half[1].total)}`);
 console.log(`Saved list: ${tags.filter(t => t.tuneIds.size && finalIds.some(id => t.tuneIds.has(id))).length}/${lats.length} found, ${finalIds.filter(id => !played.has(id)).length} not tagged (of ${finalIds.length})`);
+
+// Keep misses in the denominator of the tolerance rates.
+for (const [label, stats] of [['Playback anchor', startAccuracy.playback], ['First matching window end', startAccuracy.firstMatch]]) {
+    const secondsText = x => x === null ? '—' : x.toFixed(2) + ' s';
+    console.log(`${label} vs onset: ${stats.matched}/${startAccuracy.total} matched · ${stats.early} early / ${stats.late} late` +
+        ` · absolute error median ${secondsText(stats.medianAbsolute)}, p90 ${secondsText(stats.p90Absolute)}` +
+        ` · within 2 s ${pct(stats.within2, startAccuracy.total)}, within 5 s ${pct(stats.within5, startAccuracy.total)}`);
+}
 
 // --review: for checking the TAGS rather than the app. For each tag, what the
 // search put first most often over the windows wholly inside it, and how

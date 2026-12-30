@@ -68,7 +68,7 @@ export const STRONG_SINGLE_DETECTION_SCORE = 0.7;
 // windows as well changed nothing. Re-measure on every new tagged session.
 export const CONFIRM_RELEASE_SCORE = 0.6;
 
-// Only the live overlay may release a weaker match early. Compare the raw
+// The live view and ongoing session share this early release. Compare the raw
 // distinct-tune ranking, before rejection or bias can remove a close rival
 // or promote the runner-up. Contour units encode duration, not note count.
 export function canReleaseLiveTitle(results, acceptedId, contourLength) {
