@@ -1683,10 +1683,15 @@ encoder worker. Dependency: `@breezystack/lamejs` (the ESM fork; plain
   up to 40 min; beyond that it is an error naming the part, and the separate
   parts open as the way out. A decoder that pads a window back to the track
   origin is detected by length and trimmed.
-- **Mono, with a dead channel dropped rather than averaged** — so iOS's
-  one-sided recordings export at full level (the per-part files still do not).
-  Stereo recordings are exported mono too.
-- Bitrate follows the recording, 64–128 kbps (`mp3KbpsFor`). ~80× realtime
+- **Stereo if a track in it says it was recorded in stereo** (`exportChannels`,
+  December 2026), else mono. Mono drops a dead channel rather than averaging
+  it, so one-sided recordings export at full level (the per-part files still
+  do not); stereo puts a mono or one-sided track on both sides. A track that
+  does not record its channel count counts as mono.
+- **WebKit drops the first 44 ms of every AAC clip it decodes**, a skip at each
+  window join. The iOS app's own tracks are decoded from 1 s earlier and
+  trimmed from the end (`LEAD_SECONDS`).
+- Bitrate follows the recording, 64–128 kbps, stereo 128–192 (`mp3KbpsFor`). ~80× realtime
   in node; expect minutes for a long evening on a phone, with progress and
   Cancel. The result always lands on the existing "ready" card: no gesture
   survives that long and `share()` needs one. lamejs is only in lazy chunks,

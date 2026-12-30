@@ -30,7 +30,9 @@
 //    If a browser refuses to decode a mid-track window, the part is decoded
 //    whole instead, but only when that is small enough to be safe.
 //
-// 3. The output is MONO, mixed per window: a channel that is exactly dead is
+// 3. The output is STEREO if any track in it was recorded in stereo, and mono
+//    otherwise. In stereo a mono track, or one with a dead channel, is put on
+//    both sides. Mono is mixed per window: a channel that is exactly dead is
 //    dropped rather than averaged in. iOS writes mono audio into two-channel
 //    AAC with a silent right channel, and averaging that would export the
 //    session at half level — the same one-sided recording the player corrects,
@@ -44,6 +46,11 @@ export const FALLBACK_MAX_PART_SECONDS = 40 * 60;
 // Either side of a join between parts. Long enough to take the click out of a
 // hard cut, short enough not to be heard as a fade.
 export const JOIN_FADE_SECONDS = 0.03;
+// WebKit drops the first 44 ms of any AAC it decodes: a skip at every window
+// inside a part. What the iOS app records can be cut from anywhere and has
+// exact lengths, so those windows are decoded from this much earlier and only
+// their own length is kept, counted from the end.
+export const LEAD_SECONDS = 1;
 // Same order of magnitude as the player's SILENT_CHANNEL_RMS: a channel
 // carrying real audio sits far above it; a dead one is exact zeroes.
 const SILENT_CHANNEL_RMS = 1e-5;
@@ -51,14 +58,26 @@ const SILENT_CHANNEL_RMS = 1e-5;
 const JOIN_TOLERANCE_SECONDS = 0.25;
 
 const MP3_BITRATES = [64, 80, 96, 112, 128];
+const MP3_STEREO_BITRATES = [128, 160, 192];
 
 // The MP3 bitrate for a recording made at `bitsPerSecond`. Never above 128,
 // which is transparent for mono speech-and-fiddle audio, and never below the
-// recording's own rate, which would throw away what was kept.
-export function mp3KbpsFor(bitsPerSecond) {
+// recording's own rate, which would throw away what was kept. Stereo is one
+// step above it, up to 192: MP3 needs more than the AAC it is made from.
+export function mp3KbpsFor(bitsPerSecond, channels = 1) {
     const kbps = Number(bitsPerSecond) / 1000;
+    if (channels > 1) return MP3_STEREO_BITRATES.find(rate => rate > kbps) || (kbps > 0 ? 192 : 160);
     if (!Number.isFinite(kbps) || kbps <= 0) return 96;
     return MP3_BITRATES.find(rate => rate >= kbps) || MP3_BITRATES[MP3_BITRATES.length - 1];
+}
+
+// How many channels the file needs. Only a track that says it is stereo makes
+// it so: older recordings do not know, and those are one-sided more often than
+// stereo.
+export function exportChannels(manifest, parts) {
+    const used = new Set(parts.map(p => p.trackIndex));
+    return ((manifest && manifest.tracks) || [])
+        .some(t => used.has(t.index) && (t.channels || manifest.channels) >= 2) ? 2 : 1;
 }
 
 // Whether a manifest has anything this export can make one file of. An
@@ -125,6 +144,14 @@ export function mixToMono(channels) {
     return out;
 }
 
+// Left and right from a decoded buffer's channels, both copies. What is on one
+// channel only goes to both.
+export function toStereo(channels) {
+    const live = channels.slice(0, 2).filter(c => rms(c) > SILENT_CHANNEL_RMS);
+    const [left, right] = live.length === 2 ? live : [live[0] || channels[0], live[0] || channels[0]];
+    return [Float32Array.from(left), Float32Array.from(right)];
+}
+
 // Seconds to drop from the front of a decoded window. A decoder is free to
 // honour the container's timestamps and pad a mid-track window with silence
 // back to the track's origin; when the decoded length says it did, that
@@ -167,10 +194,11 @@ export class ExportCancelled extends Error {
 // Runs the export. Injected:
 //   buildClip(from, to)  -> { blob } for that stretch of one track (complete)
 //   decode(blob)         -> an AudioBuffer-like { sampleRate, numberOfChannels, getChannelData }
-//   encoder              -> { encode(Float32Array mono), finish() -> result }, both may be async
+//   channels             -> exportChannels(), and what the encoder was made for
+//   encoder              -> { encode(left[, right]), finish() -> result }, both may be async
 // Resolves { result, seconds, parts } where `result` is whatever finish() gave.
 export async function exportSession({
-    manifest, parts, buildClip, decode, encoder,
+    manifest, parts, buildClip, decode, encoder, channels = 1,
     onProgress = null, isCancelled = () => false,
     maxWindowSeconds = EXPORT_WINDOW_SECONDS,
     fallbackMaxPartSeconds = FALLBACK_MAX_PART_SECONDS,
@@ -190,10 +218,11 @@ export async function exportSession({
     const emit = async (samples, rate, { first, last }) => {
         if (sampleRate === null) sampleRate = rate;
         else if (rate !== sampleRate) throw new Error(`decoded audio changed sample rate (${sampleRate} → ${rate} Hz)`);
-        applyFades(samples, rate, { fadeIn: first, fadeOut: last });
-        samplesOut += samples.length;
-        await encoder.encode(samples);
+        for (const side of samples) applyFades(side, rate, { fadeIn: first, fadeOut: last });
+        samplesOut += samples[0].length;
+        await encoder.encode(...samples);
     };
+    const mix = buffer => (channels > 1 ? toStereo(channelsOf(buffer)) : [mixToMono(channelsOf(buffer))]);
 
     for (let p = 0; p < plan.length; p++) {
         const part = plan[p];
@@ -204,10 +233,11 @@ export async function exportSession({
             check();
             const window = part.windows[w];
             const span = window.toSeconds - window.fromSeconds;
+            const lead = w > 0 && track.live ? LEAD_SECONDS : 0;
             let buffer = null;
             let failure = null;
             try {
-                const clip = await buildClip(window.fromSeconds, window.toSeconds);
+                const clip = await buildClip(window.fromSeconds - lead, window.toSeconds);
                 if (!clip || !clip.blob) throw new Error('that part of the recording is missing');
                 check();
                 buffer = await decode(clip.blob);
@@ -234,18 +264,19 @@ export async function exportSession({
                 }
                 check();
                 const fraction = partSeconds > 0 ? (window.fromSeconds - part.startSeconds) / partSeconds : 0;
-                const mono = mixToMono(channelsOf(whole));
-                const from = Math.min(mono.length, Math.round(fraction * mono.length));
-                await emit(mono.slice(from), whole.sampleRate, { first: joinBefore && w === 0, last: joinAfter });
+                const samples = mix(whole);
+                const from = Math.min(samples[0].length, Math.round(fraction * samples[0].length));
+                await emit(samples.map(side => side.slice(from)), whole.sampleRate, { first: joinBefore && w === 0, last: joinAfter });
                 doneSeconds += part.windows.slice(w).reduce((n, x) => n + (x.toSeconds - x.fromSeconds), 0);
                 report();
                 break;
             }
-            let mono = mixToMono(channelsOf(buffer));
-            const decodedSeconds = mono.length / buffer.sampleRate;
-            const pad = leadingPaddingSeconds(decodedSeconds, window, track.startSeconds);
-            if (pad > 0) mono = mono.slice(Math.round(pad * buffer.sampleRate));
-            await emit(mono, buffer.sampleRate, {
+            let samples = mix(buffer);
+            const decodedSeconds = samples[0].length / buffer.sampleRate;
+            const pad = lead ? Math.max(0, decodedSeconds - span)
+                : leadingPaddingSeconds(decodedSeconds, window, track.startSeconds);
+            if (pad > 0) samples = samples.map(side => side.slice(Math.round(pad * buffer.sampleRate)));
+            await emit(samples, buffer.sampleRate, {
                 first: joinBefore && w === 0,
                 last: joinAfter && w === part.windows.length - 1,
             });

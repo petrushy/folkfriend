@@ -15,7 +15,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const src = path.join(here, '..', 'src', 'js');
 const {
     exportPlan, exportSession, mixToMono, leadingPaddingSeconds, mp3KbpsFor,
-    canExportWholeSession, applyFades, ExportCancelled, JOIN_FADE_SECONDS,
+    canExportWholeSession, exportChannels, toStereo, applyFades, ExportCancelled, JOIN_FADE_SECONDS,
 } = await import(path.join(src, 'sessionExport.mjs'));
 const { createMp3Encoder, floatToInt16 } = await import(path.join(src, 'mp3Encoder.mjs'));
 const { recordingParts } = await import(path.join(src, 'clipWindow.mjs'));
@@ -296,6 +296,78 @@ await test('the real encoder produces an MP3 as long as the parts put together',
     // 128 kbps for 12 s is ~192 kB.
     assert.ok(Math.abs(bytes.length - 192000) < 8000, `${bytes.length} bytes`);
 });
+
+await test('a decoder that drops the start of what the iOS app recorded leaves no skip inside a part', async () => {
+    const m = manifestOf([[0, 0, 10], [0, 10, 10], [0, 20, 10]],
+        { tracks: [{ index: 0, startSeconds: 0, durationSeconds: 30, wholeFile: true, live: true }] });
+    const encoder = recordingEncoder();
+    await exportSession({
+        manifest: m, parts: recordingParts(m), encoder, maxWindowSeconds: 10,
+        // Whole segments, as the store hands out, and 0.05 s lost at the front.
+        buildClip: async (from, to) => ({ blob: { from: Math.floor(from / 10) * 10 + 0.05, to } }),
+        decode: async ({ from, to }) => {
+            const at = Math.round(from * RATE);
+            const samples = Float32Array.from({ length: to * RATE - at }, (_, i) => (at + i) / (30 * RATE));
+            return { sampleRate: RATE, numberOfChannels: 1, getChannelData: () => samples };
+        },
+    });
+    const [first, second, third] = encoder.chunks;
+    assert.ok(Math.abs(second[0] - 10 / 30) < 1e-6 && Math.abs(third[0] - 20 / 30) < 1e-6);
+    assert.ok(first[first.length - 1] < second[0]);
+    assert.equal(second.length, 10 * RATE);
+});
+
+const stereoTracks = [{ index: 0, startSeconds: 0, durationSeconds: 10, channels: 2 },
+    { index: 1, startSeconds: 50, durationSeconds: 10, channels: 1 }];
+
+await test('the file is stereo only when an exported track says it was recorded so', () => {
+    const at = tracks => { const m = manifestOf([[0, 0, 10], [1, 50, 10]], { tracks }); return exportChannels(m, recordingParts(m)); };
+    assert.equal(at(stereoTracks), 2);
+    assert.equal(at(null), 1, 'an older recording does not know');
+    assert.equal(at([{ ...stereoTracks[0], channels: 1 }, stereoTracks[1]]), 1);
+    assert.equal(mp3KbpsFor(128000, 2), 160);
+    assert.equal(mp3KbpsFor(64000, 2), 128);
+    assert.equal(mp3KbpsFor(320000, 2), 192);
+    assert.equal(mp3KbpsFor(undefined, 2), 160);
+});
+
+await test('what is on one channel only goes to both sides, at full level', () => {
+    const tone = sine(100), dead = new Float32Array(100);
+    for (const channels of [[tone], [tone, dead], [dead, tone]]) {
+        const [left, right] = toStereo(channels);
+        assert.deepEqual(Array.from(left), Array.from(tone));
+        assert.deepEqual(Array.from(right), Array.from(tone));
+        assert.notEqual(left.buffer, right.buffer, 'each can be transferred');
+    }
+    assert.equal(toStereo([dead, dead])[1].length, 100);
+});
+
+for (const failMidTrack of [false, true]) {
+    await test(`stereo keeps left and right apart, with a mono track on both${failMidTrack ? ', also when a part is decoded whole' : ''}`, async () => {
+        const m = manifestOf([[0, 0, 5], [0, 5, 5], [1, 50, 10]], { tracks: stereoTracks });
+        const out = [[], []];
+        const { seconds } = await exportSession({
+            manifest: m, parts: recordingParts(m), channels: 2, maxWindowSeconds: 5,
+            buildClip: async (from, to) => ({ blob: { from, to } }),
+            decode: async ({ from, to }) => {
+                if (failMidTrack && from === 5) throw new Error('refused');
+                const n = (to - from) * RATE;
+                return { sampleRate: RATE, numberOfChannels: from < 50 ? 2 : 1,
+                    getChannelData: i => new Float32Array(n).fill(from < 50 ? [0.5, -0.25][i] : 0.75) };
+            },
+            encoder: { encode(...sides) { sides.forEach((s, i) => out[i].push(s)); }, finish: () => 'done' },
+        });
+        assert.equal(seconds, 20);
+        const [left, right] = out.map(chunks => chunks.flatMap(c => Array.from(c)));
+        assert.equal(left.length, 20 * RATE);
+        assert.equal(right.length, 20 * RATE);
+        for (const [at, l, r] of [[2, 0.5, -0.25], [7, 0.5, -0.25], [15, 0.75, 0.75]]) {
+            assert.deepEqual([left[at * RATE], right[at * RATE]], [l, r], `${at} s`);
+        }
+        assert.equal(left[10 * RATE], 0, 'faded at the join');
+        assert.equal(Math.abs(right[10 * RATE]), 0);
+    });
+}
 
 await test('float to 16-bit clamps rather than wrapping', () => {
     assert.deepEqual(Array.from(floatToInt16(Float32Array.of(2, -2, 0, 1, -1))), [32767, -32768, 0, 32767, -32768]);

@@ -192,7 +192,8 @@ automatic gain and stereo. In the September 2026 iPhone export documented in
 CLAUDE.md, 2 h 42 min of two-channel AAC had left RMS −26 dB and right −123 dB.
 [WebKit issue 210231](https://bugs.webkit.org/show_bug.cgi?id=210231) describes
 the mono capture limitation. Playback repair cannot restore spatial information.
-The current re-encoding path in app/src/js/sessionExport.mjs also mixes to mono.
+The whole-session MP3 (app/src/js/sessionExport.mjs) keeps stereo for tracks
+recorded in stereo.
 
 Compare the same passage on each device in Safari, native stereo and
 [measurement mode](https://developer.apple.com/documentation/avfaudio/avaudiosession/mode-swift.struct/measurement).
