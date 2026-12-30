@@ -6,7 +6,9 @@ import UIKit
 final class StereoTestController: UIViewController, AVAudioRecorderDelegate {
     private let session = AVAudioSession.sharedInstance()
     private var live: LiveCapture?
-    private var activity: RecordingActivityUpdates?
+    private var activityBox: AnyObject?
+    @available(iOS 16.2, *)
+    private var activity: RecordingActivity? { activityBox as? RecordingActivity }
     private var detector: NativeDetector?
     private var recorder: AVAudioRecorder?
     private var recording: URL?
@@ -64,9 +66,9 @@ final class StereoTestController: UIViewController, AVAudioRecorderDelegate {
     #if targetEnvironment(simulator)
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        guard ProcessInfo.processInfo.arguments.contains("--activity-test"), activity == nil,
+        guard ProcessInfo.processInfo.arguments.contains("--activity-test"), activityBox == nil,
               #available(iOS 16.2, *), let preview = RecordingActivity() else { return }
-        activity = preview
+        activityBox = preview
         preview.update(title: "The Golden Keyboard")
         status.text = "The Golden Keyboard"
         record.setTitle("End preview", for: .normal)
@@ -111,7 +113,7 @@ final class StereoTestController: UIViewController, AVAudioRecorderDelegate {
     @objc private func toggle() {
         #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--activity-test") {
-            activity?.end()
+            if #available(iOS 16.2, *) { activity?.end() }
             status.text = "Preview ended"
             record.isEnabled = false
             return
@@ -173,12 +175,12 @@ final class StereoTestController: UIViewController, AVAudioRecorderDelegate {
             let capture = try LiveCapture(detector: detector, onResult: { [weak self] seconds, title in
                 guard let self, self.live != nil else { return }
                 self.status.text = "\(seconds) s · \(title ?? "Listening")"
-                self.activity?.update(title: title)
+                if #available(iOS 16.2, *) { self.activity?.update(title: title) }
             }, onFailure: { [weak self] _ in self?.stopLive() })
             try capture.start()
             live = capture
             if #available(iOS 16.2, *) {
-                activity = RecordingActivity()
+                activityBox = RecordingActivity()
             }
             share.isEnabled = false
             record.setTitle("Stop", for: .normal)
@@ -212,8 +214,8 @@ final class StereoTestController: UIViewController, AVAudioRecorderDelegate {
     private func stopLive(reason: String? = nil) {
         guard let capture = live else { return }
         live = nil
-        activity?.end()
-        activity = nil
+        if #available(iOS 16.2, *) { activity?.end() }
+        activityBox = nil
         record.isEnabled = false
         capture.stop(reason: reason) { [weak self] error in
             guard let self else { return }

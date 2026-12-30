@@ -13,8 +13,8 @@ and bundled assets without service worker registration. Local res datasets
 are excluded. The web build still publishes dist to Firebase. Keep
 folkfriend-app-data separate and use separate web and iOS release pipelines.
 
-The regular app currently uses the web audio path. For a standalone native
-test, pass `--stereo-test` as a Debug launch argument in Xcode. Press Record,
+The regular app records and listens natively, see Session Capture below. For a
+standalone native test, pass `--stereo-test` as a Debug launch argument in Xcode. Press Record,
 grant microphone access, lock the phone, then unlock and press Stop. Share
 the temporary CAF before leaving the test. The probe requests built-in
 stereo, 48 kHz and 24-bit linear PCM, checks the active route and reports
@@ -57,7 +57,7 @@ extension and showed the sample title in the app. The actual Lock Screen
 layout, background updates, iPad presentation and hardware behavior still
 need verification.
 The native engine is built by app/ios/build-detector.sh for arm64 devices
-and Apple Silicon simulators. The regular app still uses web audio.
+and Apple Silicon simulators.
 
 The macOS Swift bridge and WebAssembly produced matching contours and top
 three rankings on four overlapping windows of the iPhone CAF, using the
@@ -119,6 +119,47 @@ three benchmark clips, with a history written by the native detector on macOS.
 The import took 6 seconds, listed the three tunes and played each one from its
 own position. A take recorded on a phone has not been imported yet. Stereo
 separation after import, long takes and memory use on a device are untested.
+
+### Session Capture in the regular app
+
+Session Capture and the live view use one native engine
+(app/ios/App/App/SessionCapture.swift) instead of the web view's microphone. The
+Search page's own recording and practice follow still use the web view's
+microphone and the WebAssembly detector. So do imported files and line marking,
+and name search is WebAssembly too. The engine
+records, identifies and updates the Lock Screen by itself, so a session goes on
+while the phone is locked and the page is suspended or gone.
+
+- **The page pulls, events are only a nudge.** Analysed windows are appended to
+  windows.jsonl and closed audio pieces stay in Application Support/Captures
+  until the page has stored them in IndexedDB. Only then are they deleted.
+- **Detection rules stay in JavaScript.** Windows from the engine go through
+  the same bias, clustering and rejection as in the browser. Only the Lock
+  Screen title is decided natively (TuneConfirmer.swift).
+- **The page hands over its loaded index**, all selected datasets and imports
+  included, whenever that changes. The engine works offline from its own copy.
+- **Audio is 48 kHz AAC in ADTS files of 60 s**, encoded in one run, so the
+  pieces join without a gap. The Settings quality is per channel. The bit rate is
+  constant: ADTS has no length, WebKit derives it from the byte rate, and with a
+  varying rate a 40 s piece read as 35 s.
+- **A killed app** loses at most the end of the audio that had not reached the
+  disk. The next launch stores the interrupted piece and, under the existing
+  30 minute rule, resumes the session.
+- Lossless takes remain in the Live recording test only.
+
+`--capture-file <path>` and `--capture-speed <n>` (Debug) feed a file to the
+engine instead of the microphone.
+
+Checked on an iPhone 17 simulator, iOS 27.3, with a file as input: index
+handover, tune list, pause and resume, mute, closing, playback from the tune
+list, and killing the app mid-session, which resumed by itself. The stored audio
+was compared with the source and is continuous across all piece boundaries.
+The Dynamic Island showed the running recording. Page logic is covered by
+app/test/iosCapture.test.mjs.
+
+Not checked on a device: the microphone through this engine, screen lock,
+calls and other interruptions, Bluetooth routes, playing a recording while
+capturing, long sessions, low storage, battery, and iPad.
 
 ## Product requirements
 

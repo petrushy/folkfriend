@@ -2,12 +2,6 @@
 import Capacitor
 import Foundation
 
-final class FolkFriendBridge: CAPBridgeViewController {
-    override func capacitorDidLoad() {
-        bridge?.registerPluginInstance(NativeRecordingPlugin())
-    }
-}
-
 @objc(NativeRecordingPlugin)
 final class NativeRecordingPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "NativeRecordingPlugin"

@@ -321,8 +321,10 @@ class SessionRecorder {
     // Whether this browser can record at all. Null mime means no MediaRecorder;
     // the feature then reports itself unavailable rather than failing later.
     get available() {
-        return pickMimeType() !== null;
+        return this._mimeType() !== null;
     }
+
+    _mimeType() { return this._native ? 'audio/aac' : pickMimeType(); }
 
     get isActive() { return !!this.sessionId; }
 
@@ -332,6 +334,7 @@ class SessionRecorder {
     get audioSeconds() {
         if (!this.sessionId) return null;
         if (!this.isRecording) return this._chunkCursorSeconds;
+        if (this._native) return Math.max(this._chunkCursorSeconds, this._native.audioSeconds || 0);
         // Estimate from delivered chunks, with bounded extrapolation while
         // waiting for the next event. MediaRecorder events do not establish
         // exact encoded duration; playback measures the media separately.
@@ -340,7 +343,7 @@ class SessionRecorder {
     }
 
     get recordingWarning() {
-        if (!this.isRecording) return '';
+        if (!this.isRecording || this._native) return '';
         if (now() - this._lastChunkPerf > 10000) return 'No new audio received for over 10 seconds.';
         if (now() - this._lastSavedPerf > 15000) return 'Audio has not been saved for over 15 seconds.';
         return '';
@@ -413,7 +416,7 @@ class SessionRecorder {
         if (this.sessionId === sessionId) return true;
         await this.end();
 
-        const mimeType = pickMimeType();
+        const mimeType = this._mimeType();
         if (mimeType === null) {
             this.stoppedReason = 'unsupported';
             this.error = 'This browser cannot record audio.';
@@ -535,7 +538,7 @@ class SessionRecorder {
         if (probe.state === 'absent') return this._begin(sessionId, { bitrateKbps });
         const manifest = probe.manifest;
 
-        const mimeType = pickMimeType();
+        const mimeType = this._mimeType();
         if (mimeType === null) return false;
 
         // Clear completion before allowing capture to resume. Keep track startup
@@ -545,7 +548,7 @@ class SessionRecorder {
         // Keep recording in the container the existing tracks are in. A session
         // whose segments were half MP4 and half WebM could not be exported as
         // anything.
-        this.mimeType = manifest.mimeType || mimeType;
+        this.mimeType = this._native ? mimeType : manifest.mimeType || mimeType;
         this._manifestMimeType = manifest.mimeType || null;
         this._manifestBitsPerSecond = manifest.bitsPerSecond || 0;
         this._manifestChannels = manifest.channels || null;
@@ -628,6 +631,7 @@ class SessionRecorder {
             if (!restoredId) return;
             // Finish after a reload may never have opened the microphone.
             // Take the same writer lock before sealing the recovered tail.
+            if (this._native) await this._drainNative(restoredId);
             const sealed = await this._open(restoredId, () =>
                 patchManifest(restoredId, { finalizedAt: Date.now() }), false);
             if (sealed) eventBus.$emit('sessionAudioState', { sessionId: restoredId, recording: false });
@@ -667,6 +671,178 @@ class SessionRecorder {
         await deleteSessionAudio(sessionId);
     }
 
+    // ---- the iOS app's own recorder ----------------------------------------
+    //
+    // There the audio is recorded natively, so that it goes on while the phone
+    // is locked: stereo AAC in one-minute files (ios/App/App/AACSegments.swift),
+    // cut from one continuous encoder. Its frames carry their own headers, so
+    // a track is stored like an imported AAC file (`wholeFile`), which already
+    // plays, exports and backs up piece by piece.
+    //
+    // A native file is deleted only after it is stored here. The native side
+    // also decides which track number and position a new recording gets, since
+    // it alone knows of audio this page has not read yet.
+    useNative(native) {
+        this._native = native;
+        // How long the next recording may run by itself ("record this tune"
+        // with the phone locked). Null for the whole session.
+        this.limitSeconds = null;
+        native.on('segment', () => { if (this.sessionId) this._queueDrain(); });
+        native.on('status', status => this._nativeStatus(status));
+    }
+
+    _ensureNative() {
+        // Asked again while recording only to change how long it may go on:
+        // the rest of the session was wanted after all.
+        if (this.isRecording && this._native.recording && this._limitGiven === this.limitSeconds) {
+            return Promise.resolve(true);
+        }
+        this._transition = this._startNative().finally(() => { this._transition = null; });
+        return this._transition;
+    }
+
+    async _startNative() {
+        const sessionId = this.sessionId;
+        const limit = this.limitSeconds;
+        let recording;
+        try {
+            recording = await this._native.startRecording({
+                trackIndex: this._trackIndex,
+                startSeconds: this._committedSeconds,
+                bitsPerChannel: this.bitsPerSecond,
+                muted: micService.recordingMuted,
+                ...(limit ? { limitSeconds: limit } : {}),
+            });
+        } catch (e) {
+            const message = (e && e.message) || String(e);
+            if (this.sessionId === sessionId) this._fail(e && e.code === 'storage' ? 'storage' : 'encoder', message);
+            return false;
+        }
+        if (!recording || this.sessionId !== sessionId) return false;
+        this._limitGiven = limit;
+        this._trackIndexActive = recording.trackIndex;
+        this._trackIndex = recording.trackIndex + 1;
+        this._chunkCursorSeconds = Math.max(this._chunkCursorSeconds, recording.startSeconds);
+        this._committedSeconds = this._chunkCursorSeconds;
+        this.channels = recording.channels;
+        this.isRecording = true;
+        // Still running from before this page was loaded: what it does is the truth.
+        if (recording.muted !== micService.recordingMuted) this.setMuted(recording.muted);
+        this._recordActualFormat();
+        this._queueDrain();
+        this._emit();
+        return true;
+    }
+
+    async _stopNative() {
+        if (this._transition) await this._transition;
+        const at = this.audioSeconds || 0;
+        this.isRecording = false;
+        const end = await this._native.stopRecording().catch(e => {
+            console.warn('Could not stop the recording:', e && e.message);
+            return null;
+        });
+        this._chunkCursorSeconds = Math.max(this._chunkCursorSeconds, end === null ? at : end);
+        this._committedSeconds = this._chunkCursorSeconds;
+        this._trackIndexActive = -1;
+        this._queueDrain();
+    }
+
+    // The native recorder stopped by itself, perhaps while the page slept.
+    _nativeStatus(status) {
+        const ended = status.recordingEnded;
+        if (!this.isRecording || this._transition || status.recording || !ended ||
+            ended.sessionId !== this.sessionId) return;
+        this._chunkCursorSeconds = Math.max(this._chunkCursorSeconds, ended.endSeconds);
+        this._committedSeconds = this._chunkCursorSeconds;
+        this._queueDrain();
+        if (ended.reason === 'limit') {
+            this.isRecording = false;
+            this._trackIndexActive = -1;
+            this._emit();
+        } else {
+            this._fail(ended.reason, ended.message);
+        }
+    }
+
+    _queueDrain() {
+        const sessionId = this.sessionId;
+        this._writeChain = this._writeChain
+            .then(() => this._drainNative(sessionId))
+            .catch(e => console.warn('Could not store recorded audio yet:', e && e.message));
+        return this._writeChain;
+    }
+
+    // Moves what the native recorder has finished into the app's storage. What
+    // does not fit stays where it is, for the next try.
+    async _drainNative(sessionId) {
+        const waiting = await this._native.segments(sessionId);
+        if (!waiting.length) return;
+        const probe = await probeManifest(sessionId);
+        if (probe.state === 'absent') {
+            await putManifest(sessionId, createManifest({
+                sessionId, mimeType: 'audio/aac', channels: waiting[0].channels,
+            }));
+        } else if (probe.state !== 'ok') {
+            throw new Error('this session\'s recording cannot be read');
+        }
+        for (const segment of waiting) {
+            const manifest = await readManifest(sessionId);
+            const known = [...manifest.segments, ...(manifest.pruned || [])];
+            // Stored already, by a page that died before it could say so.
+            const stored = known.some(s => s.trackIndex === segment.trackIndex &&
+                Math.abs(s.startSeconds - segment.startSeconds) < 0.01);
+            if (!stored) {
+                const headroom = await headroomBytes();
+                if (headroom !== null && headroom < segment.bytes) {
+                    if (this.sessionId === sessionId) this._fail('storage', 'Ran out of free storage — audio recording stopped.');
+                    return;
+                }
+                const bytes = await this._native.readSegment(segment);
+                const own = this.sessionId === sessionId;
+                const next = await appendSegment(sessionId, {
+                    index: known.reduce((n, s) => Math.max(n, s.index + 1), own ? this._segmentIndex : 0),
+                    trackIndex: segment.trackIndex,
+                    startSeconds: segment.startSeconds,
+                    durationSeconds: segment.durationSeconds,
+                    bytes: segment.bytes,
+                    chunks: [{ startSeconds: segment.startSeconds, bytes: segment.bytes }],
+                    blob: new Blob([bytes], { type: 'audio/aac' }),
+                }, {
+                    index: segment.trackIndex,
+                    startSeconds: segment.trackStartSeconds,
+                    durationSeconds: segment.startSeconds + segment.durationSeconds - segment.trackStartSeconds,
+                    init: null,
+                    wholeFile: true,
+                    // Recorded here rather than imported: made of many files,
+                    // and as long as an evening. See js/sessionExport.mjs.
+                    live: true,
+                    mimeType: 'audio/aac',
+                    bitsPerSecond: Math.round(segment.bytes * 8 / segment.durationSeconds),
+                    channels: segment.channels,
+                }, own ? this._rangesPatch() : null);
+                if (own) {
+                    this._segmentIndex = next.segments.reduce((n, s) => Math.max(n, s.index + 1), this._segmentIndex);
+                    this._rangesDirty = false;
+                    this.bytes = next.bytes;
+                }
+            }
+            await this._native.releaseSegment(sessionId, segment.name);
+            if (this.sessionId === sessionId) {
+                this._emit();
+                await this._prune(sessionId, false);
+            }
+        }
+    }
+
+    // Audio left behind for a session that is not open: the app was closed, or
+    // there was no room.
+    async recoverNative(sessionId) {
+        await this._drainNative(sessionId);
+        const probe = await probeManifest(sessionId);
+        if (probe.state === 'ok' && !probe.manifest.finalizedAt) await patchManifest(sessionId, { finalizedAt: Date.now() });
+    }
+
     // ---- track lifecycle ---------------------------------------------------
 
     // Called once per analysis cycle, next to micService.ensureMicHealthy().
@@ -678,6 +854,7 @@ class SessionRecorder {
         if (!this.sessionId || this.stoppedReason) return Promise.resolve(false);
         if (this._encoderStop) return Promise.resolve(false);
         if (this._transition) return this._transition;
+        if (this._native) return this._ensureNative();
 
         const stream = micService.recordingStream;
         if (!stream) return Promise.resolve(false);
@@ -790,11 +967,14 @@ class SessionRecorder {
     _recordActualFormat() {
         const sessionId = this.sessionId;
         if (!sessionId) return;
+        // The iOS recorder is asked for a rate per channel, and reports the whole.
+        const bitsPerSecond = (this._native && this._native.recording && this._native.recording.bitRate) ||
+            this.bitsPerSecond;
         if (this.mimeType === this._manifestMimeType &&
-            this.bitsPerSecond === this._manifestBitsPerSecond &&
+            bitsPerSecond === this._manifestBitsPerSecond &&
             this.channels === this._manifestChannels) return;
         this._manifestMimeType = this.mimeType;
-        this._manifestBitsPerSecond = this.bitsPerSecond;
+        this._manifestBitsPerSecond = bitsPerSecond;
         this._manifestChannels = this.channels;
 
         // Nothing is stored yet, so this track's format IS the session's.
@@ -803,13 +983,14 @@ class SessionRecorder {
         if (this._segmentIndex !== 0) return;
         patchManifest(sessionId, {
             mimeType: this.mimeType,
-            bitsPerSecond: this.bitsPerSecond,
+            bitsPerSecond,
             channels: this.channels,
         }).catch(e => console.warn('Could not record audio format:', e && e.message));
     }
 
     async _stopTrack(encoderError = false) {
         if (this._encoderStop) return this._encoderStop;
+        if (this._native) return this._stopNative();
         const recorder = this._recorder;
         this._recorder = null;
         this.isRecording = false;
@@ -999,6 +1180,10 @@ class SessionRecorder {
         this.error = message;
         this.isRecording = false;
 
+        if (this._native) {
+            this._chunkCursorSeconds = Math.max(this._chunkCursorSeconds, this._native.audioSeconds || 0);
+            this._native.stopRecording().catch(() => {});
+        }
         const recorder = this._recorder;
         this._recorder = null;
         if (recorder) {

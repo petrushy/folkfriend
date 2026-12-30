@@ -1131,6 +1131,22 @@ sessions, not on the clean clips.
 
 ## Recent changes
 
+### iOS app: native Session Capture (December 2026)
+
+Full notes in `docs/ios-plan.md`. In the iOS app the microphone, recording and
+detection belong to a Swift engine that outlives the page. What to know when
+changing shared code:
+
+- `services/iosCapture.js` hands `services/nativeCapture.js` to `mic.js`,
+  `sessionRecorder.js` and `liveAnalysis.js` through `useNative()`. Those three
+  must not import it: their test harnesses rewrite a fixed list of imports.
+- **Never rely on an event from the engine.** The page may be suspended for an
+  hour or restarted. It asks for windows after a cursor and for stored pieces.
+- **A native audio file is released only after its IndexedDB write succeeded.**
+- Tracks from the engine are `audio/aac`, `wholeFile: true` and `live: true`:
+  playable piece by piece like an imported AAC, exported like a live session.
+- The install page is hidden there (`installPrompt.js`, `native`).
+
 ### Imported recordings are stored as MP3 (December 2026)
 
 A piece from the middle of an M4A, WAV, FLAC or Ogg file cannot be decoded, so

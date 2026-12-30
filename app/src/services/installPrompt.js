@@ -9,7 +9,12 @@
 import Vue from 'vue';
 import { detectInstallPlatform, isInstalled } from '@/js/installPlatform.mjs';
 
+// The App Store build: already an app, so nothing about installing applies.
+// Its web view reports neither display-mode nor navigator.standalone.
+const native = process.env.VUE_APP_IOS === 'true';
+
 function readInstalled() {
+    if (native) return true;
     if (typeof window === 'undefined') return false;
     return isInstalled({
         matches: q => window.matchMedia && window.matchMedia(q).matches,
@@ -18,6 +23,7 @@ function readInstalled() {
 }
 
 export const installState = Vue.observable({
+    native,
     installed: readInstalled(),
     // True once the browser has handed us an install prompt we can show.
     canPrompt: false,

@@ -66,7 +66,7 @@ export function mp3KbpsFor(bitsPerSecond) {
 // exactly the memory ceiling note 2 avoids — so it keeps its native export.
 export function canExportWholeSession(manifest, parts) {
     if (!manifest || !parts || !parts.length) return false;
-    return (manifest.tracks || []).some(t => !t.wholeFile);
+    return (manifest.tracks || []).some(t => !t.wholeFile || t.live);
 }
 
 // The decode windows, part by part. `parts` is recordingParts(manifest).
@@ -79,7 +79,8 @@ export function exportPlan(manifest, parts, { maxWindowSeconds = EXPORT_WINDOW_S
     return parts.map(part => {
         const track = tracks.get(part.trackIndex) || {};
         const base = { partIndex: part.index, trackIndex: part.trackIndex };
-        if (track.wholeFile) {
+        // Except one the iOS app recorded: pieces of it are files too.
+        if (track.wholeFile && !track.live) {
             return { ...part, windows: [{ ...base, fromSeconds: part.startSeconds, toSeconds: part.endSeconds }] };
         }
         const mine = segments.filter(s => s.trackIndex === part.trackIndex &&

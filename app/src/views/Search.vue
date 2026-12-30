@@ -346,7 +346,7 @@ export default {
         },
         async analyze() {
             if (!store.isListening()) return;
-            const pcm = micService.getContinuousAudio();
+            const { pcm, sampleRate } = await micService.recentAudio();
             if (pcm.length === 0) {
                 this.snackbar = true;
                 this.snackbarText = 'No audio captured yet';
@@ -363,7 +363,7 @@ export default {
                 }
             };
             eventBus.$on('setSearchState', restoreListening);
-            await ffBackend.analyzeRingBuffer(pcm);
+            await ffBackend.analyzeRingBuffer(pcm, sampleRate);
         },
         nameQuery() {
             if(this.textQuery.length < 2) {

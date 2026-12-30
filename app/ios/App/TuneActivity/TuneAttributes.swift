@@ -5,6 +5,9 @@ import Foundation
 struct TuneAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         let title: String?
+        let recording: Bool
+        // Another app has the microphone.
+        let interrupted: Bool
     }
 
     let started: Date

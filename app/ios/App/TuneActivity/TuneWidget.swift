@@ -11,7 +11,7 @@ struct TuneWidget: Widget {
                     .font(.title2)
                     .foregroundStyle(.cyan)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("FolkFriend · Recording")
+                    Text(context.state.recording ? "FolkFriend · Recording" : "FolkFriend · Session")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     title(context)
@@ -52,6 +52,7 @@ struct TuneWidget: Widget {
 
     private func title(_ context: ActivityViewContext<TuneAttributes>) -> Text {
         if context.isStale { return Text("Update delayed") }
+        if context.state.interrupted { return Text("Microphone unavailable") }
         if let name = context.state.title { return Text(name) }
         return Text("Listening…")
     }

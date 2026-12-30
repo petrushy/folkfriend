@@ -321,7 +321,7 @@ class MicService {
     // Whether the recording branch can actually be silenced independently.
     // False on a browser with no MediaStreamTrack.clone(), where the mute
     // control must not be offered rather than quietly doing nothing.
-    get recordingMuteSupported() { return !!this._recordingStream; }
+    get recordingMuteSupported() { return !!this._native || !!this._recordingStream; }
 
     get recordingMuted() { return this._recordingMuted; }
 
@@ -353,6 +353,9 @@ class MicService {
         if (!this.recordingMuteSupported) return false;
         this._recordingMuted = wanted;
         this._applyRecordingMute();
+        if (this._nativeRunning) {
+            this._native.setMuted(wanted).catch(e => console.error('Could not mute the recording:', e && e.message));
+        }
         return this._recordingMuted;
     }
 
@@ -876,6 +879,7 @@ class MicService {
     // arrived for a second: a frozen capture must not keep showing its last
     // level, which is the one thing this reading exists to reveal.
     get currentLevel() {
+        if (this._nativeRunning) return this._native.level.rms;
         if (!this._lastLevelAt || Date.now() - this._lastLevelAt > 1000) return 0;
         return this._lastChunkRms;
     }
@@ -885,6 +889,7 @@ class MicService {
     // read, returns 0. Designed for a single consumer at a time — concurrent
     // consumers would each see partial readings.
     getRmsLevel() {
+        if (this._nativeRunning) return this._native.level.rms;
         if (this._rmsSampleCount === 0) return 0;
         const rms = Math.sqrt(this._rmsSquaredSum / this._rmsSampleCount);
         this._rmsSquaredSum = 0;
@@ -898,12 +903,14 @@ class MicService {
     // input has run out of headroom. Only the second can say "this is being
     // clipped", and only the first is worth drawing as a level.
     getPeakLevel() {
+        if (this._nativeRunning) return this._native.level.peak;
         const peak = Math.sqrt(this._peakSquared);
         this._peakSquared = 0;
         return peak;
     }
 
     async startRecording() {
+        if (this._nativeRunning) throw new Error('The microphone is in use by a session.');
         if (store.isRecording()) {
             return;
         }
@@ -935,6 +942,7 @@ class MicService {
     }
 
     async startContinuous(durationSecs) {
+        if (this._nativeRunning) return;
         // Serialise against any in-flight startContinuous/stopContinuous so a
         // rapid toggle cannot leave two AudioContexts alive at once.
         if (this._continuousTransition) await this._continuousTransition;
@@ -977,6 +985,40 @@ class MicService {
     // chunk is shared with the ring buffer: read it, never modify it.
     addContinuousTap(tap) { this._continuousTaps.add(tap); return () => this._continuousTaps.delete(tap); }
 
+    // ---- the iOS app's own recorder ----------------------------------------
+    //
+    // There, a native engine owns the microphone for a session or the live
+    // view (services/nativeCapture.js), so that both survive the lock screen.
+    // This service still opens the web view's microphone for everything else,
+    // and never both at once.
+    useNative(native) {
+        this._native = native;
+        native.on('level', ({ silent }) => {
+            if (!silent) this._setSilentInput(null);
+            else if (!this._silentInput) this._setSilentInput(this.appliedAudioSettings || {});
+        });
+        native.on('status', status => {
+            if (!status.running) return this._setSilentInput(null);
+            this.appliedAudioSettings = {
+                label: status.input, channelCount: status.channels, sampleRate: native.sampleRate, native: true,
+            };
+        });
+    }
+
+    get _nativeRunning() { return !!(this._native && this._native.running); }
+
+    // Closes the web view's microphone, whatever has it open.
+    async releaseForNative() {
+        if (this._mode === 'recording') await this._endCapture();
+        else if (this._mode || this._continuousTransition) await this.stopContinuous();
+    }
+
+    // What was just heard, from whichever microphone is open.
+    async recentAudio() {
+        if (this._nativeRunning) return this._native.recentAudio();
+        return { pcm: this.getContinuousAudio(), sampleRate: this.sampleRate };
+    }
+
     getContinuousAudio() {
         const chunks = this._ringBuffer || [];
         const total = chunks.reduce((n, c) => n + c.length, 0);
@@ -990,6 +1032,7 @@ class MicService {
     }
 
     async stopContinuous() {
+        if (this._nativeRunning) return;
         if (this._continuousTransition) {
             // Wait for any in-flight start before tearing down — otherwise we
             // may try to disconnect resources that haven't been wired up yet.

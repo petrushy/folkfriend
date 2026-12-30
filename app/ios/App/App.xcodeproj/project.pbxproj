@@ -22,6 +22,10 @@
 		AA82B6832FE993A70072D4E8 /* StereoTestController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA82B6822FE993A50072D4E8 /* StereoTestController.swift */; };
 		AB12B6832FE993A70072D4E8 /* NativeDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB12B6822FE993A50072D4E8 /* NativeDetector.swift */; };
 		AB22B6832FE993A70072D4E8 /* LiveCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB22B6822FE993A50072D4E8 /* LiveCapture.swift */; };
+		AC5000132FEA10000072D4E8 /* SessionCapturePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC5000232FEA10000072D4E8 /* SessionCapturePlugin.swift */; };
+		AC5000122FEA10000072D4E8 /* SessionCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC5000222FEA10000072D4E8 /* SessionCapture.swift */; };
+		AC5000112FEA10000072D4E8 /* TuneConfirmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC5000212FEA10000072D4E8 /* TuneConfirmer.swift */; };
+		AC5000102FEA10000072D4E8 /* AACSegments.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC5000202FEA10000072D4E8 /* AACSegments.swift */; };
 		AB32B6832FE993A70072D4E8 /* RecordingJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB32B6822FE993A50072D4E8 /* RecordingJournal.swift */; };
 		AB42B6832FE993A70072D4E8 /* NativeRecordingImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB42B6822FE993A50072D4E8 /* NativeRecordingImport.swift */; };
 		AB52B6832FE993A70072D4E8 /* NativeRecordingPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB52B6822FE993A50072D4E8 /* NativeRecordingPlugin.swift */; };
@@ -46,6 +50,10 @@
 		AA82B6822FE993A50072D4E8 /* StereoTestController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoTestController.swift; sourceTree = "<group>"; };
 		AB12B6822FE993A50072D4E8 /* NativeDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDetector.swift; sourceTree = "<group>"; };
 		AB22B6822FE993A50072D4E8 /* LiveCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCapture.swift; sourceTree = "<group>"; };
+		AC5000232FEA10000072D4E8 /* SessionCapturePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionCapturePlugin.swift; sourceTree = "<group>"; };
+		AC5000222FEA10000072D4E8 /* SessionCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionCapture.swift; sourceTree = "<group>"; };
+		AC5000212FEA10000072D4E8 /* TuneConfirmer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneConfirmer.swift; sourceTree = "<group>"; };
+		AC5000202FEA10000072D4E8 /* AACSegments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AACSegments.swift; sourceTree = "<group>"; };
 		AB32B6822FE993A50072D4E8 /* RecordingJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingJournal.swift; sourceTree = "<group>"; };
 		AB42B6822FE993A50072D4E8 /* NativeRecordingImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeRecordingImport.swift; sourceTree = "<group>"; };
 		AB52B6822FE993A50072D4E8 /* NativeRecordingPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeRecordingPlugin.swift; sourceTree = "<group>"; };
@@ -95,6 +103,10 @@
 				AA82B6822FE993A50072D4E8 /* StereoTestController.swift */,
 				AB12B6822FE993A50072D4E8 /* NativeDetector.swift */,
 				AB22B6822FE993A50072D4E8 /* LiveCapture.swift */,
+				AC5000232FEA10000072D4E8 /* SessionCapturePlugin.swift */,
+				AC5000222FEA10000072D4E8 /* SessionCapture.swift */,
+				AC5000212FEA10000072D4E8 /* TuneConfirmer.swift */,
+				AC5000202FEA10000072D4E8 /* AACSegments.swift */,
 				AB32B6822FE993A50072D4E8 /* RecordingJournal.swift */,
 				AB42B6822FE993A50072D4E8 /* NativeRecordingImport.swift */,
 				AB52B6822FE993A50072D4E8 /* NativeRecordingPlugin.swift */,
@@ -202,6 +214,10 @@
 				AA82B6832FE993A70072D4E8 /* StereoTestController.swift in Sources */,
 				AB12B6832FE993A70072D4E8 /* NativeDetector.swift in Sources */,
 				AB22B6832FE993A70072D4E8 /* LiveCapture.swift in Sources */,
+				AC5000132FEA10000072D4E8 /* SessionCapturePlugin.swift in Sources */,
+				AC5000122FEA10000072D4E8 /* SessionCapture.swift in Sources */,
+				AC5000112FEA10000072D4E8 /* TuneConfirmer.swift in Sources */,
+				AC5000102FEA10000072D4E8 /* AACSegments.swift in Sources */,
 				AB32B6832FE993A70072D4E8 /* RecordingJournal.swift in Sources */,
 				AB42B6832FE993A70072D4E8 /* NativeRecordingImport.swift in Sources */,
 				AB52B6832FE993A70072D4E8 /* NativeRecordingPlugin.swift in Sources */,
