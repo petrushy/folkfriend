@@ -56,7 +56,7 @@ export function __fire(name, ...args) {
 export function __reset() { for (const k of Object.keys(__handlers)) delete __handlers[k]; }
 `;
 
-const FAKE_STORE = `export default { state: { indexLoaded: true } };`;
+const FAKE_STORE = `export default { userSettings: { recordSessionAudio: false }, state: { indexLoaded: true } };`;
 
 const FAKE_LIVE = `
 export const __calls = [];
@@ -186,6 +186,18 @@ async function run() {
         const { vm, component } = await loadComponent();
         component.created.call(vm);
         assert.equal(vm.hasSession, false);
+    });
+
+    await test('a restored offline session offers recording from the saved preference', async () => {
+        const { vm, component, bus } = await loadComponent();
+        const store = (await import(path.join(tmpDir, 'fake-store.mjs'))).default;
+        component.created.call(vm);
+        vm.indexLoaded = false;
+        store.userSettings.recordSessionAudio = true;
+        bus.__fire('liveAnalysisRestored');
+        assert.equal(vm.audioRequested, true);
+        assert.equal(vm.audioRecording, false);
+        store.userSettings.recordSessionAudio = false;
     });
 
     await test('an app that is recording the room says so, on every route', async () => {

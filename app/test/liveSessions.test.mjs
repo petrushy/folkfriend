@@ -221,6 +221,7 @@ export let __response = null;
 export function __respondWith(r) { __response = r; }
 export function __reset() { __calls.length = 0; __pending = null; __response = null; }
 export default {
+    async transcribePCMSignal() { return { contour: 'stuvwxyzstuvwxyz' }; },
     async transcribeAndQueryPCMSignal(pcm, sampleRate) {
         __calls.push({ length: pcm.length, sampleRate, at: Date.now() });
         if (__pending) {
@@ -336,7 +337,8 @@ const recorder = {
         } finally { __exit(); }
     },
     async stop() { __calls.push('stop'); recorder.isRecording = false; },
-    async end() {
+    async end(id) {
+        this.finishedId = id;
         __calls.push('end');
         __enter();
         try {
@@ -1133,6 +1135,24 @@ async function run() {
             'the contour bar is only for partial windows — a full one is unchanged');
     });
 
+    await test('offline Follow gets a contour without a query or break judgement', async () => {
+        const { service, store, mic, backend } = await loadService();
+        store.default.state.indexLoaded = false;
+        mic.__setPcm(44100);
+        let judged = 0;
+        service._reportAnalysedWindow = () => { judged++; };
+        try {
+            await service.start(1, 0.05);
+            for (let i = 0; i < 200 && !service.scorePosition; i++) await new Promise(r => setTimeout(r, 10));
+            assert.equal(service.scorePosition?.contour, 'stuvwxyzstuvwxyz');
+            assert.equal(backend.__calls.length, 0);
+            assert.equal(judged, 0);
+        } finally {
+            store.default.state.indexLoaded = true;
+            await service.stop();
+        }
+    });
+
     await test('each window publishes what was heard for the follow view, and Pause clears it', async () => {
         const { service, mic, backend } = await loadService();
         mic.__setPcm(44100);
@@ -1693,6 +1713,24 @@ async function run() {
         delete fresh.store.__openSession.capturing;
         const result = await fresh.service.restoreOnLaunch({ indexReady: async () => true });
         assert.equal(result.resumed, false);
+    });
+
+    await test('Finish passes the restored id even without a recorder', async () => {
+        const id = await dieWhileCapturing();
+        const { service, recorder } = await loadService({ keepStore: true });
+        await service.restoreOpenSession();
+        assert.ok((await service.finish()).ok);
+        assert.equal(recorder.default.finishedId, id);
+    });
+
+    await test('an interrupted recording resumes without waiting for the index', async () => {
+        await dieWhileCapturing();
+        const { service, store, recorder } = await loadService({ keepStore: true });
+        store.userSettings.recordSessionAudio = true;
+        const result = await service.restoreOnLaunch({ indexReady: () => assert.fail('waited for index') });
+        assert.ok(result.resumed);
+        assert.ok(recorder.default.isRecording);
+        await service.stop();
     });
 
     await test('no usable tune index: restored, left paused', async () => {

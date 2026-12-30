@@ -3194,6 +3194,47 @@ await test('a failed checkpoint extension preserves its prefix and resume append
     assert.equal(await (await store.readSegment('s1', 1)).blob.text(), 'b0b1b2');
 });
 
+await test('Finish after a storage stop makes the surviving prefix immutable across Continue', async () => {
+    await resetAll();
+    const recorder = await freshRecorder();
+    await recorder.begin('s1');
+    mic.__setStream();
+    await recorder.ensureRecording();
+    feed(recorders.at(-1), 3);
+    await recorder._writeChain;
+    recorder._fail('storage', 'full');
+    await recorder.end();
+    await recorder.resume('s1');
+    const saved = await store.readManifest('s1');
+    assert.equal(saved.finalizedAt, null);
+    assert.equal(saved.segments[0].writer, undefined);
+    assert.equal(saved.totalSeconds, 3);
+    await recorder.end();
+});
+
+await test('Finish after a crash seals a short recording even without resuming', async () => {
+    await resetAll();
+    const first = await freshRecorder();
+    await first.begin('s1');
+    mic.__setStream();
+    await first.ensureRecording();
+    feed(recorders.at(-1), 6);
+    await first._writeChain;
+    assert.ok((await store.readManifest('s1')).segments[0].writer);
+    const fresh = await freshRecorder();
+    await fresh.end('s1');
+    assert.ok((await store.readManifest('s1')).segments[0].writer, 'another tab still owns it');
+    await first._releaseWriter();
+    await fresh.end('s1');
+    const saved = await store.readManifest('s1');
+    assert.ok(saved.finalizedAt);
+    assert.equal(saved.segments[0].writer, undefined);
+    assert.equal(saved.totalSeconds, 6);
+    await fresh.resume('s1');
+    assert.equal((await store.readManifest('s1')).segments[0].writer, undefined);
+    await fresh.end();
+});
+
 await test('a second tab cannot take an open recording', async () => {
     await resetAll();
     const first = await freshRecorder();

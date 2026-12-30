@@ -148,7 +148,11 @@ Keys:
 **Live audio commits atomically.** Each checkpoint stores the cumulative payload
 and manifest in one IndexedDB transaction. A failed write leaves the previous
 checkpoint intact. A writer token protects the growing segment and is removed
-when it closes. Dropbox uploads sealed segments while capture continues.
+when it closes. Playback and Dropbox see only sealed segments. During
+capture this can delay availability of the newest audio by up to a segment.
+Finish seals the last stored checkpoint even after a reload without Resume.
+While recording, changes to analysis ranges and update timestamps alone
+do not trigger a fresh Dropbox verification. Finish includes all metadata.
 A separate Web Lock gives one tab ownership of a session through pauses.
 The transaction checks for conflicting writers even without Web Locks.
 

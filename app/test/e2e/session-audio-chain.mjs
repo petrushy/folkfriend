@@ -161,6 +161,9 @@ try {
         window.testBus = new Vue();
         const store = await import('/store.js');
         const r = (await import('/recorder.js?reload')).default;
+        await r.end('interrupted'); // Finish without ever reopening the microphone.
+        const finished = await store.readManifest('interrupted');
+        if (!finished.finalizedAt || finished.segments[0].writer) throw new Error('Unsealed recovered tail');
         if (!await r.resume('interrupted')) throw new Error('Could not resume after reload');
         const segment = await store.readSegment('interrupted', 0);
         const bytes = await segment.blob.slice(0, ${saved.bytes}).arrayBuffer();

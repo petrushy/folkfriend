@@ -120,7 +120,8 @@ export class DropboxClient { constructor() { return f.client; } }
 export { DropboxError, base64url } from ${JSON.stringify(new URL('dropboxClient.mjs', services).href)};
 `);
     let source = await readFile(new URL('dropbox.js', services), 'utf8');
-    source = source.replace("import Vue from 'vue';", `import { Vue } from '${fakeURL.href}';`)
+    source = source.replace("from '@/js/clipWindow.mjs'", `from '${new URL('../js/clipWindow.mjs', services).href}'`)
+        .replace("import Vue from 'vue';", `import { Vue } from '${fakeURL.href}';`)
         .replace("import eventBus from '@/eventBus.js';", `import { bus as eventBus } from '${fakeURL.href}';`)
         .replace("import store from '@/services/store.js';", `import { store } from '${fakeURL.href}';`)
         .replace("import recorder from '@/services/sessionRecorder.js';", `import { recorder } from '${fakeURL.href}';`)
@@ -664,6 +665,24 @@ await test('one conflicted session does not block the metadata sync of the next'
     assert.equal(api.backupStatus('s1'), 'Needs review');
     assert.equal(api.backupStatus('s2'), 'Backed up');
     assert.equal((await f.client.json('/sessions/s2/session.json')).value.session.name, 'Renamed');
+});
+
+await test('live range changes alone do not recheck sealed audio', async () => {
+    const { f, api } = await load({ active: true });
+    const m = f.locals[0];
+    m.finalizedAt = null;
+    await api.syncDropbox(true);
+    let reads = 0;
+    const metadata = f.client.metadata.bind(f.client);
+    f.client.metadata = path => { reads++; return metadata(path); };
+    m.updatedAt = Date.now();
+    m.analysedRanges = [{ from: 0, to: 5 }];
+    m.keepRanges = [{ from: 1, to: 4 }];
+    await api.syncDropbox(true);
+    assert.equal(reads, 0);
+    m.finalizedAt = Date.now();
+    await api.syncDropbox(true);
+    assert.ok(reads > 0);
 });
 
 await test('a growing checkpoint is local until sealed', async () => {

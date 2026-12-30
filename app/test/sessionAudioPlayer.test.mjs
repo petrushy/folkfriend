@@ -450,6 +450,24 @@ await test('a continuous recording has no gaps and no clamping', async () => {
     assert.deepEqual(vm.playRequests, [195]);
 });
 
+await test('a growing checkpoint stays outside playback until the entire segment is sealed', async () => {
+    const vm = await mountPlayer(GAPPY);
+    const growing = { ...GAPPY, finalizedAt: null, totalSeconds: 546, bytes: 106,
+        tracks: [{ index: 0, startSeconds: 0, durationSeconds: 546 }],
+        segments: [...GAPPY.segments, { index: 3, trackIndex: 0, startSeconds: 540,
+            durationSeconds: 6, bytes: 6, writer: 'active' }] };
+    store.__setManifest(growing);
+    await vm.reload();
+    assert.equal(vm.totalSeconds, 540);
+    assert.equal(vm.manifest.segments.length, 2);
+    store.__setManifest({ ...growing, totalSeconds: 600, bytes: 160,
+        segments: [...GAPPY.segments, { index: 3, trackIndex: 0, startSeconds: 540,
+            durationSeconds: 60, bytes: 60 }] });
+    await vm.refreshManifest();
+    assert.equal(vm.totalSeconds, 600);
+    assert.ok(vm.covers(580));
+});
+
 await test('a refresh only ever adds to what is known', async () => {
     // The read answers a failed IndexedDB lookup with null exactly as it
     // answers "there is no recording", so assigning that result took the whole

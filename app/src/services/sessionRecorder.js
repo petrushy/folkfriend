@@ -372,7 +372,7 @@ class SessionRecorder {
     // with no room, must not stop the user logging their tunes.
     // Hold a separate writer lock across all checkpoints, including pause.
     // Atomic segment ownership checks still apply where locks are unavailable.
-    async _open(sessionId, start) {
+    async _open(sessionId, start, hold = true) {
         if (!sessionId) return false;
         if (this.sessionId === sessionId) return start();
         if (this.sessionId) await this.end();
@@ -393,7 +393,7 @@ class SessionRecorder {
                 try {
                     const opened = await start();
                     resolve(opened);
-                    if (opened) await held;
+                    if (opened && hold) await held;
                 } finally {
                     this._releaseWriter = null;
                 }
@@ -623,8 +623,16 @@ class SessionRecorder {
     }
 
     // Closes the audio side of the session entirely.
-    async end() {
-        if (!this.sessionId) return;
+    async end(restoredId = null) {
+        if (!this.sessionId) {
+            if (!restoredId) return;
+            // Finish after a reload may never have opened the microphone.
+            // Take the same writer lock before sealing the recovered tail.
+            const sealed = await this._open(restoredId, () =>
+                patchManifest(restoredId, { finalizedAt: Date.now() }), false);
+            if (sealed) eventBus.$emit('sessionAudioState', { sessionId: restoredId, recording: false });
+            return;
+        }
         await this._stopTrack();
         this._closeOpenMuteRange();
         // Last, after the final segment is queued: nothing analysed later can

@@ -1681,15 +1681,15 @@ export default {
         // describe.
         // What the switch shows.
         //
-        // With a session open this is the RECORDER's own state, not the stored
+        // During capture this is the RECORDER's own state, not the stored
         // preference: the switch must never claim to be recording something
         // that is not being recorded. So a start that fails — no storage, an
         // unreadable manifest — snaps it back off, with the reason in the
         // session bar, rather than leaving the user believing the evening is
-        // being kept. With no session open there is nothing running to report,
-        // and it shows what the next session will do.
+        // being kept. While paused or before starting, show what the next
+        // Start or Resume will do, even after a page reload.
         _recordAudioState() {
-            if (liveAnalysisService.sessionId) return sessionRecorder.isActive;
+            if (liveAnalysisService.sessionId && liveAnalysisService.isRunning) return sessionRecorder.isActive;
             return !!store.userSettings.recordSessionAudio;
         },
 

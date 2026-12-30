@@ -582,7 +582,7 @@ class LiveAnalysisService {
         // Only once the tune list is safely stored: end() flushes the last
         // segment, and a failure there must not be allowed to abort a finish
         // that has already succeeded at the thing that matters.
-        await sessionRecorder.end()
+        await sessionRecorder.end(this.sessionId)
             .catch(e => console.warn('Could not finish session recording:', e && e.message));
 
         await this._clearResumeState();
@@ -1067,7 +1067,10 @@ class LiveAnalysisService {
             // audio was read, and re-checked when its result lands.
             const captureGeneration = this.isRunning ? this._captureGeneration : null;
 
-            if (pcm.length > 0 && store.state.indexLoaded) {
+            if (pcm.length > 0) {
+                // Capture this decision before awaiting the worker. An index
+                // arriving mid-window cannot turn Follow into break evidence.
+                const search = store.state.indexLoaded;
                 const sampleRate = micService.sampleRate || this._sampleRate;
                 const partialWindow = isPartialWindow(pcm.length, sampleRate, options.windowSeconds);
                 const analysisStart = Date.now();
@@ -1081,7 +1084,8 @@ class LiveAnalysisService {
                         // Re-read rather than using the rate captured at
                         // start(): a recovery reopens the pipeline and can come
                         // back on a different rate.
-                        ffBackend.transcribeAndQueryPCMSignal(pcm, sampleRate),
+                        search ? ffBackend.transcribeAndQueryPCMSignal(pcm, sampleRate)
+                            : ffBackend.transcribePCMSignal(pcm, sampleRate),
                         new Promise((_, reject) => setTimeout(
                             () => reject(new Error('analysis timeout')),
                             analysisCeilingMs,
@@ -1113,7 +1117,7 @@ class LiveAnalysisService {
                 // pause is most likely to land inside.
                 if (!current()) break;
 
-                this._reportAnalysedWindow(audioSeconds, response, options);
+                if (search) this._reportAnalysedWindow(audioSeconds, response, options);
                 if (!response.error) {
                     this._publishScorePosition(response.contour, readAt, pcm.length / sampleRate);
                 }
@@ -1758,8 +1762,7 @@ class LiveAnalysisService {
     // to resume with one tap.
     //
     // `indexReady` resolves true once the tune index can answer queries;
-    // resuming against an index that never loads would capture nothing the
-    // user can see, so it stays paused instead.
+    // a session configured to save audio can resume before that point.
     async restoreOnLaunch({ indexReady = null } = {}) {
         let restored = false;
         try {
@@ -1775,7 +1778,7 @@ class LiveAnalysisService {
         }
 
         const sessionId = this.sessionId;
-        if (indexReady && !(await indexReady())) return { restored, resumed: false };
+        if (!store.userSettings.recordSessionAudio && indexReady && !(await indexReady())) return { restored, resumed: false };
         // The user may have closed, deleted or resumed it while we waited.
         if (this.sessionId !== sessionId || this.isRunning) return { restored, resumed: false };
 

@@ -874,6 +874,15 @@ await test('an unfinished session is restored on load without opening the mic', 
     assert.equal(live.__starts.length, 0);
 });
 
+await test('Resume uses the saved recording preference while paused offline', async () => {
+    const { vm, settle, store } = await mountView({ sessionId: 'offline', running: false, indexLoaded: false });
+    await settle();
+    store.userSettings.recordSessionAudio = true;
+    vm._syncLiveFromService();
+    assert.equal(vm.recordAudio, true);
+    store.userSettings.recordSessionAudio = false;
+});
+
 await test('a restored session with no analysis options offers Finish but not Resume', async () => {
     const { vm, settle } = await mountView({
         indexLoaded: true,

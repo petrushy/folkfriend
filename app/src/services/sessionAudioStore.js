@@ -848,8 +848,16 @@ export async function putManifest(sessionId, manifest) {
 
 export async function patchManifest(sessionId, patch) {
     // A concurrent metadata edit must never put an older segment list back.
-    return withSession(sessionId, () => commitAudio(sessionId, manifest =>
-        manifest ? { ...manifest, ...patch, updatedAt: Date.now() } : null));
+    return withSession(sessionId, () => commitAudio(sessionId, manifest => {
+        if (!manifest) return null;
+        if (patch.finalizedAt != null) {
+            if (manifest.schema !== AUDIO_SCHEMA_VERSION) throw new Error('Unsupported recording format');
+            // Finalisation also seals checkpoints left by a crash or a failed
+            // extension. Clearing finalizedAt on Continue cannot reopen them.
+            for (const segment of manifest.segments) delete segment.writer;
+        }
+        return { ...manifest, ...patch, updatedAt: Date.now() };
+    }));
 }
 
 // Deletes the manifest FIRST, so nothing can reference a segment that is on its

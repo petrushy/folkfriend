@@ -79,7 +79,7 @@
                 v-else-if="canResume"
                 x-small
                 color="primary"
-                :disabled="(!indexLoaded && !audioActive) || resuming"
+                :disabled="(!indexLoaded && !audioRequested) || resuming"
                 :loading="resuming"
                 @click="resume"
             >
@@ -182,7 +182,7 @@ export default {
             saveError: null,
             audioRecording: false,
             audioError: '',
-            audioActive: sessionRecorder.isActive,
+            audioRequested: !!store.userSettings.recordSessionAudio,
             audioWarning: '',
             audioMuted: false,
             audioMuteSupported: false,
@@ -225,6 +225,7 @@ export default {
             this.sessionName = svc.sessionName || '';
             this.capturing = svc.isRunning;
             this.canResume = svc.canResume();
+            this.audioRequested = !!store.userSettings.recordSessionAudio;
             this.elapsedSeconds = svc.elapsedSeconds;
             this.tuneCount = svc.detections.length;
             this.micHealthy = svc.micHealthy;
@@ -255,7 +256,7 @@ export default {
         this._onAudioState = ({
             recording, stoppedReason, error, muted, muteSupported, mutedSeconds,
         }) => {
-            this.audioActive = sessionRecorder.isActive;
+            this.audioRequested = !!store.userSettings.recordSessionAudio;
             this.audioWarning = sessionRecorder.recordingWarning;
             this.audioRecording = !!recording;
             this.audioMuted = !!muted;
