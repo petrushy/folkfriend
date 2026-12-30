@@ -45,8 +45,33 @@ async function until(fn, label, timeout = 20000) {
     while (Date.now() < end) { if (await fn()) return; await sleep(100); }
     throw new Error(`Timed out: ${label}`);
 }
+// Keep labels and session names in CDP arguments, separate from executable code.
+async function callInPage(fn, ...values) {
+    const { result } = await send('Runtime.evaluate', { expression: 'document' });
+    try {
+        const response = await send('Runtime.callFunctionOn', {
+            objectId: result.objectId,
+            functionDeclaration: fn.toString(),
+            arguments: values.map(value => ({ value })),
+            returnByValue: true,
+        });
+        if (response.exceptionDetails) {
+            throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
+        }
+        return response.result.value;
+    } finally {
+        await send('Runtime.releaseObject', { objectId: result.objectId });
+    }
+}
 async function click(text) {
-    assert.ok(await evaluate(`(() => { const b = [...document.querySelectorAll('button,a.v-btn,[role=menuitem]')].find(b => (b.getAttribute('aria-label') || b.textContent.trim()) === ${JSON.stringify(text)}); if (!b) return false; b.click(); return true; })()`), `Button exists: ${text}`);
+    const clicked = await callInPage(label => {
+        const button = [...document.querySelectorAll('button,a.v-btn,[role=menuitem]')]
+            .find(b => (b.getAttribute('aria-label') || b.textContent.trim()) === label);
+        if (!button) return false;
+        button.click();
+        return true;
+    }, text);
+    assert.ok(clicked, `Button exists: ${text}`);
 }
 const readSessions = `new Promise((resolve, reject) => { const r = indexedDB.open('keyval-store'); r.onsuccess = () => { const db = r.result; const q = db.transaction('keyval').objectStore('keyval').get('liveSessions'); q.onsuccess = () => { resolve(q.result); db.close(); }; q.onerror = reject; }; r.onerror = reject; })`;
 async function records() { return evaluate(readSessions); }
@@ -55,8 +80,13 @@ async function openSaved(name) {
     await until(() => evaluate(`!!document.querySelector('.v-dialog .v-autocomplete input')`), 'session picker');
     await evaluate(`document.querySelector('.v-dialog .v-autocomplete input').focus()`);
     await send('Input.insertText', { text: name });
-    await until(() => evaluate(`!![...document.querySelectorAll('.v-menu__content .v-list-item')].find(e => e.textContent.includes(${JSON.stringify(name)}))`), 'search result');
-    await evaluate(`[...document.querySelectorAll('.v-menu__content .v-list-item')].find(e => e.textContent.includes(${JSON.stringify(name)})).click()`);
+    await until(() => callInPage(label => {
+        const item = [...document.querySelectorAll('.v-menu__content .v-list-item')]
+            .find(e => e.textContent.includes(label));
+        if (!item) return false;
+        item.click();
+        return true;
+    }, name), 'search result');
     await until(() => evaluate(`!!document.querySelector('input[maxlength="160"]')`), 'session editor');
 }
 try {
