@@ -297,14 +297,16 @@ class FFBackend {
         });
     }
 
-    async runTranscriptionQuery(query) {
+    async runTranscriptionQuery(query, reportError = () => {}) {
         console.time('run-transcription-query');
         return new Promise(resolve => {
-            this.folkfriendWorker.runTranscriptionQuery(query, Comlink.proxy(response => {
+            this.folkfriendWorker.runTranscriptionQuery(query, Comlink.proxy((response, error) => {
+                if (error) reportError(error);
                 console.timeEnd('run-transcription-query');
                 resolve(response);
             })).catch(e => {
                 console.error('runTranscriptionQuery failed in the worker', e);
+                reportError('Transcription query failed');
                 resolve([]);
             });
         });
@@ -456,9 +458,10 @@ class FFBackend {
             }
         }
 
-        const results = await this.runTranscriptionQuery(contour);
+        let error = null;
+        const results = await this.runTranscriptionQuery(contour, message => { error = message; });
         return {
-            error: null,
+            error,
             contour,
             results,
         };

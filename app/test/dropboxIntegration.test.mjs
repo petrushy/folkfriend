@@ -666,6 +666,21 @@ await test('one conflicted session does not block the metadata sync of the next'
     assert.equal((await f.client.json('/sessions/s2/session.json')).value.session.name, 'Renamed');
 });
 
+await test('a growing checkpoint is local until sealed', async () => {
+    const { f, api } = await load({ active: true });
+    const local = f.locals[0];
+    local.finalizedAt = null;
+    const tail = local.segments[local.segments.length - 1];
+    tail.writer = 'growing';
+    await api.syncDropbox(true);
+    const path = '/sessions/s1/audio-manifest.json';
+    const partial = await f.client.json(path);
+    assert.ok(!partial || !partial.value.segments.some(s => s.index === tail.index));
+    delete tail.writer;
+    await api.syncDropbox(true);
+    assert.ok((await f.client.json(path)).value.segments.some(s => s.index === tail.index));
+});
+
 await test('whole recording waits for a durable final segment even after endedAt is saved', async () => {
     const { f, api } = await load();
     f.sessions[0].endedAt = 2;

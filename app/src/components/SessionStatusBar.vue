@@ -79,7 +79,7 @@
                 v-else-if="canResume"
                 x-small
                 color="primary"
-                :disabled="!indexLoaded || resuming"
+                :disabled="(!indexLoaded && !audioActive) || resuming"
                 :loading="resuming"
                 @click="resume"
             >
@@ -100,7 +100,7 @@
         </div>
 
         <div
-            v-if="(capturing && !micHealthy) || saveState === 'error' || audioError || audioMuted"
+            v-if="(capturing && !micHealthy) || saveState === 'error' || audioError || audioWarning || audioMuted"
             class="d-flex flex-wrap align-center mt-1"
             style="gap: 8px;"
         >
@@ -119,6 +119,7 @@
             <span v-if="audioMuted" class="caption text--secondary">
                 Audio muted — tunes are still being detected, but nothing is being recorded.
             </span>
+            <span v-if="audioWarning" role="alert" class="caption error--text">{{ audioWarning }}</span>
             <span v-if="audioError" class="caption warning--text">
                 {{ audioError }} The session and its tune list are unaffected.
             </span>
@@ -181,6 +182,8 @@ export default {
             saveError: null,
             audioRecording: false,
             audioError: '',
+            audioActive: sessionRecorder.isActive,
+            audioWarning: '',
             audioMuted: false,
             audioMuteSupported: false,
             audioMutedSeconds: 0,
@@ -232,6 +235,7 @@ export default {
         };
         this._onTick = (secs) => {
             this.elapsedSeconds = secs;
+            this.audioWarning = sessionRecorder.recordingWarning;
             // The LED's whole job is to go amber and then red while NOTHING is
             // happening, so it has to be driven by the clock rather than by
             // detections — an update-driven light stays green for ever the
@@ -251,6 +255,8 @@ export default {
         this._onAudioState = ({
             recording, stoppedReason, error, muted, muteSupported, mutedSeconds,
         }) => {
+            this.audioActive = sessionRecorder.isActive;
+            this.audioWarning = sessionRecorder.recordingWarning;
             this.audioRecording = !!recording;
             this.audioMuted = !!muted;
             this.audioMuteSupported = !!muteSupported;

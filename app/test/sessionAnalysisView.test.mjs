@@ -500,6 +500,15 @@ await writeFakes();
 
 console.log('\ndefault mode');
 
+await test('recording may start before the tune index, recognition alone still waits', async () => {
+    const { vm, settle } = await mountView({ indexLoaded: false });
+    await settle();
+    vm.recordAudio = false;
+    assert.equal(vm.canStartLive, false);
+    vm.recordAudio = true;
+    assert.equal(vm.canStartLive, true);
+});
+
 await test('opens on the live microphone with nothing saved', async () => {
     const { vm, settle } = await mountView();
     await settle();

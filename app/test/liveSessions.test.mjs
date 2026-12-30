@@ -252,6 +252,7 @@ export function __failNextUpserts(n) { __failUpserts = n; }
 export const userSettings = { geoTagDetections: false, recordSessionAudio: false, sessionAudioBitrateKbps: 64 };
 export default {
     userSettings,
+    state: { indexLoaded: true },
     async addSighting() {},
     async upsertLiveSession(session) {
         __upsertCalls++;

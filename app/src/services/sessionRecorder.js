@@ -12,7 +12,7 @@
 // its own container header), which is why a clip never spans them.
 //
 // Within a track, chunks arrive every TIMESLICE_MS and are grouped into
-// segments that are written as they close. See sessionAudioStore.js for why.
+// segments checkpointed during capture and sealed on close. See sessionAudioStore.js for why.
 //
 // ---- the audio clock -------------------------------------------------------
 //
@@ -126,6 +126,7 @@ class SessionRecorder {
         this._trackIndexActive = -1;
 
         this._segmentIndex = 0;
+        this._checkpointAt = 0;
         this._pending = [];          // chunks awaiting a segment write
         this._pendingBytes = 0;
         this._pendingStartSeconds = 0;
@@ -338,6 +339,13 @@ class SessionRecorder {
         return this._chunkCursorSeconds + Math.min(sinceChunk, (TIMESLICE_MS * 2) / 1000);
     }
 
+    get recordingWarning() {
+        if (!this.isRecording) return '';
+        if (now() - this._lastChunkPerf > 10000) return 'No new audio received for over 10 seconds.';
+        if (now() - this._lastSavedPerf > 15000) return 'Audio has not been saved for over 15 seconds.';
+        return '';
+    }
+
     _emit() {
         eventBus.$emit('sessionAudioState', {
             sessionId: this.sessionId,
@@ -362,7 +370,45 @@ class SessionRecorder {
     // Opens the audio side of a session. Never throws: recording is the
     // expendable half of a session, and a browser that cannot encode, or a disk
     // with no room, must not stop the user logging their tunes.
-    async begin(sessionId, { bitrateKbps = DEFAULT_BITRATE_KBPS } = {}) {
+    // Hold a separate writer lock across all checkpoints, including pause.
+    // Atomic segment ownership checks still apply where locks are unavailable.
+    async _open(sessionId, start) {
+        if (!sessionId) return false;
+        if (this.sessionId === sessionId) return start();
+        if (this.sessionId) await this.end();
+        const locks = typeof navigator !== 'undefined' && navigator.locks;
+        if (!locks || !locks.request) return start();
+        return new Promise((resolve, reject) => {
+            let entered = false;
+            const request = locks.request('folkfriend-recorder:' + sessionId, { ifAvailable: true }, async lock => {
+                entered = true;
+                if (!lock) {
+                    this.stoppedReason = 'busy';
+                    this.error = 'This session is recording in another tab.';
+                    this._emit();
+                    resolve(false);
+                    return;
+                }
+                const held = new Promise(release => { this._releaseWriter = () => { release(); return request; }; });
+                try {
+                    const opened = await start();
+                    resolve(opened);
+                    if (opened) await held;
+                } finally {
+                    this._releaseWriter = null;
+                }
+            }).catch(error => {
+                if (entered) reject(error);
+                else resolve(start()); // Web Locks denied. IndexedDB still checks ownership.
+            });
+        });
+    }
+
+    begin(sessionId, options) {
+        return this._open(sessionId, () => this._begin(sessionId, options));
+    }
+
+    async _begin(sessionId, { bitrateKbps = DEFAULT_BITRATE_KBPS } = {}) {
         if (!sessionId) return false;
         if (this.sessionId === sessionId) return true;
         await this.end();
@@ -442,7 +488,11 @@ class SessionRecorder {
     // Picks an existing session's audio back up after a reload or a Resume, so
     // the clock continues from where the stored audio ends rather than
     // restarting at zero and overwriting it.
-    async resume(sessionId, { bitrateKbps = DEFAULT_BITRATE_KBPS } = {}) {
+    resume(sessionId, options) {
+        return this._open(sessionId, () => this._resume(sessionId, options));
+    }
+
+    async _resume(sessionId, { bitrateKbps = DEFAULT_BITRATE_KBPS } = {}) {
         if (!sessionId) return false;
         // Already ours — an ordinary Pause → Resume, where stop() left the
         // session open. Still clear a storage stop: the user has had a chance
@@ -482,7 +532,7 @@ class SessionRecorder {
             this._emit();
             return false;
         }
-        if (probe.state === 'absent') return this.begin(sessionId, { bitrateKbps });
+        if (probe.state === 'absent') return this._begin(sessionId, { bitrateKbps });
         const manifest = probe.manifest;
 
         const mimeType = pickMimeType();
@@ -538,6 +588,10 @@ class SessionRecorder {
     // Never lets the clock sit behind what is on disk.
     async _adoptStoredClock(sessionId) {
         const manifest = await readManifest(sessionId);
+        // A failed extension may have left a shorter checkpoint committed.
+        // Never reuse its index when recording resumes on a fresh track.
+        if (manifest) this._segmentIndex = manifest.segments.reduce(
+            (next, segment) => Math.max(next, segment.index + 1), this._segmentIndex);
         const safe = Math.max(
             this._committedSeconds, this._chunkCursorSeconds, storedClockFloor(manifest));
         this._committedSeconds = safe;
@@ -583,6 +637,7 @@ class SessionRecorder {
                 .catch(e => console.warn('Could not record which audio to keep:', e && e.message));
         }
         await patchManifest(this.sessionId, { finalizedAt: Date.now() });
+        if (this._releaseWriter) await this._releaseWriter();
         this.sessionId = null;
         this.mimeType = null;
         this.channels = null;
@@ -613,6 +668,7 @@ class SessionRecorder {
     // recording nothing for the rest of the evening.
     ensureRecording() {
         if (!this.sessionId || this.stoppedReason) return Promise.resolve(false);
+        if (this._encoderStop) return Promise.resolve(false);
         if (this._transition) return this._transition;
 
         const stream = micService.recordingStream;
@@ -638,6 +694,7 @@ class SessionRecorder {
         this._trackStartSeconds = this._committedSeconds;
         this._chunkCursorSeconds = this._committedSeconds;
         this._trackStartedPerf = now();
+        this._lastSavedPerf = now();
         // Nothing has been recorded on this track yet, so there is nothing to
         // extrapolate from until the first chunk lands.
         this._lastChunkPerf = now();
@@ -689,7 +746,12 @@ class SessionRecorder {
         this._recorder.ondataavailable = (event) => this._onChunk(event, trackIndex);
         this._recorder.onerror = (event) => {
             const message = (event && event.error && event.error.message) || 'recording error';
-            this._fail('encoder', message);
+            if (trackIndex !== this._trackIndexActive) return;
+            // Accept the encoder's final data event before sealing the tail.
+            if (this._encoderStop || !this._recorder) return;
+            this._encoderStop = this._stopTrack(true).then(() => this._writeChain).then(() => {
+                if (this.sessionId && this._trackIndexActive < 0) this._fail('encoder', message);
+            }).finally(() => { this._encoderStop = null; });
         };
 
         try {
@@ -738,7 +800,8 @@ class SessionRecorder {
         }).catch(e => console.warn('Could not record audio format:', e && e.message));
     }
 
-    async _stopTrack() {
+    async _stopTrack(encoderError = false) {
+        if (this._encoderStop) return this._encoderStop;
         const recorder = this._recorder;
         this._recorder = null;
         this.isRecording = false;
@@ -758,7 +821,7 @@ class SessionRecorder {
             recorder.onstop = done;
             try {
                 if (recorder.state !== 'inactive') recorder.stop();
-                else done();
+                else if (!encoderError) done();
             } catch (e) { done(); }
             // A recorder that never fires onstop must not hang a Pause.
             setTimeout(done, 2000);
@@ -774,6 +837,7 @@ class SessionRecorder {
     }
 
     _resetPending() {
+        this._checkpointAt = 0;
         this._pending = [];
         this._pendingBytes = 0;
         this._pendingStartSeconds = this._chunkCursorSeconds;
@@ -800,18 +864,25 @@ class SessionRecorder {
         const isInit = this._initBlob === null;
         if (isInit) this._initBlob = blob;
 
-        if (!this._pending.length) this._pendingStartSeconds = startSeconds;
+        if (!this._pending.length) {
+            this._pendingStartSeconds = startSeconds;
+            this._writer = Date.now() + '-' + Math.random().toString(36).slice(2);
+        }
         this._pending.push({ blob, startSeconds, bytes: blob.size, init: isInit });
         this._pendingBytes += blob.size;
 
         const span = this._chunkCursorSeconds - this._pendingStartSeconds;
         if (span >= SEGMENT_SECONDS) this._flushPending(false);
+        else if (span - this._checkpointAt >= Math.min(3, SEGMENT_SECONDS / 2)) {
+            this._checkpointAt = span;
+            this._flushPending(false, true);
+        }
     }
 
     // Writes the accumulated chunks as one segment. Serialised on _writeChain so
     // a flush triggered by a full segment and one triggered by Pause cannot
     // interleave and store segments out of order.
-    _flushPending(final) {
+    _flushPending(final, checkpoint = false) {
         if (!this._pending.length || !this.sessionId) {
             if (final) this._resetPending();
             return this._writeChain;
@@ -829,11 +900,13 @@ class SessionRecorder {
             return this._writeChain;
         }
 
-        const chunks = this._pending;
+        const chunks = this._pending.slice();
+        const writer = this._writer;
         const bytes = this._pendingBytes;
         const startSeconds = this._pendingStartSeconds;
         const endSeconds = this._chunkCursorSeconds;
-        const index = this._segmentIndex++;
+        const index = this._segmentIndex;
+        if (!checkpoint) this._segmentIndex++;
         const trackIndex = this._trackIndexActive;
         const sessionId = this.sessionId;
         const initBlob = this._initBlob;
@@ -841,7 +914,7 @@ class SessionRecorder {
         const trackMimeType = this.mimeType;
         const trackBitsPerSecond = this.bitsPerSecond;
         const trackChannels = this.channels;
-        this._resetPending();
+        if (!checkpoint) this._resetPending();
 
         this._writeChain = this._writeChain.then(async () => {
             if (this.sessionId !== sessionId || this.stoppedReason) return;
@@ -859,6 +932,8 @@ class SessionRecorder {
             try {
                 const manifest = await appendSegment(sessionId, {
                     index,
+                    writer,
+                    checkpoint,
                     trackIndex,
                     startSeconds,
                     durationSeconds: Math.max(0, endSeconds - startSeconds),
@@ -881,7 +956,10 @@ class SessionRecorder {
                     channels: trackChannels,
                 }, this._rangesPatch());
                 this._rangesDirty = false;
+                this._lastSavedPerf = now();
                 this.bytes = manifest.bytes;
+                // Only sealed segments trigger backup and player refresh.
+                if (checkpoint) return;
                 this._emit();
                 // Inside the same chain step, so the next append waits for it.
                 // Caught here: a prune that fails costs disk space, and must

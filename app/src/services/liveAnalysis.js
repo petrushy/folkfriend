@@ -1067,7 +1067,7 @@ class LiveAnalysisService {
             // audio was read, and re-checked when its result lands.
             const captureGeneration = this.isRunning ? this._captureGeneration : null;
 
-            if (pcm.length > 0) {
+            if (pcm.length > 0 && store.state.indexLoaded) {
                 const sampleRate = micService.sampleRate || this._sampleRate;
                 const partialWindow = isPartialWindow(pcm.length, sampleRate, options.windowSeconds);
                 const analysisStart = Date.now();

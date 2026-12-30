@@ -51,7 +51,7 @@
                         Starting now closes {{ live.sessionName || 'the current session' }} first. It is saved in Past Sessions.
                     </p>
                     <p v-if="!indexLoaded" class="caption text--secondary mb-1">
-                        Capturing needs the tune index ({{ indexStatusText }}). You can plan meanwhile.
+                        Turn on Record audio to start now. Tune detection begins when the index is ready.
                     </p>
                     <!-- Chosen as the session is made: whether to keep its audio,
                          and (rarely) how finely to scan. -->
@@ -226,7 +226,7 @@
                         <v-btn
                             v-else
                             color="primary"
-                            :disabled="!live.canResume || !indexLoaded || live.starting"
+                            :disabled="!live.canResume || (!indexLoaded && !recordAudio) || live.starting"
                             :loading="live.starting"
                             @click="resumeLive"
                         >
@@ -1374,7 +1374,7 @@ export default {
             return { label: 'Paused', color: 'grey darken-1', icon: this.icons.pause };
         },
         canStartLive() {
-            return !this.live.hasSession && !this.live.starting && this.indexLoaded;
+            return !this.live.hasSession && !this.live.starting && (this.indexLoaded || (this.recordAudio && this.audioRecordingAvailable));
         },
         canAnalyzeFile() {
             return !!this.audioFile && !this.isFileAnalyzing && this.indexLoaded;

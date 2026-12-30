@@ -1603,9 +1603,10 @@ class FolkFriendWASMWrapper {
 
     async runTranscriptionQuery(query, cb) {
         await this.loadedWASM;
-        if (!(await this._indexIsUsable())) { cb([]); return; }
-        const response = await this.folkfriendWASM.run_transcription_query(query);
-        cb(this._reattachSidebandData(this._resultsArray(response, 'transcription')));
+        if (!(await this._indexIsUsable())) { cb([], 'Index unavailable'); return; }
+        const response = JSON.parse(await this.folkfriendWASM.run_transcription_query(query));
+        if (!Array.isArray(response)) { cb([], 'Transcription query failed'); return; }
+        cb(this._reattachSidebandData(response));
     }
 
     async runNameQuery(query, cb) {

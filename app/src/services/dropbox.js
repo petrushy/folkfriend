@@ -227,7 +227,19 @@ export function syncDropbox(force = false) {
                 for (const id of deleted) await reconcileDeletedSession(id);
                 deletionCheckAt = Date.now() + 300000;
             }
-            for (const local of manifests) {
+            for (const snapshot of manifests) {
+                // Dropbox segments are immutable. Publish only the sealed prefix
+                // while the recorder can still extend its last checkpoint.
+                const last = snapshot.segments[snapshot.segments.length - 1];
+                let local = snapshot;
+                if (last && last.writer && snapshot.finalizedAt === null) {
+                    const segments = snapshot.segments.slice(0, -1);
+                    const tracks = snapshot.tracks.filter(t => segments.some(s => s.trackIndex === t.index))
+                        .map(t => t.index === last.trackIndex
+                            ? { ...t, durationSeconds: last.startSeconds - t.startSeconds } : t);
+                    local = { ...snapshot, segments, tracks, bytes: snapshot.bytes - last.bytes,
+                        totalSeconds: last.startSeconds };
+                }
                 if (!dropboxState.enabled) break;
                 const id = local.sessionId;
                 const session = sessions.find(s => s.id === id);
