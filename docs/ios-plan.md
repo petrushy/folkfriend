@@ -122,13 +122,23 @@ separation after import, long takes and memory use on a device are untested.
 
 ### Session Capture in the regular app
 
-Session Capture and the live view use one native engine
-(app/ios/App/App/SessionCapture.swift) instead of the web view's microphone. The
-Search page's own recording and practice follow still use the web view's
-microphone and the WebAssembly detector. So do imported files and line marking,
-and name search is WebAssembly too. The engine
-records, identifies and updates the Lock Screen by itself, so a session goes on
-while the phone is locked and the page is suspended or gone.
+Everything that listens uses one native engine
+(app/ios/App/App/SessionCapture.swift). The web view's microphone is never
+opened. The engine stays open while anyone holds it (nativeCapture.js):
+
+- **listen**, the live view or a session: tunes are identified natively, it goes
+  on while the phone is locked and the page is suspended or gone, and the tune
+  is on the Lock Screen. A session only adds logging and recording to it.
+- **monitor** and **record**, the Search page and practice follow: only while the
+  app is on screen. The page gets the audio and analyses it in WebAssembly.
+
+Imported files, line marking and name search are WebAssembly too.
+
+A tap on the Lock Screen opens the live view (folkfriend://live, handled in
+SceneDelegate.swift. The scheme is not registered, so web pages cannot use it).
+A live view left open in the background closes the microphone after 30 minutes
+without a recognised tune and reopens it when the app is. A session never does.
+
 
 - **The page pulls, events are only a nudge.** Analysed windows are appended to
   windows.jsonl and closed audio pieces stay in Application Support/Captures
@@ -154,7 +164,10 @@ Checked on an iPhone 17 simulator, iOS 27.3, with a file as input: index
 handover, tune list, pause and resume, mute, closing, playback from the tune
 list, and killing the app mid-session, which resumed by itself. The stored audio
 was compared with the source and is continuous across all piece boundaries.
-The Dynamic Island showed the running recording. Page logic is covered by
+The Dynamic Island showed the running recording, and the live view without a
+session. simctl screenshots can hide it, a screen video does not. Search
+recording, monitoring and the live view link were run the same way. The tap itself
+and the Lock Screen layout need a device. Page logic is covered by
 app/test/iosCapture.test.mjs.
 
 Not checked on a device: the microphone through this engine, screen lock,

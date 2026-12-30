@@ -5,10 +5,11 @@ import Foundation
 struct TuneAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         let title: String?
+        let session: Bool
         let recording: Bool
         // Another app has the microphone.
         let interrupted: Bool
+        // Of the session, or of listening when there is none.
+        let started: Date
     }
-
-    let started: Date
 }

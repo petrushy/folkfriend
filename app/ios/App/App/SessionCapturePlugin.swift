@@ -19,13 +19,27 @@ final class SessionCapturePlugin: CAPPlugin, CAPBridgedPlugin {
     let pluginMethods: [CAPPluginMethod] = [
         "status", "start", "stop", "retry", "beginSession", "endSession", "startRecording", "stopRecording",
         "setMuted", "windows", "journal", "segments", "releaseSegment", "storedSessions", "forget",
-        "beginIndex", "appendIndex", "commitIndex", "rejectTune", "recentAudio"
+        "beginIndex", "appendIndex", "commitIndex", "rejectTune", "recentAudio", "stream"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     private let capture = SessionCapture.shared
 
+    // A tap on the Lock Screen. It can come before the page, or this, exists.
+    @MainActor private static weak var loaded: SessionCapturePlugin?
+    @MainActor private static var liveViewWanted = false
+
+    @MainActor static func openLiveView() {
+        guard let loaded else { liveViewWanted = true; return }
+        liveViewWanted = false
+        loaded.notifyListeners("openLiveView", data: [:], retainUntilConsumed: true)
+    }
+
     override func load() {
         let capture = self.capture
+        DispatchQueue.main.async {
+            Self.loaded = self
+            if Self.liveViewWanted { Self.openLiveView() }
+        }
         capture.queue.async { [weak self] in
             capture.onEvent = { name, data in
                 DispatchQueue.main.async { self?.notifyListeners(name, data: data) }
@@ -34,7 +48,7 @@ final class SessionCapturePlugin: CAPPlugin, CAPBridgedPlugin {
         if #available(iOS 16.2, *) {
             // Left on the Lock Screen by an app that was killed.
             capture.queue.async {
-                if (self.capture.status()["sessionId"] as? String ?? "").isEmpty { RecordingActivity.endAll() }
+                if self.capture.status()["running"] as? Bool != true { RecordingActivity.endAll() }
             }
         }
     }
@@ -57,6 +71,7 @@ final class SessionCapturePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func start(_ call: CAPPluginCall) {
         let window = call.getDouble("windowSeconds") ?? 10, step = call.getDouble("stepSeconds") ?? 5
+        let keep = call.getBool("keep") ?? false
         let open: (Bool) -> Void = { granted in
             DispatchQueue.main.async {
                 let orientation: AVAudioSession.StereoOrientation
@@ -68,7 +83,7 @@ final class SessionCapturePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 self.run(call) {
                     guard granted else { throw SessionCapture.Failure.denied }
-                    try $0.start(windowSeconds: window, stepSeconds: step, orientation: orientation)
+                    try $0.start(windowSeconds: window, stepSeconds: step, orientation: orientation, keep: keep)
                     return $0.status()
                 }
             }
@@ -162,6 +177,12 @@ final class SessionCapturePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func rejectTune(_ call: CAPPluginCall) {
         let id = call.getString("tuneId") ?? ""
         run(call) { $0.reject(id); return nil }
+    }
+
+    // The last of it is sent before this resolves.
+    @objc func stream(_ call: CAPPluginCall) {
+        let on = call.getBool("on") ?? false
+        run(call) { $0.stream(on); return nil }
     }
 
     @objc func recentAudio(_ call: CAPPluginCall) {

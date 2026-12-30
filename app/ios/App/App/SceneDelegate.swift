@@ -24,6 +24,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             window?.rootViewController = FolkFriendBridge()
         }
         window?.makeKeyAndVisible()
+        openLiveView(connectionOptions.urlContexts)
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
@@ -44,7 +45,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     #endif
 
+    // A tap on the Live Activity (TuneWidget.swift).
+    private func openLiveView(_ contexts: Set<UIOpenURLContext>) {
+        guard contexts.contains(where: { $0.url.scheme == "folkfriend" && $0.url.host == "live" }) else { return }
+        SessionCapturePlugin.openLiveView()
+    }
+
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        openLiveView(URLContexts)
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
     }
 

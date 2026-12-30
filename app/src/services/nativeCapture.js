@@ -16,6 +16,11 @@ export const NATIVE_SAMPLE_RATE = 48000;
 // stop being carried forward and the level reads as nothing.
 const FRESH_MS = 1500;
 
+function samplesFrom(base64) {
+    const bytes = Uint8Array.from(atob(base64 || ''), c => c.charCodeAt(0));
+    return Float32Array.from(new Int16Array(bytes.buffer, 0, bytes.byteLength >> 1), s => s / 32768);
+}
+
 export class NativeCapture {
     // `plugin` is the Capacitor plugin and `readFile(path)` resolves to a
     // file's bytes. `beforeStart` gives the web view's microphone back first.
@@ -33,13 +38,26 @@ export class NativeCapture {
         this._clock = {};
         this._at = -Infinity;
         this._handlers = {};
+        // Who has the microphone open: 'listen' (the live view or a session),
+        // 'monitor' (Search, practising) and 'record' (a search recording).
+        // Only 'listen' identifies tunes, goes on in the background and is
+        // shown on the Lock Screen.
+        this._holders = new Set();
+        this._options = {};
+        this._changing = Promise.resolve();
+        this._taps = new Set();
     }
 
-    // 'windows', 'segment', 'level', 'status'. One plugin subscription each,
+    // 'windows', 'segment', 'level', 'status', 'openLiveView'. One plugin subscription each,
     // for the life of the app.
     async connect() {
         await Promise.all([
             this.plugin.addListener('windows', () => this._emit('windows')),
+            this.plugin.addListener('openLiveView', () => this._emit('openLiveView')),
+            this.plugin.addListener('audio', ({ pcm }) => {
+                const chunk = samplesFrom(pcm);
+                for (const tap of this._taps) tap(chunk, this.sampleRate);
+            }),
             this.plugin.addListener('segment', data => this._emit('segment', data)),
             this.plugin.addListener('state', status => this._adopt(status)),
             this.plugin.addListener('level', data => {
@@ -85,14 +103,55 @@ export class NativeCapture {
 
     async status() { return this._adopt(await this.plugin.status()); }
 
-    async start({ windowSeconds, stepSeconds }) {
-        await this.beforeStart();
-        return this._adopt(await this.plugin.start({ windowSeconds, stepSeconds }));
+    held(holder) { return this._holders.has(holder); }
+
+    // One change at a time, each for the holders there are when its turn comes.
+    _apply() {
+        const run = async () => {
+            if (this._holders.size) {
+                return this._adopt(await this.plugin.start({ ...this._options, keep: this.held('listen') }));
+            }
+            await this.plugin.stop();
+            return this.status();
+        };
+        const result = this._changing.then(run);
+        this._changing = result.catch(() => {});
+        return result;
     }
 
-    async stop() {
-        await this.plugin.stop();
-        return this.status();
+    async start({ windowSeconds, stepSeconds }, holder = 'listen') {
+        if (holder === 'listen') await this.beforeStart();
+        if (holder === 'listen' || !this.held('listen')) this._options = { windowSeconds, stepSeconds };
+        this._holders.add(holder);
+        try {
+            return await this._apply();
+        } catch (e) {
+            this._holders.delete(holder);
+            throw e;
+        }
+    }
+
+    // Closes the microphone when nobody else has it open.
+    stop(holder = 'listen') {
+        this._holders.delete(holder);
+        return this._apply();
+    }
+
+    // `tap(chunk, sampleRate)` for all audio from now on. The returned function
+    // ends it, and resolves when the last chunk has been delivered.
+    tapAudio(tap) {
+        this._taps.add(tap);
+        const on = this.plugin.stream({ on: true });
+        on.catch(e => console.warn('Could not read the microphone:', e && e.message));
+        return async () => {
+            if (!this._taps.has(tap)) return;
+            try {
+                await on;
+                if (this._taps.size === 1) await this.plugin.stream({ on: false });
+            } finally {
+                this._taps.delete(tap);
+            }
+        };
     }
 
     async retry() { return this._adopt(await this.plugin.retry()); }
@@ -151,9 +210,7 @@ export class NativeCapture {
 
     async recentAudio() {
         const { pcm, sampleRate } = await this.plugin.recentAudio();
-        const bytes = Uint8Array.from(atob(pcm || ''), c => c.charCodeAt(0));
-        const samples = new Int16Array(bytes.buffer, 0, bytes.byteLength >> 1);
-        return { pcm: Float32Array.from(samples, s => s / 32768), sampleRate };
+        return { pcm: samplesFrom(pcm), sampleRate };
     }
 
     // Gives the native detector the index the page has loaded, unless it has

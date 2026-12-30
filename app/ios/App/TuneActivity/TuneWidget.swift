@@ -11,7 +11,7 @@ struct TuneWidget: Widget {
                     .font(.title2)
                     .foregroundStyle(.cyan)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(context.state.recording ? "FolkFriend · Recording" : "FolkFriend · Session")
+                    Text(heading(context.state))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     title(context)
@@ -19,19 +19,20 @@ struct TuneWidget: Widget {
                         .lineLimit(2)
                 }
                 Spacer(minLength: 4)
-                Text(context.attributes.started, style: .timer)
+                Text(context.state.started, style: .timer)
                     .font(.subheadline.monospacedDigit())
                     .multilineTextAlignment(.trailing)
                     .frame(maxWidth: 85)
             }
             .padding()
+            .widgetURL(liveViewURL)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Image(systemName: "waveform").foregroundStyle(.cyan)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.attributes.started, style: .timer)
+                    Text(context.state.started, style: .timer)
                         .monospacedDigit()
                         .frame(maxWidth: 85)
                 }
@@ -41,13 +42,22 @@ struct TuneWidget: Widget {
             } compactLeading: {
                 Image(systemName: "waveform").foregroundStyle(.cyan)
             } compactTrailing: {
-                Text(context.attributes.started, style: .timer)
+                Text(context.state.started, style: .timer)
                     .monospacedDigit()
                     .frame(maxWidth: 52)
             } minimal: {
                 Image(systemName: "waveform").foregroundStyle(.cyan)
             }
+            .widgetURL(liveViewURL)
         }
+    }
+
+    // Opened by SceneDelegate.
+    private let liveViewURL = URL(string: "folkfriend://live")
+
+    private func heading(_ state: TuneAttributes.ContentState) -> String {
+        if state.recording { return "FolkFriend · Recording" }
+        return state.session ? "FolkFriend · Session" : "FolkFriend · Live view"
     }
 
     private func title(_ context: ActivityViewContext<TuneAttributes>) -> Text {

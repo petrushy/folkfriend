@@ -138,6 +138,9 @@ function withDeadline(promise, ms, label, onLate) {
     ]).finally(() => clearTimeout(timer));
 }
 
+// At most five minutes of a search recording kept for "Save clip".
+const NATIVE_RECORDING_CHUNKS = Math.ceil(5 * 60 * 48000 / 1024);
+
 class MicService {
     constructor() {
         this.micProcessor = null;
@@ -289,6 +292,7 @@ class MicService {
     // this so a concurrent file analysis cannot change how their samples are
     // interpreted — see backend._applySampleRateForJob.
     get sampleRate() {
+        if (this._native) return this._native.sampleRate;
         return (this.audioCtx && this.audioCtx.sampleRate) || this._recordingSampleRate || null;
     }
 
@@ -516,6 +520,11 @@ class MicService {
     // seconds, which reads as broken. A tap is also new information — the user
     // has probably just hung up the call that took the microphone.
     ensureMicHealthy({ force = false } = {}) {
+        if (this._native) {
+            return force
+                ? this._native.retry().then(status => !status.problem)
+                : Promise.resolve(!this._native.problem);
+        }
         if (!this._mode) return Promise.resolve(true);
         if (this._recovering) return this._recovering;
         if (force) {
@@ -910,7 +919,7 @@ class MicService {
     }
 
     async startRecording() {
-        if (this._nativeRunning) throw new Error('The microphone is in use by a session.');
+        if (this._native && this._native.held('listen')) throw new Error('The microphone is in use by a session.');
         if (store.isRecording()) {
             return;
         }
@@ -928,7 +937,7 @@ class MicService {
         });
 
         try {
-            await this._openPipeline('recording');
+            await (this._native ? this._openNative('recording') : this._openPipeline('recording'));
         } catch (e) {
             // finishOpening must run before stopRecording, which awaits it.
             this.finishOpening();
@@ -942,7 +951,6 @@ class MicService {
     }
 
     async startContinuous(durationSecs) {
-        if (this._nativeRunning) return;
         // Serialise against any in-flight startContinuous/stopContinuous so a
         // rapid toggle cannot leave two AudioContexts alive at once.
         if (this._continuousTransition) await this._continuousTransition;
@@ -954,7 +962,7 @@ class MicService {
         // Search screen while a recording is running, and must not have to be
         // disabled to stay safe.
         if (this._mode === 'recording') {
-            await this._teardownPipeline();
+            await (this._native ? this._closeNative() : this._teardownPipeline());
         }
 
         this._continuousTransition = (async () => {
@@ -963,7 +971,9 @@ class MicService {
             this._ringBuffer = [];
 
             try {
-                await this._openPipeline('continuous', durationSecs);
+                await (this._native
+                    ? this._openNative('continuous')
+                    : this._openPipeline('continuous', durationSecs));
             } catch (e) {
                 store.setSearchState(store.searchStates.READY);
                 throw e;
@@ -983,14 +993,18 @@ class MicService {
 
     // `tap(chunk, sampleRate)` for every continuous chunk until removed. The
     // chunk is shared with the ring buffer: read it, never modify it.
-    addContinuousTap(tap) { this._continuousTaps.add(tap); return () => this._continuousTaps.delete(tap); }
+    addContinuousTap(tap) {
+        if (this._native) return this._native.tapAudio(tap);
+        this._continuousTaps.add(tap);
+        return () => this._continuousTaps.delete(tap);
+    }
 
     // ---- the iOS app's own recorder ----------------------------------------
     //
-    // There, a native engine owns the microphone for a session or the live
-    // view (services/nativeCapture.js), so that both survive the lock screen.
-    // This service still opens the web view's microphone for everything else,
-    // and never both at once.
+    // There, a native engine owns the microphone (services/nativeCapture.js),
+    // so that a session and the live view survive the lock screen. This
+    // service then never opens the web view's own. What is opened here, for a
+    // search or practising, holds the same engine.
     useNative(native) {
         this._native = native;
         native.on('level', ({ silent }) => {
@@ -1007,10 +1021,46 @@ class MicService {
 
     get _nativeRunning() { return !!(this._native && this._native.running); }
 
-    // Closes the web view's microphone, whatever has it open.
+    async _openNative(mode) {
+        this._mode = mode;
+        this._recordingSampleRate = this._native.sampleRate;
+        const recording = mode === 'recording';
+        if (recording) await ffBackend.setSampleRate(this._native.sampleRate);
+        await this._native.start({ windowSeconds: 10, stepSeconds: 5 }, recording ? 'record' : 'monitor');
+        if (!recording) return;
+        // The detector takes windows of exactly this size, and the rest of a
+        // window at the end is dropped, as from the web view's microphone.
+        let rest = new Float32Array(0);
+        this._endNativeTap = this._native.tapAudio(chunk => {
+            const samples = new Float32Array(rest.length + chunk.length);
+            samples.set(rest);
+            samples.set(chunk, rest.length);
+            let at = 0;
+            for (; at + this.bufferSize <= samples.length; at += this.bufferSize) {
+                const piece = samples.slice(at, at + this.bufferSize);
+                this._recordingPcm.push(piece);
+                if (this._recordingPcm.length > NATIVE_RECORDING_CHUNKS) this._recordingPcm.shift();
+                ffBackend.feedSinglePCMWindow(piece);
+            }
+            rest = samples.slice(at);
+        });
+    }
+
+    async _closeNative() {
+        const mode = this._mode;
+        this._mode = null;
+        const endTap = this._endNativeTap;
+        this._endNativeTap = null;
+        try {
+            if (endTap) await endTap();
+        } finally {
+            if (mode) await this._native.stop(mode === 'recording' ? 'record' : 'monitor');
+        }
+    }
+
+    // The live view or a session is starting: a search recording gives way.
     async releaseForNative() {
-        if (this._mode === 'recording') await this._endCapture();
-        else if (this._mode || this._continuousTransition) await this.stopContinuous();
+        if (this._mode === 'recording') await this._closeNative();
     }
 
     // What was just heard, from whichever microphone is open.
@@ -1032,7 +1082,6 @@ class MicService {
     }
 
     async stopContinuous() {
-        if (this._nativeRunning) return;
         if (this._continuousTransition) {
             // Wait for any in-flight start before tearing down — otherwise we
             // may try to disconnect resources that haven't been wired up yet.
@@ -1045,6 +1094,8 @@ class MicService {
         this._rmsSquaredSum = 0;
         this._rmsSampleCount = 0;
         this._peakSquared = 0;
+        // Still open for the live view or a session.
+        if (this._native && this._native.held('listen')) return;
         store.setSearchState(store.searchStates.READY);
     }
 
@@ -1083,6 +1134,7 @@ class MicService {
     // Shared stop path: mark the capture as no longer wanted, let any in-flight
     // recovery notice (via the generation bump) and finish, then tear down.
     async _endCapture() {
+        if (this._native) return this._closeNative();
         this._captureGeneration++;
         this._mode = null;
         this._continuousDurationSecs = null;

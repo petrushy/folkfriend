@@ -15,12 +15,13 @@ final class RecordingActivity {
     private var lastUpdate: Task<Void, Never>?
     private var ended = false
 
-    init?(started: Date = Date(), recording: Bool = true) {
+    init?(_ state: TuneAttributes.ContentState) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
-        shown = .init(title: nil, recording: recording, interrupted: false)
+        shown = state
         do {
-            activity = try Activity.request(attributes: TuneAttributes(started: started), content: Self.content(shown))
+            activity = try Activity.request(attributes: TuneAttributes(), content: Self.content(shown))
         } catch {
+            NSLog("The Live Activity could not start: %@", String(describing: error))
             return nil
         }
     }
@@ -31,8 +32,7 @@ final class RecordingActivity {
 
     // Called for every window heard, all evening: only a change, or an
     // activity about to go stale, is worth an update.
-    func update(title: String?, recording: Bool = true, interrupted: Bool = false) {
-        let state = TuneAttributes.ContentState(title: title, recording: recording, interrupted: interrupted)
+    func update(_ state: TuneAttributes.ContentState) {
         guard !ended, state != shown || Date().timeIntervalSince(updatedAt) > Self.refreshEvery else { return }
         shown = state
         updatedAt = Date()

@@ -70,11 +70,12 @@ class Phone {
             ...(this.ended ? { recordingEnded: this.ended } : {}),
         };
     }
-    _start() {
+    _start({ keep }) {
         if (!this.running) Object.assign(this, { running: true, t: 0, seq: 0, pending: [] });
+        this.keep = keep;
         return this._status();
     }
-    _stop() { this._endSession(); this.running = false; this.pending = []; }
+    _stop() { this._endSession(); this.running = false; this.keep = false; this.pending = []; }
     _retry() { this.problem = ''; return this._status(); }
     _beginSession({ sessionId, seconds }) {
         if (this.sessionId !== sessionId) {
@@ -545,6 +546,45 @@ await test('a microphone taken by a call is shown, and shown to be back', async 
     assert.equal(p.live.micHealthy, false);
     assert.equal(await p.live.retryMicrophone(), true);
     assert.equal(p.live.micHealthy, true);
+});
+
+await test('the live view alone is kept for the Lock Screen, and hands over to and from a session', async () => {
+    reset();
+    const p = await load();
+    await p.live.setLiveViewActive(true);
+    assert.equal(phone.running && phone.keep, true);
+    assert.equal(phone.sessionId, null);
+    phone.awake = false;
+    phone.play(4, 60);
+    phone.awake = true;
+    phone.play(4, 5);
+    await settle();
+    assert.deepEqual(p.live.liveDetections.map(d => d.tuneId), ['4'], 'heard while locked');
+    await p.live.start(10, 5);
+    await p.live.stop();
+    assert.equal(phone.running && phone.keep, true, 'the live view still listens');
+    await p.live.setLiveViewActive(false);
+    assert.equal(phone.running, false);
+});
+
+await test('practising and the live view share the microphone until the last one leaves', async () => {
+    reset();
+    const { live, native } = await load();
+    await native.start({ windowSeconds: 10, stepSeconds: 5 }, 'monitor');
+    assert.equal(phone.running, true);
+    assert.equal(phone.keep, false, 'nothing for the Lock Screen');
+    await live.setLiveViewActive(true);
+    assert.equal(phone.keep, true);
+    await live.setLiveViewActive(false);
+    assert.equal(phone.running, true);
+    assert.equal(phone.keep, false);
+    // Leaving and coming back at once ends with it open.
+    const left = native.stop('monitor');
+    await native.start({ windowSeconds: 10, stepSeconds: 5 }, 'monitor');
+    await left;
+    assert.equal(phone.running, true);
+    await native.stop('monitor');
+    assert.equal(phone.running, false);
 });
 
 await rm(tmpDir, { recursive: true, force: true });

@@ -64,6 +64,15 @@ final class SessionCapture {
 
     // ---- listening
     private var running = false
+    // Wanted by the live view or a session: identify tunes, go on in the
+    // background and show the tune on the Lock Screen. Without it the
+    // microphone is only open for something on screen (a search, practising).
+    private var keep = false
+    private var kept: Bool { keep || sessionID != nil }
+    // A live view left open in a pocket, with no session and no music.
+    private var dozing = false
+    private var lastTuneAt = Date()
+    private static let dozeAfter = 30.0 * 60
     private var engine: AVAudioEngine?
     private var format: AVAudioFormat?
     private var converter: AVAudioConverter?
@@ -106,6 +115,9 @@ final class SessionCapture {
     private var journalCount = 0
     private var confirmer = TuneConfirmer()
     private var activity: AnyObject?
+    private var activityStarting = false
+    private var listeningSince = Date()
+    private var streaming: [Float]?
 
     // ---- its recording
     private var writer: AACTrackWriter?
@@ -172,12 +184,13 @@ final class SessionCapture {
 
     // MARK: - Listening
 
-    func start(windowSeconds: Double, stepSeconds: Double, orientation: AVAudioSession.StereoOrientation) throws {
+    func start(windowSeconds: Double, stepSeconds: Double, orientation: AVAudioSession.StereoOrientation, keep: Bool) throws {
         self.orientation = orientation
-        if running { return }
-        self.windowSeconds = min(10, max(5, windowSeconds))
-        self.stepSeconds = max(2, stepSeconds)
+        if running { return setKeep(keep, windowSeconds, stepSeconds) }
         frames = 0
+        lastLevelFrame = 0
+        silentFrames = 0
+        mono = []
         seq = 0
         windows = []
         latency = nil
@@ -191,7 +204,7 @@ final class SessionCapture {
             close()
             throw error
         }
-        loadIndex()
+        setKeep(keep, windowSeconds, stepSeconds)
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 2, repeating: 2)
         timer.setEventHandler { [weak self] in self?.check() }
@@ -199,20 +212,49 @@ final class SessionCapture {
         watchdog = timer
     }
 
+    private func setKeep(_ wanted: Bool, _ windowSeconds: Double, _ stepSeconds: Double) {
+        guard wanted != keep else { return }
+        keep = wanted
+        if wanted {
+            self.windowSeconds = min(10, max(5, windowSeconds))
+            self.stepSeconds = max(2, stepSeconds)
+            windows = []
+            confirmer = TuneConfirmer()
+            listeningSince = Date()
+            lastTuneAt = Date()
+            nextQuery = frames + max(0, Int(5 * Self.rate) - mono.count)
+            loadIndex()
+            startActivity()
+        } else if sessionID == nil {
+            stoppedListening()
+        }
+    }
+
+    private func stoppedListening() {
+        dozing = false
+        windows = []
+        endActivity()
+        // Tens of megabytes that nothing needs until the next time.
+        analysis.async { self.detector = nil; self.loadedSignature = nil }
+    }
+
     func stop() {
         guard running else { return }
         endSession()
+        keep = false
         running = false
+        streaming = nil
         watchdog?.cancel()
         watchdog = nil
         close()
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
-        windows = []
-        // Tens of megabytes that nothing needs until the next capture.
-        analysis.async { self.detector = nil; self.loadedSignature = nil }
+        stoppedListening()
     }
 
     func retry() { if running { reopen() } }
+
+    // Out of sight, only a session or the live view may use the microphone.
+    private var mayListen: Bool { running && !(inBackground && (dozing || !kept)) }
 
     private func open() throws {
         #if DEBUG
@@ -308,7 +350,7 @@ final class SessionCapture {
     }
 
     private func reopen() {
-        guard running, !(inBackground && sessionID == nil) else { return }
+        guard mayListen else { return }
         close()
         do { try open() } catch { lost(error.localizedDescription) }
     }
@@ -316,7 +358,16 @@ final class SessionCapture {
     // Every two seconds. An interruption's end is not always announced, and a
     // microphone can go quiet without any notification at all.
     private func check() {
-        guard running, !(inBackground && sessionID == nil) else { return }
+        guard mayListen else { return }
+        if inBackground, sessionID == nil, Date().timeIntervalSince(lastTuneAt) > Self.dozeAfter {
+            dozing = true
+            close()
+            endActivity()
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            return
+        }
+        // iOS can refuse one, e.g. while the permission question is still up.
+        if !inBackground { startActivity() }
         #if DEBUG
         if Self.testFile != nil { return }
         #endif
@@ -329,12 +380,16 @@ final class SessionCapture {
         }
     }
 
-    // Only a session may keep the microphone while the app is out of sight.
     private func movedToBackground(_ background: Bool) {
         inBackground = background
         guard running else { return }
-        if sessionID == nil {
-            if background { close() } else { reopen() }
+        if background {
+            lastTuneAt = Date()
+            if !kept { close() }
+        } else {
+            if dozing || !kept { dozing = false; reopen() }
+            // It may have been refused while out of sight.
+            startActivity()
         }
         if !background { emitState() }
     }
@@ -390,6 +445,7 @@ final class SessionCapture {
             }
             let mixed = sum / Float(channels)
             mono.append(mixed)
+            streaming?.append(mixed)
             rmsSum += Double(mixed * mixed)
         }
         rmsCount += count
@@ -403,8 +459,30 @@ final class SessionCapture {
             for channel in 0..<channels { data[channel].update(repeating: 0, count: count) }
         }
         record(buffer)
-        if frames >= nextQuery, !analysing { analyse() }
+        if frames >= nextQuery, kept, !analysing { analyse() }
+        if let waiting = streaming, waiting.count >= Int(Self.rate / 4) { emitStream() }
         if frames - lastLevelFrame >= Int(Self.rate / 4) { emitLevel() }
+    }
+
+    // The microphone, mono, for a page that wants the audio itself: a search
+    // recording, or the set view's diagnostic run.
+    func stream(_ on: Bool) {
+        if on { streaming = streaming ?? [] } else { emitStream(); streaming = nil }
+    }
+
+    private func emitStream() {
+        guard let samples = streaming, !samples.isEmpty else { return }
+        streaming = []
+        onEvent?("audio", ["pcm": Self.pcm(samples).base64EncodedString()])
+    }
+
+    private static func pcm<S: Sequence>(_ samples: S) -> Data where S.Element == Float {
+        var data = Data()
+        for sample in samples {
+            var value = Int16(max(-1, min(1, sample)) * 32767).littleEndian
+            withUnsafeBytes(of: &value) { data.append(contentsOf: $0) }
+        }
+        return data
     }
 
     private func emitLevel() {
@@ -438,7 +516,7 @@ final class SessionCapture {
             let took = Date().timeIntervalSince(began)
             self.queue.async {
                 self.analysing = false
-                guard self.running else { return }
+                guard self.running, self.kept else { return }
                 // Twice the analysis time keeps the phone idle half of the
                 // time at most; never faster than 2 s. Out of sight there is
                 // nobody to see it sooner, so the slower configured step.
@@ -469,12 +547,13 @@ final class SessionCapture {
                 line.append(0x0A)
                 if (try? journal.write(contentsOf: line)) != nil { journalCount += 1 } else { window.n = nil }
             }
-            let candidates = window.results.map {
-                TuneConfirmer.Candidate(tuneID: $0.tuneID, title: $0.title, score: $0.score)
-            }
-            _ = confirmer.hear(candidates, contour: window.contour, at: window.seconds)
-            updateActivity()
         }
+        let candidates = window.results.map {
+            TuneConfirmer.Candidate(tuneID: $0.tuneID, title: $0.title, score: $0.score)
+        }
+        _ = confirmer.hear(candidates, contour: window.contour, at: window.seconds)
+        if confirmer.title != nil { lastTuneAt = Date() }
+        updateActivity()
         windows.append(window)
         onEvent?("windows", ["seq": seq])
     }
@@ -500,12 +579,7 @@ final class SessionCapture {
 
     // The last seconds heard, mono, for "analyse what I just heard".
     func recentAudio() -> Data {
-        var data = Data(capacity: mono.count * 2)
-        for sample in mono.suffix(Int(windowSeconds * Self.rate)) {
-            var value = Int16(max(-1, min(1, sample)) * 32767).littleEndian
-            withUnsafeBytes(of: &value) { data.append(contentsOf: $0) }
-        }
-        return data
+        Self.pcm(mono.suffix(Int(windowSeconds * Self.rate)))
     }
 
     // MARK: - The tune index, as the page has it loaded
@@ -574,7 +648,7 @@ final class SessionCapture {
             } catch { return completion(error) }
             if let previous { try? FileManager.default.removeItem(at: previous) }
             self.queue.async {
-                let wanted = self.running
+                let wanted = self.running && self.kept
                 self.analysis.async {
                     self.detector = wanted ? fresh : nil
                     self.loadedSignature = wanted ? signature : nil
@@ -614,8 +688,7 @@ final class SessionCapture {
         sessionID = id
         sessionStartFrame = frames
         sessionStartSeconds = at
-        confirmer = TuneConfirmer()
-        startActivity(at: at)
+        updateActivity()
     }
 
     func endSession() {
@@ -624,8 +697,7 @@ final class SessionCapture {
         try? journal?.close()
         journal = nil
         sessionID = nil
-        endActivity()
-        if inBackground { close() }
+        if keep { updateActivity() } else { stoppedListening() }
     }
 
     // MARK: - Recording
@@ -753,14 +825,18 @@ final class SessionCapture {
 
     // MARK: - Lock Screen
 
-    private func startActivity(at: Double) {
-        guard #available(iOS 16.2, *) else { return }
-        let started = Date().addingTimeInterval(-at)
+    private var activityWanted: Bool { running && kept && !dozing }
+
+    private func startActivity() {
+        guard #available(iOS 16.2, *), activityWanted, activity == nil, !activityStarting else { return }
+        activityStarting = true
+        let state = activityState
         DispatchQueue.main.async {
-            let activity = RecordingActivity(started: started, recording: false)
+            let activity = RecordingActivity(state)
             self.queue.async {
+                self.activityStarting = false
                 // Ended again before it began.
-                guard self.sessionID != nil else {
+                guard self.activityWanted else {
                     DispatchQueue.main.async { activity?.end() }
                     return
                 }
@@ -770,10 +846,19 @@ final class SessionCapture {
         }
     }
 
+    @available(iOS 16.2, *)
+    private var activityState: TuneAttributes.ContentState {
+        // To the second, or every update would look like a change.
+        let began = sessionID == nil ? listeningSince : Date().addingTimeInterval(-(sessionSeconds ?? 0))
+        return .init(title: confirmer.title, session: sessionID != nil, recording: writer != nil,
+                     interrupted: problem != nil,
+                     started: Date(timeIntervalSince1970: began.timeIntervalSince1970.rounded()))
+    }
+
     private func updateActivity() {
         guard #available(iOS 16.2, *), let activity = activity as? RecordingActivity else { return }
-        let title = confirmer.title, recording = writer != nil, paused = problem != nil
-        DispatchQueue.main.async { activity.update(title: title, recording: recording, interrupted: paused) }
+        let state = activityState
+        DispatchQueue.main.async { activity.update(state) }
     }
 
     private func endActivity() {

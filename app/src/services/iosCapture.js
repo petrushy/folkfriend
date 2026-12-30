@@ -9,6 +9,7 @@ import micService from './mic.js';
 import sessionRecorder from './sessionRecorder.js';
 import store from './store.js';
 import { NativeCapture } from './nativeCapture.js';
+import { openLiveView } from './liveView.js';
 
 export function startIosCapture() {
     if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('SessionCapture')) return;
@@ -20,12 +21,16 @@ export function startIosCapture() {
     sessionRecorder.useNative(native);
     liveAnalysisService.useNative(native);
 
-    let wasRunning = false;
+    // For a session or the live view. mic.js does it for what it opens itself.
+    let wasListening = false;
     native.on('status', ({ running }) => {
-        if (!!running === wasRunning) return;
-        wasRunning = !!running;
-        store.setSearchState(running ? store.searchStates.LISTENING : store.searchStates.READY);
+        const listening = !!running && native.held('listen');
+        if (listening === wasListening) return;
+        wasListening = listening;
+        if (listening) store.setSearchState(store.searchStates.LISTENING);
+        else if (store.isListening() && !native.held('monitor')) store.setSearchState(store.searchStates.READY);
     });
+    native.on('openLiveView', () => openLiveView());
     native.connect().catch(e => console.warn('The recorder is not available:', e && e.message));
 
     const sync = () => {

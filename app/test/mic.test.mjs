@@ -1080,6 +1080,87 @@ await test('a page left in playback audio mode by the recording player can still
     }
 });
 
+// --- the iOS app's own recorder ---------------------------------------------
+
+async function loadNative() {
+    const loaded = await loadMic();
+    const { NativeCapture } = await import(path.join(srcDir, 'nativeCapture.js'));
+    const heard = {};
+    const plugin = {
+        running: false, streaming: false, refuse: false, left: null,
+        async addListener(name, fn) { heard[name] = fn; },
+        async status() { return { running: this.running, problem: '' }; },
+        async start() {
+            if (this.refuse) throw new Error('denied');
+            this.running = true;
+            return this.status();
+        },
+        async stop() { this.running = false; },
+        async retry() { return this.status(); },
+        async stream({ on }) {
+            if (!on && this.left) { this.say(this.left); this.left = null; }
+            this.streaming = on;
+        },
+        say(samples) {
+            heard.audio({ pcm: Buffer.from(Int16Array.from(samples, s => s * 32767).buffer).toString('base64') });
+        },
+        async recentAudio() { return { pcm: '', sampleRate: 48000 }; },
+    };
+    const native = new NativeCapture(plugin, { beforeStart: () => loaded.mic.releaseForNative() });
+    loaded.mic.useNative(native);
+    await native.connect();
+    return { ...loaded, native, plugin };
+}
+
+await test('iOS: a search recording comes whole from the native microphone, never the web view\'s', async () => {
+    const { mic, store, plugin } = await loadNative();
+    await mic.startRecording();
+    assert.equal(env.streams.length, 0, 'getUserMedia is not used');
+    assert.ok(store.isRecording());
+    assert.equal(plugin.streaming, true);
+    plugin.say(new Float32Array(1500).fill(0.25));
+    plugin.say(new Float32Array(500).fill(0.5));
+    // What the phone had not sent yet when it was told to stop.
+    plugin.left = new Float32Array(1096).fill(0.5);
+    await mic.stopRecording();
+    const pcm = store.state.lastRecordedPcm;
+    assert.equal(pcm.length, 3072);
+    assert.ok(Math.abs(pcm[1499] - 0.25) < 1e-3 && Math.abs(pcm[1500] - 0.5) < 1e-3, 'in order');
+    assert.equal(mic.sampleRate, 48000);
+    assert.equal(plugin.running, false);
+    assert.equal(plugin.streaming, false);
+});
+
+await test('iOS: a refused microphone leaves the search ready to try again', async () => {
+    const { mic, store, plugin, native } = await loadNative();
+    plugin.refuse = true;
+    await assert.rejects(mic.startRecording(), /denied/);
+    assert.ok(store.isReady());
+    assert.equal(native.held('record'), false);
+    plugin.refuse = false;
+    await mic.startRecording();
+    assert.ok(store.isRecording());
+    await mic.stopRecording();
+});
+
+await test('iOS: the live view takes over from a search recording, and monitoring outlives it', async () => {
+    const { mic, native, plugin } = await loadNative();
+    await mic.startRecording();
+    await native.start({ windowSeconds: 10, stepSeconds: 5 });
+    assert.equal(native.held('record'), false);
+    assert.equal(plugin.running, true);
+    await assert.rejects(mic.startRecording(), /in use/);
+    await native.stop();
+    assert.equal(plugin.running, false);
+    await mic.startContinuous(10);
+    assert.equal(env.streams.length, 0);
+    await native.start({ windowSeconds: 10, stepSeconds: 5 });
+    await native.stop();
+    assert.equal(plugin.running, true);
+    await mic.stopContinuous();
+    assert.equal(plugin.running, false);
+});
+
 await rm(tmpDir, { recursive: true, force: true });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

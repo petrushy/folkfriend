@@ -1140,6 +1140,10 @@ changing shared code:
 - `services/iosCapture.js` hands `services/nativeCapture.js` to `mic.js`,
   `sessionRecorder.js` and `liveAnalysis.js` through `useNative()`. Those three
   must not import it: their test harnesses rewrite a fixed list of imports.
+- **The web view's microphone is never opened there.** `mic.js` holds the engine
+  for a search or practising (`_openNative`), `liveAnalysis.js` for the live view
+  and sessions. It closes when the last holder lets go. Only the live view and
+  sessions go on in the background and show the tune on the Lock Screen.
 - **Never rely on an event from the engine.** The page may be suspended for an
   hour or restarted. It asks for windows after a cursor and for stored pieces.
 - **A native audio file is released only after its IndexedDB write succeeded.**
