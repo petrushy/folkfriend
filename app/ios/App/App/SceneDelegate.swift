@@ -21,7 +21,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         #endif
         if window?.rootViewController == nil {
+            #if DEBUG
+            window?.rootViewController = FolkFriendBridge()
+            #else
             window?.rootViewController = CAPBridgeViewController()
+            #endif
         }
         window?.makeKeyAndVisible()
 

@@ -3,8 +3,8 @@ import Foundation
 
 // A checkpoint is a snapshot of one recording. Times refer to the audio
 // sample clock, so a delayed query can still be located in the original CAF.
-struct RecordingJournal: Encodable {
-    struct Window: Encodable {
+struct RecordingJournal: Codable {
+    struct Window: Codable {
         let startFrame: Int
         let endFrame: Int
         let completedAt: Date
@@ -14,7 +14,7 @@ struct RecordingJournal: Encodable {
         let score: Float?
     }
 
-    let version = 1
+    var version = 1
     let startedAt: Date
     let sampleRate: Int
     var windows: [Window] = []
