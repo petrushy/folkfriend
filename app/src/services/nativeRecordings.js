@@ -5,8 +5,8 @@
 // about the tune list: the history goes through the same bias, thresholds and
 // clustering as a file analysed here, so the two cannot drift.
 //
-// Nothing here removes a native recording. The CAF is the lossless original;
-// the app gets a stereo AAC copy.
+// The CAF is the lossless original; the app gets a stereo AAC copy. Importing
+// never removes the original, only removeNativeTake() does.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import store from './store.js';
 import { headroomBytes, importAudioFile, probeManifest, MAX_IMPORT_AUDIO_BYTES } from './sessionAudioStore.js';
@@ -75,28 +75,49 @@ export function detectionsFromHistory(history) {
     return buildSessionDetections(matches, OPTIONS, { final: true });
 }
 
-// { takes: [{ id, sessionId, startedAt, seconds, history, imported, hasAudio }],
-// unfinished }, newest first. `unfinished` counts takes that were never closed,
-// which includes one being recorded now.
+// { takes: [{ id, sessionId, startedAt, seconds, bytes, history, imported,
+// hasAudio, copied }], unfinished: [{ id, startedAt, bytes }] }, newest first.
+// `copied` is whether Past Sessions really has its audio. `unfinished` are takes
+// that were never closed, without one being recorded now.
 export async function listNativeTakes() {
     const [{ takes, unfinished }, sessions] = await Promise.all([
         NativeRecording.list(), store.getLiveSessionsStrict(),
     ]);
     const stored = new Set(sessions.map(s => s.id));
-    const listed = await Promise.all(takes.map(async ({ id, history }) => {
+    const listed = await Promise.all(takes.map(async ({ id, history, bytes }) => {
         const sessionId = sessionIdForTake(id);
+        const { state } = await probeManifest(sessionId);
+        const imported = stored.has(sessionId);
         return {
             id,
             sessionId,
             history,
+            bytes,
             startedAt: Date.parse(history.startedAt),
             seconds: takeSeconds(history),
-            imported: stored.has(sessionId),
-            hasAudio: (await probeManifest(sessionId)).state !== 'absent',
+            imported,
+            hasAudio: state !== 'absent',
+            copied: imported && state === 'ok',
         };
     }));
-    listed.sort((a, b) => b.startedAt - a.startedAt);
-    return { takes: listed, unfinished: unfinished || 0 };
+    const newestFirst = (a, b) => b.startedAt - a.startedAt;
+    return { takes: listed.sort(newestFirst), unfinished: [...unfinished].sort(newestFirst) };
+}
+
+// What the user is asked before one is deleted.
+export function deletionQuestion(take) {
+    if (take.copied) {
+        return 'Delete the original of this recording? Past Sessions keeps its tune list and a compressed copy of ' +
+            'the audio. The uncompressed original cannot be brought back.';
+    }
+    const lost = !take.history ? 'It was never finished and cannot be added to Past Sessions.'
+        : take.imported ? 'Its audio is NOT in Past Sessions, only its tune list.'
+            : 'It has NOT been added to Past Sessions.';
+    return `Delete this recording? ${lost} This is the only copy, and it cannot be brought back.`;
+}
+
+export async function removeNativeTake(take) {
+    await NativeRecording.remove({ id: take.id });
 }
 
 async function readFileInPieces(url, size) {

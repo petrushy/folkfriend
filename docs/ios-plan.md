@@ -75,7 +75,7 @@ The live test keeps the original stereo CAF in the app's Application Support
 directory. Each file has a same-name JSON history. Share the most recent pair
 using **Share last recording and history**, also available after reopening
 the test. Files are local to the app and excluded from device backups. The
-test retains takes, so long sessions consume storage until manually removed.
+test retains takes, so long sessions consume storage until deleted (below).
 The separate stereo-only probe still uses temporary storage.
 
 The history is an atomic snapshot, updated after each completed query and
@@ -101,8 +101,11 @@ and sharing still need hardware verification.
 In the regular app's debug build, **Sessions → Import recording** lists the
 finished takes. **Add to Past Sessions** saves the tune list first, then a
 stereo AAC copy of the audio. Importing the same take again adds only audio
-that is missing, so edits to the session are kept. The CAF is never changed or
-removed. Takes that were never finished are counted but cannot be added.
+that is missing, so edits to the session are kept. Importing never changes or
+removes the CAF. Takes that were never finished are listed but cannot be added.
+**Delete original** removes a CAF and its history, about 1 GB per hour, after
+asking; the question says whether Past Sessions has the audio. A file changed
+in the last 30 seconds is taken to be recording and is refused.
 
 - The history goes through the web app's own bias, thresholds and clustering
   (app/src/services/nativeRecordings.js), so the 0.6 display rule does not

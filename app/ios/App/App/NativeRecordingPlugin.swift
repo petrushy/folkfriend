@@ -9,7 +9,8 @@ final class NativeRecordingPlugin: CAPPlugin, CAPBridgedPlugin {
     let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "list", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "prepare", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "release", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "release", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise)
     ]
     private let queue = DispatchQueue(label: "folkfriend.import", qos: .userInitiated)
     private var prepared: [String: URL] = [:]
@@ -20,14 +21,50 @@ final class NativeRecordingPlugin: CAPPlugin, CAPBridgedPlugin {
                 let folder = try RecordingJournal.directory()
                 let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
                 let audio = files.filter { $0.pathExtension == "caf" }
+                var unfinished: [[String: Any]] = []
                 let takes = audio.compactMap { file -> [String: Any]? in
                     let id = file.deletingPathExtension().lastPathComponent
+                    let values = try? file.resourceValues(forKeys: [.fileSizeKey, .creationDateKey])
+                    let bytes = values?.fileSize ?? 0
                     guard (try? NativeRecordingImport(id: id)) != nil,
                           let data = try? Data(contentsOf: RecordingJournal.history(for: file)),
-                          let history = try? JSONSerialization.jsonObject(with: data) else { return nil }
-                    return ["id": id, "history": history]
+                          let history = try? JSONSerialization.jsonObject(with: data) else {
+                        if !Self.isBeingWritten(file) {
+                            unfinished.append(["id": id, "bytes": bytes,
+                                               "startedAt": (values?.creationDate ?? .distantPast).timeIntervalSince1970 * 1000])
+                        }
+                        return nil
+                    }
+                    return ["id": id, "history": history, "bytes": bytes]
                 }
-                call.resolve(["takes": takes, "unfinished": audio.count - takes.count])
+                call.resolve(["takes": takes, "unfinished": unfinished])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    // The recorder writes several times a second. One it just closed counts too.
+    private static func isBeingWritten(_ file: URL) -> Bool {
+        guard let changed = try? URL(fileURLWithPath: file.path)
+            .resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { return true }
+        return abs(changed.timeIntervalSinceNow) < 30
+    }
+
+    // The audio first: without its history a take could not be imported.
+    @objc func remove(_ call: CAPPluginCall) {
+        guard let id = call.getString("id").flatMap(UUID.init(uuidString:)) else {
+            return call.reject("Missing recording.")
+        }
+        queue.async {
+            do {
+                let audio = try RecordingJournal.directory().appendingPathComponent(id.uuidString + ".caf")
+                guard !Self.isBeingWritten(audio) else {
+                    return call.reject("This recording is still being written. Try again in a minute.")
+                }
+                try FileManager.default.removeItem(at: audio)
+                try? FileManager.default.removeItem(at: RecordingJournal.history(for: audio))
+                call.resolve()
             } catch {
                 call.reject(error.localizedDescription)
             }

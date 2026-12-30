@@ -33,7 +33,7 @@ const f = globalThis.__native = {};
 function reset() {
     Object.assign(f, {
         sessions: [], manifests: {}, takes: [], prepared: [], released: [], ranges: [], stored: [], synced: 0,
-        room: null, prepareError: null, storeError: null, upsertError: null, size: 20 * 1024 * 1024, truncate: false,
+        unfinished: [], removed: [], room: null, prepareError: null, storeError: null, upsertError: null, size: 20 * 1024 * 1024, truncate: false,
     });
 }
 
@@ -45,7 +45,8 @@ export const Capacitor = {
     convertFileSrc: p => 'capacitor://localhost/_capacitor_file_' + p,
 };
 export const registerPlugin = () => ({
-    async list() { return { takes: f.takes, unfinished: 1 }; },
+    async list() { return { takes: f.takes, unfinished: f.unfinished }; },
+    async remove({ id }) { f.removed.push(id); },
     async prepare(args) {
         f.prepared.push(args);
         if (f.prepareError) throw f.prepareError;
@@ -214,6 +215,33 @@ await test('the copy is made to fit the room there is, and not made without any'
     f.room = -1;
     assert.match((await service.importNativeTake(await listed())).audioError, /free storage/);
     assert.equal(f.prepared.length, 0);
+});
+
+await test('deleting an original says whether it is the only copy', async () => {
+    assert.match(service.deletionQuestion(await listed()), /NOT been added.*only copy/);
+    f.prepareError = new Error('too long');
+    await service.importNativeTake(await listed());
+    assert.match(service.deletionQuestion(await listed()), /audio is NOT in Past Sessions.*only copy/);
+    f.prepareError = null;
+    await service.importNativeTake(await listed());
+    const take = await listed();
+    assert.match(service.deletionQuestion(take), /Past Sessions keeps/);
+    // Audio that is there but cannot be read is no copy; nor is it without its session.
+    f.manifests[take.sessionId] = 'unreadable';
+    assert.match(service.deletionQuestion(await listed()), /only copy/);
+    f.manifests[take.sessionId] = 'ok';
+    f.sessions = [];
+    assert.match(service.deletionQuestion(await listed()), /only copy/);
+    assert.deepEqual(f.removed, [], 'importing removes nothing');
+    await service.removeNativeTake(take);
+    assert.deepEqual(f.removed, [ID]);
+});
+
+await test('unfinished takes are listed, newest first, and said to be the only copy', async () => {
+    f.unfinished = [{ id: 'a', startedAt: 1, bytes: 5 }, { id: 'b', startedAt: 2, bytes: 6 }];
+    const { unfinished } = await service.listNativeTakes();
+    assert.deepEqual(unfinished.map(t => t.id), ['b', 'a']);
+    assert.match(service.deletionQuestion(unfinished[0]), /never finished.*only copy/);
 });
 
 await test('a session that could not be saved gets no audio', async () => {
