@@ -54,6 +54,28 @@ async function test(name, fn) {
 
 const FAKE_IDB = `
 export const __db = new Map();
+export function createStore() {
+    return async (mode, run) => {
+        const staged = new Map();
+        let aborted = false;
+        const transaction = { abort() { aborted = true; this.onabort(); } };
+        return run({ transaction, put(value, key) {
+            if (__failWrites.has(key)) throw new Error('QuotaExceededError');
+            staged.set(key, value);
+        }, get(key) {
+            const req = {};
+            queueMicrotask(async () => {
+                if (__failReads.has(key)) return transaction.abort();
+                req.result = __db.get(key);
+                req.onsuccess();
+                if (aborted) return;
+                for (const [k,v] of staged) await set(k,v);
+                transaction.oncomplete();
+            });
+            return req;
+        } });
+    };
+}
 export const __failWrites = new Set();
 export const __failDeletes = new Set();
 // Read faults matter as much as write faults here: the orphan sweep feeds its
@@ -437,7 +459,9 @@ await test('the orphan a failed append leaves behind is reclaimed', async () => 
     await assert.rejects(() => store.appendSegment('s1', segment(1, 0, 1, ['bbb'])));
     idb.__failWrites.clear();
 
-    assert.ok(await store.readSegment('s1', 1), 'the orphan exists before the sweep');
+    assert.equal(await store.readSegment('s1', 1), null, 'failed transaction rolls back payload');
+    // Simulate an orphan left by older versions.
+    await idb.set(store.segmentKey('s1', 1), { data: new Uint8Array([1]) });
     assert.equal(await store.reclaimOrphans(), 1);
     assert.equal(await store.readSegment('s1', 1), null);
     assert.ok(await store.readSegment('s1', 0), 'a claimed segment is never swept');
@@ -1351,6 +1375,7 @@ await test('a resumed session appends rather than overwriting its stored segment
     await first._writeChain;
 
     // A reload: a brand new recorder over storage the previous one wrote.
+    first._releaseWriter(); // Closing a tab releases its Web Locks.
     const second = await freshRecorder();
     await second.resume('s1');
     assert.equal(Math.round(second.audioSeconds), 5, 'the clock continues from what is stored');
@@ -1700,7 +1725,7 @@ await test('the recording keeps running while muted, so the timeline stays intac
     await recorder._writeChain;
 
     assert.equal(recorder.isRecording, true);
-    assert.equal((await store.readManifest('s1')).segments.length, 1);
+    assert.equal((await store.readManifest('s1')).segments.length, 2); // One complete segment and a checkpoint.
     assert.equal(Math.round(recorder.audioSeconds), 30 + store.SEGMENT_SECONDS, 'the clock ran through the mute');
 });
 
@@ -1777,6 +1802,7 @@ await test('a session resumed after a reload comes back muted if it was muted', 
 
     // A reload. The order mirrors _startCapture: the microphone opens, then
     // the recorder resumes onto it.
+    first._releaseWriter();
     mic.__reset();
     const second = await freshRecorder();
     mic.__setStream();
@@ -2314,6 +2340,7 @@ await test('the clock floor survives a retry that records nothing', async () => 
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal((await store.readManifest('s1')).stopped, null);
 
+    second._releaseWriter();
     const third = await freshRecorder();  // a second reload
     await third.resume('s1');
     assert.equal(Math.round(third._committedSeconds), 2 * store.SEGMENT_SECONDS);
@@ -3088,11 +3115,147 @@ await test('the evidence survives a reload, so a resumed session judges by it', 
     const first = await recordTunesOnly({ seconds: 2 * store.SEGMENT_SECONDS });
     await first.stop();
     await first._writeChain;
+    first._releaseWriter();
     const ranges = first.keepRanges;
     const second = await freshRecorder();
     await second.resume('s1');
     assert.deepEqual(second.keepRanges, ranges);
     assert.ok(second.analysedRanges.length >= 1);
+});
+
+await test('59 seconds survive an encoder failure and only two seconds await storage before it', async () => {
+    await resetAll();
+    const recorder = await freshRecorder();
+    await recorder.begin('s1');
+    mic.__setStream();
+    await recorder.ensureRecording();
+    const media = recorders.at(-1);
+    feed(media, 59);
+    await recorder._writeChain;
+    const saved = await store.readManifest('s1');
+    assert.equal(saved.totalSeconds, 57);
+    assert.equal(saved.segments.length, 1);
+    assert.equal(saved.bytes, saved.segments[0].bytes);
+    media.onerror({ error: { message: 'encoder failed' } });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(recorder.stoppedReason, 'encoder');
+    await recorder.end();
+    assert.equal((await store.readManifest('s1')).totalSeconds, 59);
+    assert.equal(await (await store.readSegment('s1', 0)).blob.text(),
+        Array.from({ length: 59 }, (_, i) => 'c' + i).join(''));
+});
+
+await test('four simulated hours with delayed delivery keep the clock and bytes across reload', async () => {
+    await resetAll();
+    const recorder = await freshRecorder();
+    await recorder.begin('long');
+    mic.__setStream();
+    await recorder.ensureRecording();
+    const media = recorders.at(-1);
+    for (let i = 0; i < 240; i++) {
+        media.emit('a', 3);
+        media.emit('b', 57);
+        await recorder._writeChain;
+    }
+    fakeNow += 11000;
+    assert.match(recorder.recordingWarning, /No new audio/);
+    media.emit('c', 1);
+    assert.equal(recorder.recordingWarning, '');
+    await recorder._writeChain;
+    const saved = await store.readManifest('long');
+    assert.equal(saved.totalSeconds, 14412);
+    assert.equal(saved.bytes, 481);
+    assert.equal(saved.segments.length, 241);
+    recorder._releaseWriter();
+    const next = await freshRecorder();
+    await next.resume('long');
+    assert.equal(next.audioSeconds, 14412);
+    await next.end();
+});
+
+await test('a failed checkpoint extension preserves its prefix and resume appends after it', async () => {
+    await resetAll();
+    const recorder = await freshRecorder();
+    await recorder.begin('s1');
+    mic.__setStream();
+    await recorder.ensureRecording();
+    feed(recorders.at(-1), 3);
+    await recorder._writeChain;
+    idb.__failWrites.add(store.segmentKey('s1', 0));
+    feed(recorders.at(-1), 3);
+    await recorder._writeChain;
+    assert.equal(recorder.stoppedReason, 'storage');
+    idb.__failWrites.clear();
+    await recorder.resume('s1');
+    await recorder.ensureRecording();
+    feed(recorders.at(-1), 3, 'b');
+    await recorder.end();
+    assert.equal(await (await store.readSegment('s1', 0)).blob.text(), 'c0c1c2');
+    assert.equal(await (await store.readSegment('s1', 1)).blob.text(), 'b0b1b2');
+});
+
+await test('Finish after a storage stop makes the surviving prefix immutable across Continue', async () => {
+    await resetAll();
+    const recorder = await freshRecorder();
+    await recorder.begin('s1');
+    mic.__setStream();
+    await recorder.ensureRecording();
+    feed(recorders.at(-1), 3);
+    await recorder._writeChain;
+    recorder._fail('storage', 'full');
+    await recorder.end();
+    await recorder.resume('s1');
+    const saved = await store.readManifest('s1');
+    assert.equal(saved.finalizedAt, null);
+    assert.equal(saved.segments[0].writer, undefined);
+    assert.equal(saved.totalSeconds, 3);
+    await recorder.end();
+});
+
+await test('Finish after a crash seals a short recording even without resuming', async () => {
+    await resetAll();
+    const first = await freshRecorder();
+    await first.begin('s1');
+    mic.__setStream();
+    await first.ensureRecording();
+    feed(recorders.at(-1), 6);
+    await first._writeChain;
+    assert.ok((await store.readManifest('s1')).segments[0].writer);
+    const fresh = await freshRecorder();
+    await fresh.end('s1');
+    assert.ok((await store.readManifest('s1')).segments[0].writer, 'another tab still owns it');
+    await first._releaseWriter();
+    await fresh.end('s1');
+    const saved = await store.readManifest('s1');
+    assert.ok(saved.finalizedAt);
+    assert.equal(saved.segments[0].writer, undefined);
+    assert.equal(saved.totalSeconds, 6);
+    await fresh.resume('s1');
+    assert.equal((await store.readManifest('s1')).segments[0].writer, undefined);
+    await fresh.end();
+});
+
+await test('a second tab cannot take an open recording', async () => {
+    await resetAll();
+    const first = await freshRecorder();
+    const second = await freshRecorder();
+    await first.begin('s1');
+    assert.equal(await second.resume('s1'), false);
+    assert.equal(second.stoppedReason, 'busy');
+    await first.end();
+    assert.equal(await second.resume('s1'), true);
+    await second.end();
+});
+
+await test('without Web Locks a second writer cannot overwrite a checkpoint', async () => {
+    await resetAll();
+    await withLocks(undefined, async () => {
+        await seedManifest();
+        const a = { ...segment(0, 0, 0, ['a']), writer: 'a', checkpoint: true };
+        await store.appendSegment('s1', a);
+        await assert.rejects(store.appendSegment('s1', { ...a, writer: 'b', blob: new Blob(['b']) }));
+        assert.equal(await (await store.readSegment('s1', 0)).blob.text(), 'a');
+    });
 });
 
 console.log('\nsessionAudioStore — a hole inside a track');

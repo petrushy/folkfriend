@@ -51,7 +51,7 @@
                         Starting now closes {{ live.sessionName || 'the current session' }} first. It is saved in Past Sessions.
                     </p>
                     <p v-if="!indexLoaded" class="caption text--secondary mb-1">
-                        Capturing needs the tune index ({{ indexStatusText }}). You can plan meanwhile.
+                        Turn on Record audio to start now. Tune detection begins when the index is ready.
                     </p>
                     <!-- Chosen as the session is made: whether to keep its audio,
                          and (rarely) how finely to scan. -->
@@ -226,7 +226,7 @@
                         <v-btn
                             v-else
                             color="primary"
-                            :disabled="!live.canResume || !indexLoaded || live.starting"
+                            :disabled="!live.canResume || (!indexLoaded && !recordAudio) || live.starting"
                             :loading="live.starting"
                             @click="resumeLive"
                         >
@@ -1374,7 +1374,7 @@ export default {
             return { label: 'Paused', color: 'grey darken-1', icon: this.icons.pause };
         },
         canStartLive() {
-            return !this.live.hasSession && !this.live.starting && this.indexLoaded;
+            return !this.live.hasSession && !this.live.starting && (this.indexLoaded || (this.recordAudio && this.audioRecordingAvailable));
         },
         canAnalyzeFile() {
             return !!this.audioFile && !this.isFileAnalyzing && this.indexLoaded;
@@ -1681,15 +1681,15 @@ export default {
         // describe.
         // What the switch shows.
         //
-        // With a session open this is the RECORDER's own state, not the stored
+        // During capture this is the RECORDER's own state, not the stored
         // preference: the switch must never claim to be recording something
         // that is not being recorded. So a start that fails — no storage, an
         // unreadable manifest — snaps it back off, with the reason in the
         // session bar, rather than leaving the user believing the evening is
-        // being kept. With no session open there is nothing running to report,
-        // and it shows what the next session will do.
+        // being kept. While paused or before starting, show what the next
+        // Start or Resume will do, even after a page reload.
         _recordAudioState() {
-            if (liveAnalysisService.sessionId) return sessionRecorder.isActive;
+            if (liveAnalysisService.sessionId && liveAnalysisService.isRunning) return sessionRecorder.isActive;
             return !!store.userSettings.recordSessionAudio;
         },
 

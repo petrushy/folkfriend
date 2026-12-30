@@ -45,8 +45,33 @@ async function until(fn, label, timeout = 20000) {
     while (Date.now() < end) { if (await fn()) return; await sleep(100); }
     throw new Error(`Timed out: ${label}`);
 }
+// Keep labels and session names in CDP arguments, separate from executable code.
+async function callInPage(fn, ...values) {
+    const { result } = await send('Runtime.evaluate', { expression: 'document' });
+    try {
+        const response = await send('Runtime.callFunctionOn', {
+            objectId: result.objectId,
+            functionDeclaration: fn.toString(),
+            arguments: values.map(value => ({ value })),
+            returnByValue: true,
+        });
+        if (response.exceptionDetails) {
+            throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
+        }
+        return response.result.value;
+    } finally {
+        await send('Runtime.releaseObject', { objectId: result.objectId });
+    }
+}
 async function click(text) {
-    assert.ok(await evaluate(`(() => { const b = [...document.querySelectorAll('button,a.v-btn,[role=menuitem]')].find(b => b.textContent.trim() === ${JSON.stringify(text)}); if (!b) return false; b.click(); return true; })()`), `Button exists: ${text}`);
+    const clicked = await callInPage(label => {
+        const button = [...document.querySelectorAll('button,a.v-btn,[role=menuitem]')]
+            .find(b => (b.getAttribute('aria-label') || b.textContent.trim()) === label);
+        if (!button) return false;
+        button.click();
+        return true;
+    }, text);
+    assert.ok(clicked, `Button exists: ${text}`);
 }
 const readSessions = `new Promise((resolve, reject) => { const r = indexedDB.open('keyval-store'); r.onsuccess = () => { const db = r.result; const q = db.transaction('keyval').objectStore('keyval').get('liveSessions'); q.onsuccess = () => { resolve(q.result); db.close(); }; q.onerror = reject; }; r.onerror = reject; })`;
 async function records() { return evaluate(readSessions); }
@@ -55,8 +80,13 @@ async function openSaved(name) {
     await until(() => evaluate(`!!document.querySelector('.v-dialog .v-autocomplete input')`), 'session picker');
     await evaluate(`document.querySelector('.v-dialog .v-autocomplete input').focus()`);
     await send('Input.insertText', { text: name });
-    await until(() => evaluate(`!![...document.querySelectorAll('.v-menu__content .v-list-item')].find(e => e.textContent.includes(${JSON.stringify(name)}))`), 'search result');
-    await evaluate(`[...document.querySelectorAll('.v-menu__content .v-list-item')].find(e => e.textContent.includes(${JSON.stringify(name)})).click()`);
+    await until(() => callInPage(label => {
+        const item = [...document.querySelectorAll('.v-menu__content .v-list-item')]
+            .find(e => e.textContent.includes(label));
+        if (!item) return false;
+        item.click();
+        return true;
+    }, name), 'search result');
     await until(() => evaluate(`!!document.querySelector('input[maxlength="160"]')`), 'session editor');
 }
 try {
@@ -187,8 +217,8 @@ try {
     const saved = (await evaluate(readSets)).find(set => set.name === 'Set evening · set 2');
     assert.deepEqual(saved.entries.map(e => String(e.result.settingID)), ['9003', '9004']);
     assert.equal(saved.notes, 'From the session Set evening.');
-    await until(() => evaluate(`[...document.querySelectorAll('[aria-label="Sets that already contain this tune"]')].length === 2`),
-        'membership chips on the two tunes');
+    await until(() => evaluate(`!!document.querySelector('.runHeader [title="Saved as the set Set evening · set 2"]')`),
+        'saved set in run header');
     // Tick across the two sets, in reverse, and the button counts them.
     await evaluate(`(() => { const rows = [...document.querySelectorAll('tbody tr:not(.runHeader)')];
         for (const i of [3, 0]) rows[i].querySelector('.v-simple-checkbox .v-input--selection-controls__input').dispatchEvent(new MouseEvent('click', { bubbles: true })); })()`);
@@ -220,7 +250,7 @@ try {
             r.onsuccess = () => { const db = r.result; const tx = db.transaction('keyval', 'readwrite'); const s = tx.objectStore('keyval');
                 s.put([session], 'liveSessions');
                 s.put(manifest, 'dropbox:fixture-account:manifest:' + id);
-                s.put({ segment: { ...segment, sessionId: id, blob }, used: Date.now() }, 'dropboxCache:fixture-account:' + id + ':' + hash);
+                s.put({ segment: { ...segment, sessionId: id, data: buffer, mimeType: 'audio/wav' }, used: Date.now() }, 'dropboxCache:fixture-account:' + id + ':' + hash);
                 tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = reject;
             }; r.onerror = reject;
         });
@@ -228,7 +258,7 @@ try {
     await send('Page.reload');
     await until(() => evaluate(`document.body && document.body.textContent.includes('Open a session')`), 'Dropbox reload');
     await openSaved('Offline Dropbox evening');
-    await until(() => evaluate(`!!document.querySelector('.sessionAudioPlayer audio')`), 'remote manifest player');
+    await until(() => evaluate(`!!document.querySelector('.sessionAudioPlayer button[aria-label="Play recording"]:not(:disabled)')`), 'remote manifest player');
     assert.ok(await evaluate(`document.body.textContent.includes('Reconnect required')`));
     await evaluate(`document.querySelector('button[aria-label="Play recording"]').click()`);
     await until(() => evaluate(`document.querySelector('.sessionAudioPlayer audio')?.src.startsWith('blob:')`), 'cached cloud audio loaded');
@@ -251,7 +281,7 @@ try {
     ` });
     await evaluate(`localStorage.setItem('folkfriend.dropbox.auth', JSON.stringify({ accessToken: 'fixture', expiresAt: Date.now() + 3600000 }))`);
     await send('Page.navigate', { url: origin + '/settings' });
-    await until(() => evaluate(`document.body.textContent.includes('1.50 GB stored by FolkFriend on Dropbox')`), 'Dropbox stored size in Settings');
+    await until(() => evaluate(`document.body?.textContent.includes('1.50 GB stored by FolkFriend on Dropbox')`), 'Dropbox stored size in Settings');
     assert.ok(await evaluate(`document.body.textContent.includes('Show available space')`), 'Optional quota authorization is offered');
     await evaluate('window.__spaceAllowed = true');
     await click('Refresh storage usage');

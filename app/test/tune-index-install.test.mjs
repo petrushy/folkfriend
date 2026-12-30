@@ -1195,10 +1195,11 @@ async function run() {
         wasmMod.__wasm.queryError = true;
         try {
             const results = await Promise.race([
-                new Promise(r => wrapper.runTranscriptionQuery('vtvtvtvt', r)),
+                new Promise(r => wrapper.runTranscriptionQuery('vtvtvtvt', (rows, error) => r({ rows, error }))),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('no answer')), 2000)),
             ]);
-            assert.deepEqual(results, []);
+            assert.deepEqual(results.rows, []);
+            assert.ok(results.error, 'failed lookup must not count as a break');
         } finally {
             wasmMod.__wasm.queryError = false;
         }

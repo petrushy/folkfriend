@@ -20,12 +20,10 @@
 //  3. It is LOCAL-FIRST. Dropbox backup is a separate, explicit opt-in.
 //     Recording never waits for cloud storage; sync.js never handles audio.
 //
-// The commit-marker discipline is the same as tuneIndexStore.js: the manifest
-// is written LAST and names only segments that are already on disk, so an
-// interrupted append reads as "one segment shorter", never as corruption. The
-// cost is an orphan segment, which reclaimOrphans() sweeps up.
+// Live appends use one transaction for the manifest and audio. Imports
+// and conversions stage all payloads before publishing their manifest.
 
-import { get, set, del, keys } from 'idb-keyval';
+import { createStore, get, set, del, keys } from 'idb-keyval';
 import { recordingParts } from '@/js/clipWindow.mjs';
 
 export const AUDIO_SCHEMA_VERSION = 1;
@@ -47,9 +45,8 @@ const SEGMENT_PREFIX = 'sessionAudioSeg:';
 // only" option: a segment is the smallest unit it can delete, so three minutes
 // meant a break had to run about six before anything was saved. The costs are
 // small — ~180 records and ~180 Dropbox uploads of ~0.5 MB for a three-hour
-// evening at 64 kbps instead of ~60 — and two things improve: a crash loses at
-// most a minute, and a tune's ▶ appears a minute after it is heard rather than
-// up to three. Playback is unaffected, because clipWindow() joins contiguous
+// evening at 64 kbps instead of ~60. The recorder checkpoints the growing
+// segment independently. Playback joins contiguous
 // segments into one clip. Only the recorder reads this: every reader works from
 // the manifest's own segment spans, so recordings made at 180 s still play.
 export const SEGMENT_SECONDS = 60;
@@ -452,12 +449,8 @@ const chains = new Map();
 
 // Held while reclaimOrphans() is deciding what nothing claims.
 //
-// The sweep and an append are directly incompatible: appendSegment writes the
-// PAYLOAD first and the manifest second, so between the two there is a real
-// segment on disk that no manifest names yet. A sweep landing in that window
-// deletes it, and the manifest write then lands naming audio that is gone —
-// producing the exact "manifest points at missing segments" state the
-// payload-first ordering exists to prevent.
+// Imports and conversions can have staged audio on disk while no manifest
+// names it. A sweep must not delete those pieces during publication.
 let sweeping = null;
 
 // The two above are per TAB, and tabs share one IndexedDB. Unguarded, a second
@@ -541,18 +534,30 @@ export function createManifest({ sessionId, mimeType, bitsPerSecond, channels = 
     };
 }
 
-// Appends one segment: the payload first, then the manifest that names it.
-//
-// That order is the whole safety property, and it is the same one the tune
-// index store lives by. If the process dies between the two writes the segment
-// is an orphan — wasted space, reclaimed later — whereas the reverse ordering
-// leaves a manifest pointing at audio that does not exist, which presents to
-// the user as a player that breaks partway through.
-//
-// `manifestPatch` rides the same manifest write, for bookkeeping that has to be
-// committed together with the segment it describes — the "tunes only" keep
-// and analysed ranges (see js/audioKeep.mjs), which must never be newer on disk
-// than the audio they make claims about.
+// A checkpoint extends a live segment. Its payload and metadata must
+// change atomically, including on browsers without Web Locks. Use the
+// same database and object store as idb-keyval's default store.
+const audioDB = createStore('keyval-store', 'keyval');
+function commitAudio(sessionId, build) {
+    return audioDB('readwrite', store => new Promise((resolve, reject) => {
+        const tx = store.transaction;
+        const key = manifestKey(sessionId);
+        let next;
+        tx.oncomplete = () => resolve(next);
+        tx.onabort = () => reject(tx.error || new Error('Audio transaction aborted'));
+        const request = store.get(key);
+        request.onsuccess = () => {
+            try {
+                next = build(request.result, (key, value) => store.put(value, key));
+                if (next) store.put(next, key);
+            } catch (error) {
+                reject(error);
+                tx.abort();
+            }
+        };
+    }));
+}
+
 export async function appendSegment(sessionId, segment, trackPatch = null, manifestPatch = null) {
     // Outside the chain: reading a few hundred kB out of a fresh Blob need not
     // hold up a delete or a sweep. See storableBytes() for why bytes at all.
@@ -560,11 +565,15 @@ export async function appendSegment(sessionId, segment, trackPatch = null, manif
     const patch = trackPatch && trackPatch.init
         ? { ...trackPatch, init: await storableBytes(trackPatch.init) }
         : trackPatch;
-    return withSession(sessionId, async () => {
-        const manifest = (await get(manifestKey(sessionId))) || null;
+    return withSession(sessionId, () => commitAudio(sessionId, (manifest, put) => {
         if (!manifest) throw new Error('no manifest for this session');
 
-        await set(segmentKey(sessionId, segment.index), {
+        const previous = manifest.segments.find(s => s.index === segment.index);
+        if (previous && (!segment.writer || previous.writer !== segment.writer ||
+            previous.bytes > segment.bytes || previous.startSeconds !== segment.startSeconds)) {
+            throw new Error('Another recorder already saved this segment. Pause and reopen the session.');
+        }
+        put(segmentKey(sessionId, segment.index), {
             sessionId,
             index: segment.index,
             trackIndex: segment.trackIndex,
@@ -582,7 +591,8 @@ export async function appendSegment(sessionId, segment, trackPatch = null, manif
             updatedAt: Date.now(),
             finalizedAt: null,
             tracks: patch ? mergeTrack(manifest.tracks, patch) : manifest.tracks,
-            segments: [...manifest.segments, {
+            segments: [...manifest.segments.filter(s => s.index !== segment.index), {
+                ...(segment.checkpoint ? { writer: segment.writer } : {}),
                 index: segment.index,
                 trackIndex: segment.trackIndex,
                 startSeconds: segment.startSeconds,
@@ -591,11 +601,10 @@ export async function appendSegment(sessionId, segment, trackPatch = null, manif
             }],
             totalSeconds: Math.max(manifest.totalSeconds,
                 segment.startSeconds + segment.durationSeconds),
-            bytes: (manifest.bytes || 0) + (segment.bytes || 0),
+            bytes: (manifest.bytes || 0) - (previous ? previous.bytes : 0) + (segment.bytes || 0),
         };
-        await set(manifestKey(sessionId), next);
-        return withInitBlobs(next);
-    });
+        return next;
+    }).then(withInitBlobs));
 }
 
 // ---- imported recordings ---------------------------------------------------
@@ -831,20 +840,24 @@ function mergeTrack(tracks, patch) {
 }
 
 export async function putManifest(sessionId, manifest) {
-    return withSession(sessionId, async () => {
-        await set(manifestKey(sessionId), { ...manifest, updatedAt: Date.now() });
-        return manifest;
-    });
+    return withSession(sessionId, () => commitAudio(sessionId, existing => {
+        if (existing) throw new Error('Recording already exists');
+        return { ...manifest, updatedAt: Date.now() };
+    }));
 }
 
 export async function patchManifest(sessionId, patch) {
-    return withSession(sessionId, async () => {
-        const manifest = (await get(manifestKey(sessionId))) || null;
+    // A concurrent metadata edit must never put an older segment list back.
+    return withSession(sessionId, () => commitAudio(sessionId, manifest => {
         if (!manifest) return null;
-        const next = { ...manifest, ...patch, updatedAt: Date.now() };
-        await set(manifestKey(sessionId), next);
-        return next;
-    });
+        if (patch.finalizedAt != null) {
+            if (manifest.schema !== AUDIO_SCHEMA_VERSION) throw new Error('Unsupported recording format');
+            // Finalisation also seals checkpoints left by a crash or a failed
+            // extension. Clearing finalizedAt on Continue cannot reopen them.
+            for (const segment of manifest.segments) delete segment.writer;
+        }
+        return { ...manifest, ...patch, updatedAt: Date.now() };
+    }));
 }
 
 // Deletes the manifest FIRST, so nothing can reference a segment that is on its

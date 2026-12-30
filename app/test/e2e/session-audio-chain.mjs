@@ -67,7 +67,8 @@ const mp3Conversion = read('src/services/mp3Conversion.js')
     .replace("from '@/services/sessionAudioStore.js'", "from '/store.js'")
     .replace("import { syncDropbox } from '@/services/dropbox.js';", 'const syncDropbox = async () => {};');
 const routes = new Map([
-    ['/mp3Conversion.js', mp3Conversion],
+    ['/install.js', read('src/js/installPlatform.mjs')],
+    ['/mp3Conversion.js', mp3Conversion.replace('@/js/installPlatform.mjs', '/install.js')],
     ['/mp3Convert.js', read('src/js/mp3Convert.mjs').replace("from './sessionExport.mjs'", "from '/sessionExportCore.js'")],
     ['/installPlatform.js', read('src/js/installPlatform.mjs')],
     ['/sessionExport.js', sessionExport], ['/mp3Worker.js', mp3Worker],
@@ -131,6 +132,46 @@ try {
     }, undefined));
     await send('Page.navigate', { url: origin });
     await until(() => evaluate('!!window.Vue'));
+    // Lose the page without calling stop. Compare the stored prefix with
+    // the actual encoded chunks, then resume on a new track after reload.
+    const saved = await evaluate(`(async () => {
+        window.testBus = new Vue();
+        const ctx = new AudioContext();
+        await ctx.resume();
+        const tone = ctx.createOscillator(), dest = ctx.createMediaStreamDestination();
+        tone.connect(dest); tone.start(); window.testStream = dest.stream;
+        const r = (await import('/recorder.js')).default;
+        const store = await import('/store.js');
+        await r.begin('interrupted'); await r.ensureRecording();
+        const chunks = [], handler = r._recorder.ondataavailable;
+        r._recorder.ondataavailable = e => { chunks.push(e.data); handler(e); };
+        for (let i = 0; i < 100; i++) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+            const m = await store.readManifest('interrupted');
+            if (m.segments[0]?.writer) {
+                const bytes = await new Blob(chunks).slice(0, m.bytes).arrayBuffer();
+                return { bytes: m.bytes, hash: [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))] };
+            }
+        }
+        throw new Error('No live checkpoint committed');
+    })()`);
+    await send('Page.navigate', { url: origin + '/reloaded' });
+    await until(() => evaluate("location.pathname === '/reloaded' && !!window.Vue"));
+    const recovered = await evaluate(`(async () => {
+        window.testBus = new Vue();
+        const store = await import('/store.js');
+        const r = (await import('/recorder.js?reload')).default;
+        await r.end('interrupted'); // Finish without ever reopening the microphone.
+        const finished = await store.readManifest('interrupted');
+        if (!finished.finalizedAt || finished.segments[0].writer) throw new Error('Unsealed recovered tail');
+        if (!await r.resume('interrupted')) throw new Error('Could not resume after reload');
+        const segment = await store.readSegment('interrupted', 0);
+        const bytes = await segment.blob.slice(0, ${saved.bytes}).arrayBuffer();
+        await r.end();
+        return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))];
+    })()`);
+    assert.deepEqual(recovered, saved.hash, 'the checkpoint survived page loss byte for byte');
+    console.log('✓ Unfinished recording recovered after reload');
     const results = await evaluate(`(async () => {
         Vue.config.ignoredElements = [/^v-/];
         window.testBus = new Vue();

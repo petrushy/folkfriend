@@ -399,7 +399,7 @@ import { formatSecondsAsDuration } from '@/js/sessionAnalysis.js';
 import {
     VOLUME_MIN, VOLUME_MAX, VOLUME_STEP, clampVolume, rmsOf, nextLevel, levelStageGain,
 } from '@/js/playbackLevel.mjs';
-import { clipWindow, segmentAfter, clipCutoff, PREFETCH_RETRY_MS } from '@/js/clipWindow.mjs';
+import { sealedRecording, clipWindow, segmentAfter, clipCutoff, PREFETCH_RETRY_MS } from '@/js/clipWindow.mjs';
 import {
     playbackReadManifest as readManifest, buildClip, trackRanges, recordingParts, formatBytes, fileExtensionFor, playsWhole,
     inspectRecording,
@@ -1076,7 +1076,7 @@ export default {
             // it has just switched to.
             const loading = (async () => {
                 try {
-                    const manifest = await readManifest(id);
+                    const manifest = sealedRecording(await readManifest(id));
                     if (id !== this.sessionId) return;
                     this.manifest = manifest && manifest.segments.length ? manifest : null;
                     this.error = '';
@@ -1105,7 +1105,7 @@ export default {
             if (!this.sessionId) return;
             const id = this.sessionId;
             try {
-                const manifest = await readManifest(id);
+                const manifest = sealedRecording(await readManifest(id));
                 if (id !== this.sessionId) return;
                 // A refresh only ever ADDS to what is known. readManifest()
                 // answers a failed IndexedDB read with null exactly as it

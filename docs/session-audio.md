@@ -134,7 +134,7 @@ MediaRecorder output carries no seek index (WebM has no Cues, Safari's
 fragmented MP4 has no top-level index), so a three-hour file you cannot scrub
 defeats the point.
 
-So the recording is written in `SEGMENT_SECONDS` (60 s; 180 s before November 2026) pieces as they close.
+So the recording is written in `SEGMENT_SECONDS` (60 s; 180 s before November 2026) pieces. During capture the growing piece is checkpointed about every three seconds of delivered audio.
 `TIMESLICE_MS` (1000 ms) chunks are the smallest independently-appendable unit,
 and each stored segment carries its own chunk offset table.
 
@@ -145,11 +145,22 @@ Keys:
 - `sessionAudioSeg:<sessionId>:<index>` — one segment: its blob and its chunk
   table.
 
-**Payload first, manifest second**, exactly as `tuneIndexStore.js` does it: the
-manifest names only segments already on disk, so an interrupted append reads as
-"one segment shorter", never as a manifest pointing at audio that is not there.
-The cost is an orphan segment, which `reclaimOrphans()` sweeps up when the
-session list or the Settings panel is opened.
+**Live audio commits atomically.** Each checkpoint stores the cumulative payload
+and manifest in one IndexedDB transaction. A failed write leaves the previous
+checkpoint intact. A writer token protects the growing segment and is removed
+when it closes. Playback and Dropbox see only sealed segments. During
+capture this can delay availability of the newest audio by up to a segment.
+Finish seals the last stored checkpoint even after a reload without Resume.
+While recording, changes to analysis ranges and update timestamps alone
+do not trigger a fresh Dropbox verification. Finish includes all metadata.
+A separate Web Lock gives one tab ownership of a session through pauses.
+The transaction checks for conflicting writers even without Web Locks.
+
+The checkpoint interval is a target, not a bound on data loss. Browsers can
+delay delivery and storage can stall. The status bar warns after ten seconds
+without encoded audio or fifteen seconds without a successful segment write.
+Checkpointing trades additional local writes for a shorter recovery window.
+Measure battery and storage behaviour on real phones during long sessions.
 
 A **delete drops the manifest first**, for the same reason from the other
 direction: an interrupted delete leaves reclaimable orphans rather than a

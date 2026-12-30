@@ -129,3 +129,18 @@ export function recordingParts(manifest) {
         .sort((a, b) => a.startSeconds - b.startSeconds)
         .map((p, index) => ({ ...p, index }));
 }
+
+// Both playback and Dropbox cache segments by index. Never publish a
+// growing checkpoint to either consumer. A restored checkpoint becomes
+// immutable when its session closes or a new track takes over.
+export function sealedRecording(snapshot) {
+    if (!snapshot || snapshot.finalizedAt !== null) return snapshot;
+    const last = snapshot.segments[snapshot.segments.length - 1];
+    if (!last || !last.writer) return snapshot;
+    const segments = snapshot.segments.slice(0, -1);
+    const tracks = snapshot.tracks.filter(t => segments.some(s => s.trackIndex === t.index))
+        .map(t => t.index === last.trackIndex
+            ? { ...t, durationSeconds: last.startSeconds - t.startSeconds } : t);
+    return { ...snapshot, segments, tracks, bytes: snapshot.bytes - last.bytes,
+        totalSeconds: last.startSeconds };
+}

@@ -1,3 +1,4 @@
+import { sealedRecording } from '@/js/clipWindow.mjs';
 import Vue from 'vue';
 import { readDropboxStorage } from './dropboxStorage.mjs';
 import { get, set, del, keys } from 'idb-keyval';
@@ -227,16 +228,24 @@ export function syncDropbox(force = false) {
                 for (const id of deleted) await reconcileDeletedSession(id);
                 deletionCheckAt = Date.now() + 300000;
             }
-            for (const local of manifests) {
+            for (const snapshot of manifests) {
+                const local = sealedRecording(snapshot);
+                const pending = local !== snapshot;
                 if (!dropboxState.enabled) break;
                 const id = local.sessionId;
                 const session = sessions.find(s => s.id === id);
                 if (!session || !local.segments.length || isBackupHeld(id) || await get(key('excluded', id))) continue;
                 try {
-                    const fingerprint = json({ local, session, wholeRecordings: dropboxState.wholeRecordings });
+                    // Timing and retention evidence change on each checkpoint.
+                    // Actual pruning still changes the segment list. Include all
+                    // metadata again when publishing the finished recording.
+                    const stable = local.finalizedAt === null
+                        ? { ...local, updatedAt: undefined, analysedRanges: undefined, keepRanges: undefined }
+                        : local;
+                    const fingerprint = json({ local: stable, session, wholeRecordings: dropboxState.wholeRecordings });
                     const receipt = await get(key('receipt', id));
                     if (receipt?.fingerprint === fingerprint && receipt.verifiedAt > Date.now() - 300000) {
-                        status(id, recorder.sessionId === id && recorder.isRecording ? 'Syncing' : 'Backed up'); continue;
+                        status(id, pending || (recorder.sessionId === id && recorder.isRecording) ? 'Syncing' : 'Backed up'); continue;
                     }
                     if (await reconcileDeletedSession(id)) continue;
                     status(id, 'Syncing');
@@ -272,7 +281,7 @@ export function syncDropbox(force = false) {
                     if (await reconcileDeletedSession(id)) continue;
                     await set(key('receipt', id), { fingerprint, session: json(session), verifiedAt: Date.now() });
                     noteConflict(id, '');
-                    status(id, recorder.sessionId === id && recorder.isRecording ? 'Syncing' : 'Backed up'); changed(id);
+                    status(id, pending || (recorder.sessionId === id && recorder.isRecording) ? 'Syncing' : 'Backed up'); changed(id);
                 } catch (e) {
                     let error = e;
                     try { if (await reconcileDeletedSession(id)) continue; }
