@@ -1153,6 +1153,17 @@ while a newer iPad beside it worked. `js/captureHealth.mjs` is the pure half.
 - **Above `MAX_AUDIO_LOSS` (0.3) a window is not searched** and
   `MicSilenceNotice` says so. It is not reported as break evidence either.
   ⚠️ 0.3 is from clean clips, not a room.
+- **What kept the main thread busy** (measured in Chrome slowed 6x, and worse
+  with a session open, as reported). The Search page set its pulsing circle
+  through `data` on every animation frame, re-rendering the page 60 times a
+  second while anything listened, under the live view too: 98 % busy, 8 % now
+  (`searchPulse.test.mjs`). Its hidden loading bar also animated for ever.
+  **Never drive an animation through reactive data.**
+- **A session save no longer touches every session twice.** Our own write
+  echoed back is not merged, and after the first server snapshot only sessions
+  the server changed are compared (`subscribeCollection`); comparing 100 took
+  1.1-1.3 s. Saves caused by a change of tune are 15 s apart
+  (`MIN_TUNE_SAVE_GAP_MS`), since a jumping list saved at every jump.
 - **Settings → Audio → Last live listening**: how sound was collected, sound
   lost, checks skipped and analysis time. Kept in `localStorage.captureStats`,
   local only.

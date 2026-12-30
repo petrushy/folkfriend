@@ -1604,6 +1604,35 @@ async function run() {
         assert.equal((await store.getTuneSets()).length, 2);
         await assert.rejects(store.importUserData(JSON.stringify({ version: 6, tuneSets: [{}] })), /Invalid set/);
     });
+    await test('saving a session does not make this device read and rewrite every other one', async () => {
+        const { sync, firestore } = await loadSync();
+        let reads = 0;
+        const applied = [];
+        const local = [{ id: 's1', updatedAt: 5 }, { id: 's2', updatedAt: 9 }];
+        sync.subscribeCollection('u1', 'liveSessions', {
+            versioned: true,
+            getLocal: async () => { reads++; return local; },
+            applyRemote: async upserts => { applied.push(upserts.map(r => r.id)); },
+        });
+        const { onNext } = firestore.__listeners[0];
+        await onNext(snapshot([{ id: 's1', updatedAt: 5 }, { id: 's2', updatedAt: 9 }]));
+        assert.equal(reads, 1, 'the first server snapshot is compared in full');
+        applied.length = 0;
+
+        // A save: our own write echoed back, then acknowledged.
+        await onNext(snapshot([{ id: 's1', updatedAt: 6 }], { pendingWrites: true }));
+        await onNext(snapshot([{ id: 's1', updatedAt: 6 }, { id: 's2', updatedAt: 9 }], { changes: [] }));
+        assert.deepEqual([reads, applied], [1, []]);
+
+        // Another device sending an older copy is still merged and answered.
+        const old = snapshot([{ id: 's2', updatedAt: 8 }]).docs[0];
+        await onNext({ ...snapshot([{ id: 's1', updatedAt: 1 }, { id: 's2', updatedAt: 8 }]),
+            docChanges: () => [{ type: 'modified', doc: old }] });
+        assert.deepEqual(applied, [['s2']]);
+        assert.deepEqual(firestore.__writes.map(w => w.path), ['users/u1/liveSessions/s2'],
+            'and only the session that changed is compared');
+    });
+
     await test('versioned collection seeds newer offline edits and deletion tombstones', async () => {
         const { sync, firestore } = await loadSync();
         const local = [ { id: 'edit', updatedAt: 20 }, { id: 'gone', deleted: true, updatedAt: 30 } ];

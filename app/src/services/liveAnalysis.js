@@ -42,6 +42,9 @@ const CHECKPOINT_DEBOUNCE_MS = 10_000;
 // during exactly the long unbroken session it exists for.
 const CHECKPOINT_MAX_WAIT_MS = 60_000;
 
+// The least time between saves caused by the tune changing.
+const MIN_TUNE_SAVE_GAP_MS = 15_000;
+
 // How recently a paused session must have been active for the one-tap "Follow
 // session" entry point to CONTINUE it rather than start a new one.
 //
@@ -1170,7 +1173,14 @@ class LiveAnalysisService {
                             });
                             this._recluster();
                             this._recordSighting();
-                            this._maybeSaveSessionSnapshot();
+                            // Not at every change of tune: each save rewrites
+                            // every stored session, so a list that is jumping
+                            // about would load a slow device just when it can
+                            // least afford it. The next cycle or the
+                            // checkpoint below picks it up.
+                            if (Date.now() - (this._lastCheckpointAt || 0) >= MIN_TUNE_SAVE_GAP_MS) {
+                                this._maybeSaveSessionSnapshot();
+                            }
                             // Even when the tail tune has not changed, the
                             // tune's duration, the elapsed time and the resume
                             // state have — so a tune played for twenty minutes

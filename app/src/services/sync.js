@@ -593,8 +593,13 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
             const upserts = [];
             const removals = [];
             for (const change of snap.docChanges()) {
-                if (change.type === 'removed') removals.push(change.doc.id);
-                else upserts.push(change.doc.data());
+                if (change.type === 'removed') { removals.push(change.doc.id); continue; }
+                // Our own write coming back before the server has it. It was
+                // stored on this device before it was pushed, so merging it
+                // would only read and rewrite the whole collection again — on
+                // the main thread, at every save of a running session.
+                if (change.doc.metadata && change.doc.metadata.hasPendingWrites) continue;
+                upserts.push(change.doc.data());
             }
             if (!snap.metadata.fromCache) confirmFromServerSnapshot(name, snap);
 
@@ -619,16 +624,24 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
                 }
             }
 
-            if ((!seeded || versioned) && !snap.metadata.fromCache) {
+            // The first server snapshot is compared in full. After that only
+            // what the server changed can have become older than our copy, and
+            // the acknowledgement of our own write changes nothing: comparing
+            // every session each time cost over a second per save on a slow
+            // tablet, during which it could not collect sound.
+            const reseed = seeded && versioned && upserts.length > 0;
+            if ((!seeded || reseed) && !snap.metadata.fromCache) {
                 seeded = true;
-                const local = await getLocal();
-                const remoteIDs = new Set(snap.docs.map(d => d.id));
-                const remote = new Map(snap.docs.map(d => [d.id, d.data()]));
+                const changed = reseed ? new Set(upserts.map(r => String(r && r.id))) : null;
+                const local = (await getLocal() || []).filter(r => r && r.id && (!changed || changed.has(String(r.id))));
+                const docs = changed ? snap.docs.filter(d => changed.has(d.id)) : snap.docs;
+                const remoteIDs = new Set(docs.map(d => d.id));
+                const remote = new Map(docs.map(d => [d.id, d.data()]));
                 // Versioned: push what the account lacks OR holds older. A
                 // missing stamp counts as 0 here and in the store's merge
                 // (remoteWins), so the two always pick the same winner.
                 const stamp = x => Number(x && x.updatedAt) || 0;
-                const missing = (local || []).filter(r => r && r.id && (versioned
+                const missing = local.filter(r => (versioned
                     ? !remote.has(String(r.id)) || stamp(r) > stamp(remote.get(String(r.id))) ||
                         (stamp(r) === stamp(remote.get(String(r.id))) && canonicalRecord(r) > canonicalRecord(remote.get(String(r.id))))
                     : !remoteIDs.has(String(r.id))));
