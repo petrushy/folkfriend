@@ -1131,6 +1131,39 @@ sessions, not on the clean clips.
 
 ## Recent changes
 
+### Sound is collected on the audio thread, and lost sound is measured (December 2026)
+
+Reported from a session: an iPad 10.5 jumped between unplayed tunes all evening
+while a newer iPad beside it worked. `js/captureHealth.mjs` is the pure half.
+
+- **Cause (inferred, not measured on that iPad):** the `ScriptProcessorNode`
+  handler runs on the MAIN thread. When that is busy, sound is dropped, or
+  handed over with old contents (the node owns two buffers), and the pieces
+  were searched as if continuous. Simulated on the clean clips: 10 % lost costs
+  nothing; 60 % lost accepts a wrong tune in 55–73 % of windows; a page busy for
+  500 ms at a time, free for 170, gives 3 % right and 61 % wrong. Desktop Chrome
+  queues the buffers and loses nothing, so it cannot reproduce this.
+- **`micService` uses an AudioWorklet**, whose messages queue instead. The
+  module is inlined and loaded from a blob (a missing file would be answered
+  with index.html). It falls back to `ScriptProcessorNode` if it will not load
+  in 3 s, or opened and never delivered anything.
+- **Loss is chunks against the clock**, stamped on the collecting thread, with
+  repeated contents counted as missing. Time in the background or with the
+  microphone closed is not loss (`afterBreak`).
+- **Above `MAX_AUDIO_LOSS` (0.3) a window is not searched** and
+  `MicSilenceNotice` says so. It is not reported as break evidence either.
+  ⚠️ 0.3 is from clean clips, not a room.
+- **Settings → Audio → Last live listening**: how sound was collected, sound
+  lost, checks skipped and analysis time. Kept in `localStorage.captureStats`,
+  local only.
+- **A new tune needs a second agreeing window at ANY speed**
+  (`MIN_CONFIRM_SPAN_SECONDS`). `confirmSpanSeconds` was 0 at the configured
+  step, so on a slow device one weak match changed the tune. 12 synthetic hard
+  sessions at a 5 s step: unplayed tune shown 6.0 → 0.9 %, right 84.9 → 84.7 %,
+  median to show 7.0 → 8.2 s.
+
+Tests: `captureHealth.test.mjs`, cases in `mic`, `liveSessions`, `liveCadence`.
+
 ### Imported recordings are stored as MP3 (December 2026)
 
 A piece from the middle of an M4A, WAV, FLAC or Ogg file cannot be decoded, so
@@ -1906,8 +1939,8 @@ both in `js/liveCadence.mjs` (pure) and wired in `liveAnalysis._runLoop`:
   `CONFIRM_RELEASE_SCORE` (0.6; it was 0.7, briefly 0.55 — see "Measured on
   a real session" below).
   `confirmSpanSeconds(configured, actual)` (`liveCadence.mjs`) is the
-  configured step minus the measured one: **0 on a slow device, so it behaves
-  exactly as before**, 3 s at a 2 s step. `_liveStepSeconds` is null until the
+  configured step minus the measured one, and at least 1 s (it was 0 on a slow
+  device until December 2026), 3 s at a 2 s step. `_liveStepSeconds` is null until the
   first analysis has been timed, i.e. nothing is held back before then. Not
   applied when `final`.
 

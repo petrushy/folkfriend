@@ -1054,7 +1054,10 @@ class LiveAnalysisService {
             // worse than no detection, because the list then claims tunes were
             // played that were not. Skip the cycle and try again next time;
             // mic.js is backing off and retrying underneath.
-            const pcm = healthy ? micService.getContinuousAudio() : new Float32Array(0);
+            // The same goes for a window with too much sound missing: its pieces
+            // joined together match random tunes (js/captureHealth.mjs).
+            const usable = healthy && !micService.checkSoundLost();
+            const pcm = usable ? micService.getContinuousAudio() : new Float32Array(0);
             // Read here rather than after the transcription: this is the moment
             // the analysed window ends, and a backend call can take seconds. A
             // stamp taken afterwards would place every tune that much late in
@@ -1099,6 +1102,7 @@ class LiveAnalysisService {
                 // Only a completed analysis says how fast this device is; a
                 // timeout would just pin the step at its configured maximum.
                 if (!response.error) {
+                    micService.noteAnalysisTime(Date.now() - analysisStart);
                     latencyMs = updateLatencyEstimate(latencyMs, Date.now() - analysisStart);
                     // What the windows are about to be spaced by, which is
                     // what decides how much a run of matches is worth.

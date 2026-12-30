@@ -149,6 +149,15 @@
                 The app asks for echo cancellation and noise suppression to be off — they are
                 speech processing, and they damage music — but the device decides.
             </p>
+            <p class="caption text--secondary mt-1 mb-0 pl-2">
+                <strong>Last live listening:</strong>
+                <span v-if="!lastListening">nothing measured yet.</span>
+                <span v-else>
+                    {{ lastListening.when }}. Sound collected {{ lastListening.method }}.
+                    Sound lost: {{ lastListening.loss }}; {{ lastListening.skipped }}.
+                    Time to look up a tune: {{ lastListening.analysis }}.
+                </span>
+            </p>
         </v-card>
         <v-card class="pa-5 my-2">
             <h1 class="pb-3">
@@ -1076,6 +1085,7 @@ import { applyTheme } from '@/services/theme.js';
 import store, { KNOWN_DATASETS } from '@/services/store.js';
 import { datasetDisplayName, DATASET_DESCRIPTIONS } from '@/js/source.mjs';
 import { describeMicInput } from '@/js/micInput.mjs';
+import { describeCaptureStats } from '@/js/captureHealth.mjs';
 import ffBackend from '@/services/backend.js';
 import geoService from '@/services/geo.js';
 import micService from '@/services/mic.js';
@@ -1119,7 +1129,7 @@ import {
     mdiRefresh,
     mdiUpload,
 } from '@mdi/js';
-import { formatDateTime } from '@/js/dateFormat.mjs';
+import { formatDateTime, formatTime } from '@/js/dateFormat.mjs';
 
 function formatBytes(bytes) {
     if (!bytes) return '0 MB';
@@ -1147,6 +1157,7 @@ export default {
         // Read once: it only changes when a capture opens, and this panel is
         // not on screen then.
         appliedAudioSettings: micService.appliedAudioSettings,
+        captureStats: micService.captureStats,
         sessionAudioAvailable: sessionRecorder.available,
         sessionAudioCount: 0,
         sessionAudioBytes: 0,
@@ -1242,6 +1253,13 @@ export default {
         clearAiDialog: false,
     }),
     computed: {
+        lastListening() {
+            const described = describeCaptureStats(this.captureStats);
+            return described && {
+                ...described,
+                when: `${formatDateTime(this.captureStats.startedAt)}–${formatTime(this.captureStats.updatedAt)}`,
+            };
+        },
         micInput() {
             return describeMicInput(this.appliedAudioSettings);
         },

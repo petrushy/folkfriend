@@ -1596,6 +1596,8 @@ export default {
     async stopContinuous() {},
     async ensureMicHealthy() { return true; },
     getContinuousAudio() { return __pcm; },
+    checkSoundLost() { return !!globalThis.__soundLost; },
+    noteAnalysisTime() {},
 };`;
 
 const FAKE_LA_RECORDER = `
