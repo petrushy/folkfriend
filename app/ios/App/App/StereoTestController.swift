@@ -52,6 +52,9 @@ final class StereoTestController: UIViewController, AVAudioRecorderDelegate {
         }
         #endif
         if liveTest {
+            recording = try? RecordingJournal.latestRecording()
+            share.isEnabled = recording != nil
+            share.setTitle("Share last recording and history", for: .normal)
             NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)),
                 name: AVAudioSession.interruptionNotification, object: session)
             loadIndex()
@@ -75,18 +78,34 @@ final class StereoTestController: UIViewController, AVAudioRecorderDelegate {
         record.isEnabled = false
         status.text = "Loading The Session tune index…"
         let url = URL(string: "https://folkfriend-data.web.app/thesession.json")!
-        URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
-            let index = (response as? HTTPURLResponse)?.statusCode == 200 ? data : nil
-            let detector = index.flatMap { NativeDetector(index: $0) }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.detector = detector
-                self.record.isEnabled = detector != nil
-                self.status.text = detector == nil
-                    ? "Could not load The Session. Check the connection and restart the test."
-                    : "Stereo recording and live recognition ready. Lock the screen during a tune."
+        let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("live-test-thesession.json")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            if let data = try? Data(contentsOf: cache), let detector = NativeDetector(index: data) {
+                self?.indexLoaded(detector)
+                return
             }
-        }.resume()
+            URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
+                guard let data, (response as? HTTPURLResponse)?.statusCode == 200,
+                      let detector = NativeDetector(index: data) else {
+                    self?.indexLoaded(nil)
+                    return
+                }
+                try? data.write(to: cache, options: .atomic)
+                self?.indexLoaded(detector)
+            }.resume()
+        }
+    }
+
+    private func indexLoaded(_ detector: NativeDetector?) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.detector = detector
+            self.record.isEnabled = detector != nil
+            self.status.text = detector == nil
+                ? "Could not load The Session. Check the connection and restart the test."
+                : "Stereo recording and live recognition ready. Lock the screen during a tune."
+        }
     }
 
     @objc private func toggle() {
@@ -151,7 +170,7 @@ final class StereoTestController: UIViewController, AVAudioRecorderDelegate {
         else { throw CaptureError.stereoUnavailable }
 
         if let detector {
-            let capture = LiveCapture(detector: detector, onResult: { [weak self] seconds, title in
+            let capture = try LiveCapture(detector: detector, onResult: { [weak self] seconds, title in
                 guard let self, self.live != nil else { return }
                 self.status.text = "\(seconds) s · \(title ?? "Listening")"
                 self.activity?.update(title: title)
@@ -196,14 +215,14 @@ final class StereoTestController: UIViewController, AVAudioRecorderDelegate {
         activity?.end()
         activity = nil
         record.isEnabled = false
-        capture.stop { [weak self] error in
+        capture.stop(reason: reason) { [weak self] error in
             guard let self else { return }
             try? self.session.setActive(false)
             self.record.isEnabled = true
             self.record.setTitle("Record", for: .normal)
             self.recording = capture.url
             self.share.isEnabled = true
-            self.status.text = error ?? reason ?? "Recording saved in temporary storage."
+            self.status.text = error ?? reason ?? "Recording and tune history saved."
         }
     }
 
@@ -219,7 +238,12 @@ final class StereoTestController: UIViewController, AVAudioRecorderDelegate {
 
     @objc private func exportFile() {
         guard let recording else { return }
-        let controller = UIActivityViewController(activityItems: [recording], applicationActivities: nil)
+        var files = [recording]
+        let history = RecordingJournal.history(for: recording)
+        if liveTest && FileManager.default.fileExists(atPath: history.path) {
+            files.append(history)
+        }
+        let controller = UIActivityViewController(activityItems: files, applicationActivities: nil)
         controller.popoverPresentationController?.sourceView = share
         present(controller, animated: true)
     }

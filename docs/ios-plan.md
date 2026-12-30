@@ -34,8 +34,10 @@ separate tests once integrated.
 ### Native recognition test
 
 On the Home Screen, long-press FolkFriend and choose **Live recording test**.
-Alternatively, launch the Debug build with `--live-test`. Allow time to download The Session
-index before recording. This is a separate device test with a single
+Alternatively, launch the Debug build with `--live-test`. The first run
+downloads The Session index. The test reuses the validated cached copy while
+available, including offline. This cache is separate from the web catalogue
+and has no automatic update schedule. This is a separate device test with a single
 AVAudioEngine tap, a stereo PCM file and a mono analysis window. The
 first query runs after five seconds, then every five seconds on the latest
 ten seconds of audio. The counter shows the end of the latest analyzed
@@ -65,7 +67,32 @@ produced spurious high scores in both engines. The debug UI requires at
 least 12 notes, three distinct pitches and a 0.6 score. This suppressed
 all five test windows of the CAF and retained the fixture match. This
 temporary display rule needs testing on varied music before adoption.
-The full live confirmation policy and detection history remain pending.
+The full live confirmation policy remains pending.
+
+### Recording and detection history
+
+The live test keeps the original stereo CAF in the app's Application Support
+directory. Each file has a same-name JSON history. Share the most recent pair
+using **Share last recording and history**, also available after reopening
+the test. Files are local to the app and excluded from device backups. The
+test retains takes, so long sessions consume storage until manually removed.
+The separate stereo-only probe still uses temporary storage.
+
+The history is an atomic snapshot, updated after each completed query and
+again after stopping and draining the analysis queue. Each window has
+startFrame, endFrame (exclusive), completedAt and, when accepted, tuneID,
+settingID, title and score. Divide frame numbers by sampleRate for audio
+offsets. Windows overlap and should be treated as observations, not tune
+boundaries. Missing windows indicate analysis did not finish on schedule.
+finalFrame is written only on completion. A partial checkpoint does not
+guarantee that an interrupted CAF is playable. The history is not yet
+imported into Past Sessions.
+
+A macOS Swift check used the detector and JSON writer on the iPhone CAF
+and a musical fixture. The CAF produced five windows, all without a title,
+and a final length of 1,226,544 frames. The fixture identified tune 36.
+The iPhone build installed successfully. Offline launch, actual capture
+and sharing still need hardware verification.
 
 ## Product requirements
 

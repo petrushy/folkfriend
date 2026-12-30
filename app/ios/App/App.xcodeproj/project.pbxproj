@@ -22,6 +22,7 @@
 		AA82B6832FE993A70072D4E8 /* StereoTestController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA82B6822FE993A50072D4E8 /* StereoTestController.swift */; };
 		AB12B6832FE993A70072D4E8 /* NativeDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB12B6822FE993A50072D4E8 /* NativeDetector.swift */; };
 		AB22B6832FE993A70072D4E8 /* LiveCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB22B6822FE993A50072D4E8 /* LiveCapture.swift */; };
+		AB32B6832FE993A70072D4E8 /* RecordingJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB32B6822FE993A50072D4E8 /* RecordingJournal.swift */; };
 		F01100000000000000000001 = {isa = PBXBuildFile; fileRef = F0110000000000000000000A; };
 		F01100000000000000000002 = {isa = PBXBuildFile; fileRef = F0110000000000000000000B; };
 		F01100000000000000000003 = {isa = PBXBuildFile; fileRef = F0110000000000000000000A; };
@@ -43,6 +44,7 @@
 		AA82B6822FE993A50072D4E8 /* StereoTestController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoTestController.swift; sourceTree = "<group>"; };
 		AB12B6822FE993A50072D4E8 /* NativeDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDetector.swift; sourceTree = "<group>"; };
 		AB22B6822FE993A50072D4E8 /* LiveCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCapture.swift; sourceTree = "<group>"; };
+		AB32B6822FE993A50072D4E8 /* RecordingJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingJournal.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		F0110000000000000000000A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneAttributes.swift; sourceTree = "<group>";};
 		F0110000000000000000000B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneWidget.swift; sourceTree = "<group>";};
@@ -89,6 +91,7 @@
 				AA82B6822FE993A50072D4E8 /* StereoTestController.swift */,
 				AB12B6822FE993A50072D4E8 /* NativeDetector.swift */,
 				AB22B6822FE993A50072D4E8 /* LiveCapture.swift */,
+				AB32B6822FE993A50072D4E8 /* RecordingJournal.swift */,
 				F0110000000000000000000C,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -193,6 +196,7 @@
 				AA82B6832FE993A70072D4E8 /* StereoTestController.swift in Sources */,
 				AB12B6832FE993A70072D4E8 /* NativeDetector.swift in Sources */,
 				AB22B6832FE993A70072D4E8 /* LiveCapture.swift in Sources */,
+				AB32B6832FE993A70072D4E8 /* RecordingJournal.swift in Sources */,
 				F01100000000000000000003,
 				F01100000000000000000004,
 			);

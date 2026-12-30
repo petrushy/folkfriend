@@ -10,6 +10,7 @@ final class LiveCapture {
     private let available = DispatchSemaphore(value: 16)
     private let detector: NativeDetector
     private var file: AVAudioFile?
+    private var journal: RecordingJournal?
     private var samples: [Float] = []
     private var frames = 0
     private var nextQuery = 0
@@ -17,10 +18,11 @@ final class LiveCapture {
     private var failure: String?
     private let onResult: (Int, String?) -> Void
     private let onFailure: (String) -> Void
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+    let url: URL
 
     init(detector: NativeDetector, onResult: @escaping (Int, String?) -> Void,
-         onFailure: @escaping (String) -> Void) {
+         onFailure: @escaping (String) -> Void) throws {
+        url = try RecordingJournal.directory().appendingPathComponent(UUID().uuidString + ".caf")
         self.detector = detector
         self.onResult = onResult
         self.onFailure = onFailure
@@ -43,6 +45,8 @@ final class LiveCapture {
             AVLinearPCMBitDepthKey: 24,
             AVLinearPCMIsFloatKey: false
         ])
+        journal = RecordingJournal(startedAt: Date(), sampleRate: rate)
+        try journal?.checkpoint(for: url)
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
             self?.enqueue(buffer, rate: rate)
         }
@@ -99,27 +103,53 @@ final class LiveCapture {
         let start = max(0, end - 10 * rate)
         let window = Array(samples[start..<end])
         samples.removeFirst(start)
-        let seconds = nextQuery / rate
+        let endFrame = nextQuery
         nextQuery += 5 * rate
         guard pendingQuery.wait(timeout: .now()) == .success else { return }
         analysis.async {
             defer { self.pendingQuery.signal() }
             do {
                 let result = try self.detector.query(window, rate: UInt32(rate))
-                DispatchQueue.main.async { self.onResult(seconds, result.title) }
+                let match = result.acceptedMatch
+                let event = RecordingJournal.Window(
+                    startFrame: endFrame - window.count, endFrame: endFrame, completedAt: Date(),
+                    tuneID: match?.setting.tune_id, settingID: match?.setting_id,
+                    title: match?.display_name, score: match?.score)
+                self.writer.async {
+                    self.journal?.windows.append(event)
+                    do {
+                        try self.journal?.checkpoint(for: self.url)
+                    } catch {
+                        self.fail(error.localizedDescription)
+                    }
+                }
+                DispatchQueue.main.async { self.onResult(endFrame / rate, event.title) }
             } catch {
                 self.writer.async { self.fail(error.localizedDescription) }
             }
         }
     }
 
-    func stop(completion: @escaping (String?) -> Void) {
+    func stop(reason: String?, completion: @escaping (String?) -> Void) {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         writer.async {
             self.file = nil
-            let error = self.failure
-            DispatchQueue.main.async { completion(error) }
+            // Drain the analysis queue before the final checkpoint. Its last
+            // result can arrive after the microphone has already stopped.
+            self.analysis.async {
+                self.writer.async {
+                    self.journal?.finalFrame = self.frames
+                    self.journal?.interruption = self.failure ?? reason
+                    do {
+                        try self.journal?.checkpoint(for: self.url)
+                    } catch {
+                        self.fail(error.localizedDescription)
+                    }
+                    let error = self.failure
+                    DispatchQueue.main.async { completion(error) }
+                }
+            }
         }
     }
 }

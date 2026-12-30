@@ -3,6 +3,7 @@ import Foundation
 final class NativeDetector {
     struct Result: Decodable {
         struct Match: Decodable {
+            let setting_id: String
             let display_name: String
             let score: Float
             let setting: Setting
@@ -41,9 +42,9 @@ final class NativeDetector {
 extension NativeDetector.Result {
     // A held pitch can score 1.0 against a short contour. Suppress it in
     // the prototype without changing the engine or the web ranking.
-    var title: String? {
+    var acceptedMatch: Match? {
         guard contour.count >= 12, Set(contour).count >= 3,
               let best = results.first, best.score >= 0.6 else { return nil }
-        return best.display_name
+        return best
     }
 }
