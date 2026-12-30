@@ -85,14 +85,40 @@ settingID, title and score. Divide frame numbers by sampleRate for audio
 offsets. Windows overlap and should be treated as observations, not tune
 boundaries. Missing windows indicate analysis did not finish on schedule.
 finalFrame is written only on completion. A partial checkpoint does not
-guarantee that an interrupted CAF is playable. The history is not yet
-imported into Past Sessions.
+guarantee that an interrupted CAF is playable. Each window also keeps its
+contour and up to five candidates within 0.15 of the best score, before the
+test screen's display rule. Every checkpoint rewrites the whole history, which
+a multi-hour recorder should replace with an append.
 
 A macOS Swift check used the detector and JSON writer on the iPhone CAF
 and a musical fixture. The CAF produced five windows, all without a title,
 and a final length of 1,226,544 frames. The fixture identified tune 36.
 The iPhone build installed successfully. Offline launch, actual capture
 and sharing still need hardware verification.
+
+### Import into Past Sessions
+
+In the regular app's debug build, **Sessions → Import recording** lists the
+finished takes. **Add to Past Sessions** saves the tune list first, then a
+stereo AAC copy of the audio. Importing the same take again adds only audio
+that is missing, so edits to the session are kept. The CAF is never changed or
+removed. Takes that were never finished are counted but cannot be added.
+
+- The history goes through the web app's own bias, thresholds and clustering
+  (app/src/services/nativeRecordings.js), so the 0.6 display rule does not
+  apply. Flat contours are still rejected. Takes from before candidates were
+  stored use the one match they have.
+- The copy is ADTS AAC at 256 kbps, lower only where it would not fit the
+  300 MB import limit (about 2.6 hours at 256 kbps, 5.2 at 128). Pieces of ADTS
+  play on their own, so line marking and playback from Dropbox work. WAV would
+  reach the limit after 17 minutes. Compare its sound with the CAF by ear.
+- The page reads the copy over the Capacitor bridge in 8 MB ranges.
+
+An iPhone 17 simulator on iOS 27.3 imported a 13 minute stereo CAF made from
+three benchmark clips, with a history written by the native detector on macOS.
+The import took 6 seconds, listed the three tunes and played each one from its
+own position. A take recorded on a phone has not been imported yet. Stereo
+separation after import, long takes and memory use on a device are untested.
 
 ## Product requirements
 

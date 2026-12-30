@@ -393,6 +393,7 @@ export function sessionConflictMessage() { return __state.conflict; }
         ["from '@/services/liveView.js'", "from './fake-live-view.mjs'"],
         ["from '@/components/DropboxBackup.vue'", "from './fake-component.mjs'"],
         ["from '@/components/SessionPlan.vue'", "from './fake-component.mjs'"],
+        ["from '@/components/NativeTakes.vue'", "from './fake-component.mjs'"],
         ["from '@/components/ConvertRecording.vue'", "from './fake-component.mjs'"],
         ["from '@/components/ConversionProgress.vue'", "from './fake-component.mjs'"],
         ["from '@/services/mp3Conversion.js'", "from './fake-mp3-conversion.mjs'"],

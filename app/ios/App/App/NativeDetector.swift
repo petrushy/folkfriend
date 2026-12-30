@@ -39,6 +39,7 @@ final class NativeDetector {
     }
 }
 
+#if DEBUG
 extension NativeDetector.Result {
     // A held pitch can score 1.0 against a short contour. Suppress it in
     // the prototype without changing the engine or the web ranking.
@@ -47,4 +48,13 @@ extension NativeDetector.Result {
               let best = results.first, best.score >= 0.6 else { return nil }
         return best
     }
+
+    // Enough for the app's previous-tune bias (a gap of 0.15) and its list of
+    // alternatives. Every checkpoint rewrites the journal, so it stays short.
+    var candidates: [RecordingJournal.Candidate] {
+        results.prefix(5).filter { $0.score >= results[0].score - 0.15 }.map {
+            .init(tuneID: $0.setting.tune_id, settingID: $0.setting_id, title: $0.display_name, score: $0.score)
+        }
+    }
 }
+#endif

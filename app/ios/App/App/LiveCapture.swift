@@ -114,7 +114,8 @@ final class LiveCapture {
                 let event = RecordingJournal.Window(
                     startFrame: endFrame - window.count, endFrame: endFrame, completedAt: Date(),
                     tuneID: match?.setting.tune_id, settingID: match?.setting_id,
-                    title: match?.display_name, score: match?.score)
+                    title: match?.display_name, score: match?.score,
+                    contour: result.contour, candidates: result.candidates)
                 self.writer.async {
                     self.journal?.windows.append(event)
                     do {

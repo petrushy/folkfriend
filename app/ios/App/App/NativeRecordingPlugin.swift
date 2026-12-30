@@ -25,14 +25,15 @@ final class NativeRecordingPlugin: CAPPlugin, CAPBridgedPlugin {
             do {
                 let folder = try RecordingJournal.directory()
                 let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-                let takes = files.filter { $0.pathExtension == "caf" }.compactMap { file -> [String: Any]? in
+                let audio = files.filter { $0.pathExtension == "caf" }
+                let takes = audio.compactMap { file -> [String: Any]? in
                     let id = file.deletingPathExtension().lastPathComponent
-                    guard let take = try? NativeRecordingImport(id: id),
+                    guard (try? NativeRecordingImport(id: id)) != nil,
                           let data = try? Data(contentsOf: RecordingJournal.history(for: file)),
                           let history = try? JSONSerialization.jsonObject(with: data) else { return nil }
                     return ["id": id, "history": history]
                 }
-                call.resolve(["takes": takes])
+                call.resolve(["takes": takes, "unfinished": audio.count - takes.count])
             } catch {
                 call.reject(error.localizedDescription)
             }
@@ -47,7 +48,7 @@ final class NativeRecordingPlugin: CAPPlugin, CAPBridgedPlugin {
         queue.async {
             do {
                 let take = try NativeRecordingImport(id: id)
-                let url = try take.exportWAV(maxBytes: min(maxBytes, 300 * 1024 * 1024))
+                let url = try take.exportAAC(maxBytes: min(maxBytes, 300 * 1024 * 1024))
                 let token = UUID().uuidString
                 self.prepared[token] = url
                 let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0

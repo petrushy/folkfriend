@@ -12,6 +12,17 @@ struct RecordingJournal: Codable {
         let settingID: String?
         let title: String?
         let score: Float?
+        // What the search returned, before the test screen's display rule. The
+        // app applies its own rules to these on import. Absent in early takes.
+        var contour: String? = nil
+        var candidates: [Candidate]? = nil
+    }
+
+    struct Candidate: Codable {
+        let tuneID: String
+        let settingID: String
+        let title: String
+        let score: Float
     }
 
     var version = 1
