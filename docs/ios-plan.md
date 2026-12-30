@@ -1,0 +1,143 @@
+# FolkFriend for iPhone and iPad
+
+## First build
+
+The universal Capacitor 8 target in app/ios requires iOS 15 or later. The
+development bundle ID is io.github.petrushy.folkfriend. From app/ with Node
+22, Rust with wasm32-unknown-unknown, aarch64-apple-ios and
+aarch64-apple-ios-sim, wasm-pack and Xcode installed, run
+`npm ci`, `npm run build:ios` and `npm run open:ios`. Select a signing team
+and a device in Xcode. Rebuild after changing shared assets. If Conda sets
+LD, use a clean shell for Xcode. The iOS build uses dist-ios, hash routing
+and bundled assets without service worker registration. Local res datasets
+are excluded. The web build still publishes dist to Firebase. Keep
+folkfriend-app-data separate and use separate web and iOS release pipelines.
+
+The regular app currently uses the web audio path. For a standalone native
+test, pass `--stereo-test` as a Debug launch argument in Xcode. Press Record,
+grant microphone access, lock the phone, then unlock and press Stop. Share
+the temporary CAF before leaving the test. The probe requests built-in
+stereo, 48 kHz and 24-bit linear PCM, checks the active route and reports
+the actual rate. Keep orientation fixed during a take. This probe has no
+session library or detection. It is a hardware check before integration.
+
+**iPhone 16 device test, 30 December 2026.** The tester confirmed that
+recording continued while the screen was locked. The exported 25.553 s CAF
+contained 48 kHz, 24-bit stereo PCM. Left and right RMS were −15.47 and
+−16.00 dBFS, with correlation 0.981. Peak was −0.67 dBFS. Both channels
+were silent for the first 23.6 ms, with no silent runs after the first
+24 ms. Lock and unlock times were unavailable, so this check cannot rule
+out dropped frames without silence. Test spatial separation with a moving
+source. Background detection and Lock Screen updates require
+separate tests once integrated.
+
+### Native recognition test
+
+On the Home Screen, long-press FolkFriend and choose **Live recording test**.
+Alternatively, launch the Debug build with `--live-test`. Allow time to download The Session
+index before recording. This is a separate device test with a single
+AVAudioEngine tap, a stereo PCM file and a mono analysis window. The
+first query runs after five seconds, then every five seconds on the latest
+ten seconds of audio. The counter shows the end of the latest analyzed
+window. Lock the phone for at least 30 seconds during a tune and unlock it
+while still recording. Check that the counter advanced and the title is
+correct, then stop and share the CAF. The debug test has no Lock Screen UI.
+The native engine is built by app/ios/build-detector.sh for arm64 devices
+and Apple Silicon simulators. The regular app still uses web audio.
+
+The macOS Swift bridge and WebAssembly produced matching contours and top
+three rankings on four overlapping windows of the iPhone CAF, using the
+same The Session index. Both also identified The Golden Keyboard (ID 36)
+in a five-second fixture window. The CAF had near-constant pitch, which
+produced spurious high scores in both engines. The debug UI requires at
+least 12 notes, three distinct pitches and a 0.6 score. This suppressed
+all five test windows of the CAF and retained the fixture match. This
+temporary display rule needs testing on varied music before adoption.
+The full live confirmation policy and detection history remain pending.
+
+## Product requirements
+
+- Keep web feature parity, including offline use, tune identification, score
+  follow, session editing, recovery, backups, playback and sharing.
+- Record and identify continuously while locked or in the background. Keep
+  a single native audio owner for the entire session, including foreground.
+- Show the current confirmed tune on the Lock Screen. Update it when the
+  tune changes and clear it on pause, interruption or loss of confidence.
+- Preserve real stereo through recording, playback, clips and export. Show
+  channel levels, clipping and the actual route. Label any mono fallback.
+
+## Recording evidence and validation
+
+The browser requests no echo cancellation or noise suppression, with optional
+automatic gain and stereo. In the September 2026 iPhone export documented in
+CLAUDE.md, 2 h 42 min of two-channel AAC had left RMS −26 dB and right −123 dB.
+[WebKit issue 210231](https://bugs.webkit.org/show_bug.cgi?id=210231) describes
+the mono capture limitation. Playback repair cannot restore spatial information.
+The current re-encoding path in app/src/js/sessionExport.mjs also mixes to mono.
+
+Compare the same passage on each device in Safari, native stereo and
+[measurement mode](https://developer.apple.com/documentation/avfaudio/avaudiosession/mode-swift.struct/measurement).
+Measurement mode minimizes processing and uses the primary mic. Listen to
+quiet attacks, swells, room sound and loud passages. Move a source from left
+to right and check channel separation, clipping, duration and continuity
+through screen lock. Test both orientations and external routes. Follow
+[Apple's stereo guide](https://developer.apple.com/documentation/avfaudio/capturing-stereo-audio-from-built-in-microphones).
+
+## Implementation sequence
+
+1. **Capture.** Replace the test recorder with an AVAudioEngine input tap.
+   Write stereo on a dedicated queue and feed a bounded mono ring buffer
+   from the same frames. Keep disk, analysis and bridge work off the audio
+   callback. Use actual sample counts as the session clock. Compare lossless
+   storage with high bitrate AAC. At 48 kHz, stereo 24-bit PCM costs about
+   1.04 GB/hour. Check free space and handle route changes, interruptions,
+   media service resets and interrupted writes. Use the audio background
+   mode only during active capture.
+2. **Recognition.** Build the existing Rust FolkFriend engine as a native
+   static library with a small Swift bridge. Load the selected index before
+   starting, including aliases and user datasets. Reuse the web cadence,
+   confidence, rejection and tune-change rules from liveAnalysis.js and
+   liveCadence.mjs. Compare native results with WASM on identical windows.
+   Persist timestamped detections while the web view is suspended. Reconcile
+   on foreground without duplicate markers or a second microphone.
+3. **Lock Screen.** Add a WidgetKit extension and ActivityKit Live Activity
+   with local updates from confirmed native detections. Check availability
+   and user settings, use a stale date and end the activity on stop. Test
+   iPhone and iPad separately. Handle the system activity lifetime and
+   disabled activities without affecting capture. See
+   [ActivityKit](https://developer.apple.com/documentation/activitykit).
+4. **Integrity and parity.** Coordinate with recording-integrity before
+   changing the session contract. Preserve committed audio boundaries,
+   atomic checkpoints, single-writer protection, recovery and track IDs.
+   Reconcile native files and the shared timeline from durable metadata.
+   Test pause/resume, seeking, backup, stereo export, old mono sessions,
+   offline launch, account login, Dropbox redirects, soundfonts and iPad
+   layouts. Safari storage is separate from the app. Use explicit import
+   for existing sessions.
+5. **Device trials.** Run multi-hour sessions with known tune changes,
+   interruptions, screen lock and low storage. Check marker drift against
+   audio, dropped frames, recognition latency, stale titles and recovery.
+   Compare web and native on the same phone at matched duration and settings
+   using [Power Profiler](https://developer.apple.com/documentation/xcode/measuring-your-app-s-power-use-with-power-profiler).
+   Screen-off operation should help, but ongoing analysis costs energy.
+   Measure battery per hour, thermal state and detection latency. No savings
+   have been measured. A slower cadence may help if recognition stays live.
+
+The initial estimate was 1–2 weeks for a prototype and 6–10 weeks for a
+hybrid release. That assumed foreground recognition. Allow roughly 3–5 more
+weeks for native background recognition, Live Activity and device validation,
+subject to the index and parity tests. A full SwiftUI rewrite would take
+several months.
+
+## Distribution
+
+Keep the Swift and shared sources together under GPLv3. Rust specifies
+GPL-3.0-only and Capacitor is MIT. Tag exact releases with build scripts,
+dependency locks, notices and corresponding source. Before public TestFlight
+or App Store distribution, review [GPL sections 6 and 10](https://www.gnu.org/licenses/gpl-3.0.en.html)
+against [Apple's terms](https://www.apple.com/legal/internet-services/itunes/dev/stdeula/).
+Check rights holders before any alternative license. Obtain permission for
+[Norbeck](https://www.norbeck.nu/abc/AboutTunes.asp) redistribution and
+commercial use as applicable. Preserve notices and tune IDs. Check The
+Session, Folkwiki and FluidR3 sample rights separately. Review both bundled
+and remotely fetched content. Resolve these issues before public release.

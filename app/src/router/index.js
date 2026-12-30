@@ -82,7 +82,7 @@ const routes = [{
    user to whichever page they came from. */
 
 const router = new VueRouter({
-    mode: 'history',
+    mode: process.env.VUE_APP_IOS === 'true' ? 'hash' : 'history',
     // eslint-disable-next-line no-undef
     base: process.env.BASE_URL,
     routes

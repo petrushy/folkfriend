@@ -1,0 +1,49 @@
+import UIKit
+import Capacitor
+
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+
+        window = UIWindow(windowScene: windowScene)
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        let liveTest = arguments.contains("--live-test") || connectionOptions.shortcutItem?.type == liveShortcut
+        if arguments.contains("--stereo-test") || liveTest {
+            window?.rootViewController = StereoTestController(liveTest: liveTest)
+        }
+        #endif
+        if window?.rootViewController == nil {
+            window?.rootViewController = CAPBridgeViewController()
+        }
+        window?.makeKeyAndVisible()
+
+        SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+    }
+
+    #if DEBUG
+    private let liveShortcut = "io.github.petrushy.folkfriend.live-test"
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        guard shortcutItem.type == liveShortcut, let root = window?.rootViewController,
+              root.presentedViewController == nil, !(root is StereoTestController) else {
+            completionHandler(false)
+            return
+        }
+        let controller = StereoTestController(liveTest: true)
+        controller.modalPresentationStyle = .fullScreen
+        root.present(controller, animated: true) { completionHandler(true) }
+    }
+    #endif
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
+    }
+
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        SceneDelegateProxy.shared.scene(scene, continue: userActivity)
+    }
+}

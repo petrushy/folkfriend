@@ -5,6 +5,9 @@ pub mod ff_config;
 pub mod index;
 pub mod query;
 
+#[cfg(feature = "native-bridge")]
+mod native;
+
 use console_error_panic_hook;
 use js_sys;
 use serde_json::json;
