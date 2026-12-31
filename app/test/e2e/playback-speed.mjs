@@ -36,6 +36,7 @@ let player = sfc.split('<script>')[1].split('</script>')[0]
     .replace("from '@/js/mediaSession.mjs'", "from '/mediaSession.js'")
     .replace("from '@/js/playbackLevel.mjs'", "from '/playbackLevel.js'")
     .replace("from '@/js/clipWindow.mjs'", "from '/clipWindow.js'")
+    .replace("from '@/js/mutedAudio.mjs'", "from '/mutedAudio.js'")
     .replace("from '@/services/sessionExport.js'", "from '/sessionExport.js'")
     .replace("import ffConfig from '@/ffConfig.js';", "const ffConfig = { FRONTEND_VERSION: 'e2e' };")
     .replace('export default {', 'const component = {');
@@ -64,6 +65,7 @@ const routes = new Map([
     ['/mediaSession.js', read('src/js/mediaSession.mjs')],
     ['/playbackLevel.js', read('src/js/playbackLevel.mjs')],
     ['/clipWindow.js', read('src/js/clipWindow.mjs')],
+    ['/mutedAudio.js', read('src/js/mutedAudio.mjs')],
     ['/vue.js', read('node_modules/vue/dist/vue.js')],
     ['/vuetify.js', read('node_modules/vuetify/dist/vuetify.js')],
 ]);
