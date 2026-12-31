@@ -1322,8 +1322,8 @@ export default {
 
         _soundFrom(detection, earliest = 0) {
             return firstSound(Math.max(this._anchorFor(detection), earliest),
-                Math.max(detection.audioStartSeconds, detection.audioEndSeconds || 0),
-                this.manifest && this.manifest.mutedRanges);
+                              Math.max(detection.audioStartSeconds, detection.audioEndSeconds || 0),
+                              this.manifest && this.manifest.mutedRanges);
         },
 
         async playTune(detection) {

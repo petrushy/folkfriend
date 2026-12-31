@@ -2382,7 +2382,7 @@ export default {
             if (!this.audioRanges.some(range => start >= range.from && start < range.to)) return false;
             // Nothing to hear is nothing to play.
             return firstSound(detection.audioAnchorSeconds ?? start,
-                Math.max(start, detection.audioEndSeconds || 0), this.audioMuted) !== null;
+                              Math.max(start, detection.audioEndSeconds || 0), this.audioMuted) !== null;
         },
 
         // The row under the playhead acts as the transport: ⏸ while playing,
