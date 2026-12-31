@@ -109,6 +109,8 @@ async function loadPlayer() {
         await readFile(path.join(srcDir, 'js', 'mediaSession.mjs'), 'utf8'));
     await writeFile(path.join(tmpDir, 'playbackLevel.mjs'),
         await readFile(path.join(srcDir, 'js', 'playbackLevel.mjs'), 'utf8'));
+    await writeFile(path.join(tmpDir, 'fake-remove-muted.mjs'),
+        'export async function removeMuted(id) { if (id !== "s1") throw new Error("no"); }');
     await writeFile(path.join(tmpDir, 'mutedAudio.mjs'),
         await readFile(path.join(srcDir, 'js', 'mutedAudio.mjs'), 'utf8'));
     await writeFile(path.join(tmpDir, 'clipWindow.mjs'),
@@ -131,6 +133,7 @@ async function loadPlayer() {
         ["from '@/js/mediaSession.mjs'", "from './mediaSession.mjs'"],
         ["from '@/js/playbackLevel.mjs'", "from './playbackLevel.mjs'"],
         ["from '@/js/mutedAudio.mjs'", "from './mutedAudio.mjs'"],
+        ["from '@/services/removeMuted.js'", "from './fake-remove-muted.mjs'"],
         ["from '@/js/clipWindow.mjs'", "from './clipWindow.mjs'"],
     ]) {
         assert.ok(source.includes(from), `expected ${JSON.stringify(from)} in the SFC`);
@@ -375,6 +378,35 @@ await test('a tune plays from where it has sound, and not at all when muted thro
     await vm.playTune({ audioStartSeconds: 450, audioAnchorSeconds: 445, audioEndSeconds: 500 });
     assert.equal(vm.playRequests.length, 2);
     assert.match(vm.error, /muted/);
+});
+await test('once the silence is removed the player counts without it', async () => {
+    const piece = (index, startSeconds) => ({ index, trackIndex: 0, startSeconds, durationSeconds: 60, bytes: 1 });
+    const whole = {
+        sessionId: 's1', finalizedAt: 1, totalSeconds: 600, mutedRanges: [{ from: 90, to: 539.95 }], tracks: [],
+        segments: Array.from({ length: 10 }, (_, i) => piece(i, i * 60)),
+    };
+    let vm = await mountPlayer(whole);
+    assert.equal(vm.shownTotal, 600);
+    assert.equal(vm.removableSeconds, 420);
+    const cut = s => s.startSeconds >= 120 && s.startSeconds < 540;
+    vm = await mountPlayer({ ...whole, segments: whole.segments.filter(s => !cut(s)), pruned: whole.segments.filter(cut) });
+    assert.equal(vm.removableSeconds, 0);
+    assert.equal(vm.shownTotal, 180);
+    assert.deepEqual(vm.gapBlocks, [], 'no hole to look at');
+    assert.equal(vm.exportPartsNote.includes('breaks between sets'), false);
+    assert.equal(vm.ticks[vm.ticks.length - 1].seconds, 180);
+    vm.detections = [
+        { id: 'a', tuneId: 1, audioAnchorSeconds: 5, audioStartSeconds: 10, audioEndSeconds: 60 },
+        { id: 'b', tuneId: 2, audioAnchorSeconds: 200, audioStartSeconds: 205, audioEndSeconds: 300 },
+        { id: 'c', tuneId: 3, audioAnchorSeconds: 550, audioStartSeconds: 555, audioEndSeconds: 590 },
+    ];
+    assert.deepEqual(vm.blocks.map(b => b.key), ['a', 'c'], 'a tune heard only in what is gone has no bar');
+    assert.ok(Math.abs(parseFloat(vm.blocks[1].style.left) - 100 * 130 / 180) < 0.01);
+    vm.currentSeconds = 115;
+    await vm.seekBy(15);
+    assert.deepEqual(vm.playRequests, [550], 'across the cut, on the clock the audio is stored by');
+    await vm.playTune({ audioStartSeconds: 530, audioAnchorSeconds: 525, audioEndSeconds: 590 });
+    assert.deepEqual(vm.playRequests, [550, 540], 'recognised while muted, played from the sound');
 });
 await test('a tune just after a hole is not sought INTO the hole', async () => {
     // Anchored at 360 exactly here; the point is that nothing before the

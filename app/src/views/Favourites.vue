@@ -798,6 +798,7 @@ import { settingSourceUrl } from '@/js/source.mjs';
 import { typeOptions, keyOptions, keyLabel, typeLabel, matchesFacets, scopedOptions, shuffleKey } from '@/js/favouriteFacets.mjs';
 import { windowRows, windowGroups, INITIAL_ROW_BUDGET, ROW_BUDGET_STEP } from '@/js/rowWindow.mjs';
 import router from '@/router/index.js';
+import { hasSoundIn } from '@/js/mutedAudio.mjs';
 import { indexRecordingsByTune, sessionDetections, formatSessionDate } from '@/js/tuneRecordings.mjs';
 import { listManifests } from '@/services/sessionAudioStore.js';
 import { dropboxState } from '@/services/dropbox.js';
@@ -1161,6 +1162,7 @@ export default {
         eventBus.$on('syncComplete', this.loadFavourites);
         eventBus.$on('sightingsChanged', this.loadPlaces);
         eventBus.$on('liveSessionsChanged', this.loadRecordings);
+        eventBus.$on('sessionAudioReplaced', this.loadRecordings);
     },
     mounted() {
         // No IntersectionObserver (a genuinely old browser) means no way to
@@ -1190,6 +1192,7 @@ export default {
         eventBus.$off('syncComplete', this.loadFavourites);
         eventBus.$off('sightingsChanged', this.loadPlaces);
         eventBus.$off('liveSessionsChanged', this.loadRecordings);
+        eventBus.$off('sessionAudioReplaced', this.loadRecordings);
         if (this._rowObserver) this._rowObserver.disconnect();
         this._rowObserver = null;
         this._observedSentinel = null;
@@ -1334,12 +1337,14 @@ export default {
                     store.getLiveSessions(),
                     listManifests(),
                 ]);
-                const local = new Set(manifests
+                const local = new Map(manifests
                     .filter(m => m.segments && m.segments.length)
-                    .map(m => m.sessionId));
+                    .map(m => [m.sessionId, m]));
                 const cloud = dropboxState.enabled && dropboxState.connected;
                 this._sessionsById = new Map(sessions.map(s => [s.id, s]));
-                this.recordingsByTune = indexRecordingsByTune(sessions, id => local.has(id) || cloud);
+                this.recordingsByTune = indexRecordingsByTune(sessions,
+                                                              id => local.has(id) || cloud,
+                                                              (id, tune) => !local.has(id) || hasSoundIn(local.get(id), tune));
             } catch (e) {
                 // No ▶ rather than a broken list.
                 this.recordingsByTune = new Map();

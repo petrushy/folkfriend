@@ -1008,7 +1008,7 @@ import { openLiveView } from '@/services/liveView.js';
 import { saveImportedSession } from '@/services/sessionImport.js';
 import { largestMp3Bytes } from '@/js/mp3Convert.mjs';
 import { conversion, isHeavyHere } from '@/services/mp3Conversion.js';
-import { firstSound } from '@/js/mutedAudio.mjs';
+import { hasSound } from '@/js/mutedAudio.mjs';
 import { groupIntoRuns, selectionKey, setNameFromSession } from '@/js/sessionSets.mjs';
 import { setsPlayedInRun } from '@/js/setMembership.mjs';
 import {
@@ -1542,6 +1542,7 @@ export default {
         eventBus.$on('tuneSetsChanged', this.loadTuneSets);
         this.loadTuneSets();
         eventBus.$on('sessionAudioState', this._onAudioState);
+        eventBus.$on('sessionAudioReplaced', this.refreshAudioSessions);
         eventBus.$on('fileAnalysisStage', this._onFileStage);
         eventBus.$on('fileAnalysisOptions', this._onFileOptions);
         eventBus.$on('fileAnalysisProgress', this._onFileProgress);
@@ -1604,6 +1605,7 @@ export default {
         eventBus.$off('sessionPlanSaved', this._onPlanSaved);
         eventBus.$off('tuneSetsChanged', this.loadTuneSets);
         eventBus.$off('sessionAudioState', this._onAudioState);
+        eventBus.$off('sessionAudioReplaced', this.refreshAudioSessions);
         eventBus.$off('fileAnalysisStage', this._onFileStage);
         eventBus.$off('fileAnalysisOptions', this._onFileOptions);
         eventBus.$off('fileAnalysisProgress', this._onFileProgress);
@@ -2377,12 +2379,7 @@ export default {
         },
 
         hasAudioFor(detection) {
-            if (!this.audioSessionId || typeof detection.audioStartSeconds !== 'number') return false;
-            const start = detection.audioStartSeconds;
-            if (!this.audioRanges.some(range => start >= range.from && start < range.to)) return false;
-            // Nothing to hear is nothing to play.
-            return firstSound(detection.audioAnchorSeconds ?? start,
-                              Math.max(start, detection.audioEndSeconds || 0), this.audioMuted) !== null;
+            return !!this.audioSessionId && hasSound(detection, this.audioRanges, this.audioMuted);
         },
 
         // The row under the playhead acts as the transport: ⏸ while playing,
