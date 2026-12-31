@@ -20,10 +20,7 @@ const practiceFollow = new PracticeFollow({
         startContinuous: (s) => micService.startContinuous(s),
         stopContinuous: () => micService.stopContinuous(),
         ensureMicHealthy: () => micService.ensureMicHealthy(),
-        getContinuousAudio: () => micService.getContinuousAudio(),
-        get sampleRate() {
-            return micService.sampleRate || (micService.audioCtx && micService.audioCtx.sampleRate);
-        },
+        recentAudio: () => micService.recentAudio(),
         isListening: () => store.isListening(),
     },
     backend: {

@@ -69,7 +69,7 @@ fn assert_audio_detects_one_of(
     min_score: f32,
 ) {
     // The recorded fixtures were destroyed by a .gitattributes misconfiguration
-    // (see CLAUDE.md, "Known issues") and have been removed pending re-recording.
+    // (see docs/notes/detection.md, "Known issues") and have been removed pending re-recording.
     // Skip rather than fail while a clip is absent, so each test comes back on
     // its own as soon as its WAV is restored.
     if !Path::new(wav_path).exists() {

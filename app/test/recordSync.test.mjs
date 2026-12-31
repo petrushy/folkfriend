@@ -65,8 +65,16 @@ export const __listeners = [];
 export const __writes = [];
 export const __batches = [];
 
-export function doc(db, ...segments) { return { path: segments.join('/') }; }
-export function collection(db, ...segments) { return { path: segments.join('/') }; }
+// The SDK after an internal error: every call on that client throws, there and
+// then, until there is a new one.
+let __dead = new Set();
+export function __breakClient(db) { __dead.add(db); }
+const __check = db => {
+    if (db && __dead.has(db)) throw new Error('FIRESTORE (13.1.0) INTERNAL ASSERTION FAILED: Unexpected state (ID: b815)');
+};
+
+export function doc(db, ...segments) { return { db, path: segments.join('/') }; }
+export function collection(db, ...segments) { return { db, path: segments.join('/') }; }
 export function serverTimestamp() { return '__ts__'; }
 
 // A single write resolves when the SERVER acknowledges it, so offline it
@@ -80,17 +88,21 @@ export function __holdWrites() {
 }
 const __settle = () => __commitError ? Promise.reject(__commitError) : (__held || Promise.resolve());
 export function setDoc(ref, data) {
+    __check(ref.db);
     __writes.push({ op: 'set', path: ref.path, data });
     return __settle();
 }
 export function deleteDoc(ref) {
+    __check(ref.db);
     __writes.push({ op: 'delete', path: ref.path });
     return __settle();
 }
+export function onSnapshotsInSync(db) { __check(db); return () => {}; }
 export const __network = [];
-export function disableNetwork() { __network.push('off'); return Promise.resolve(); }
-export function enableNetwork() { __network.push('on'); return Promise.resolve(); }
-export function writeBatch() {
+export function disableNetwork(db) { __check(db); __network.push('off'); return Promise.resolve(); }
+export function enableNetwork(db) { __check(db); __network.push('on'); return Promise.resolve(); }
+export function writeBatch(db) {
+    __check(db);
     const ops = [];
     __batches.push(ops);
     return {
@@ -113,6 +125,7 @@ export function __failCommits(code) { __commitError = code ? Object.assign(new E
 // NOT delivered unless the listener asked for { includeMetadataChanges: true }.
 // A fake that delivered everything hid exactly that bug.
 export function onSnapshot(ref, ...args) {
+    __check(ref.db);
     const options = typeof args[0] === 'object' && args[0] ? args.shift() : {};
     const [deliver, onError] = args;
     let delivered = 0;
@@ -125,11 +138,12 @@ export function onSnapshot(ref, ...args) {
     };
     const listener = { path: ref.path, options, onNext, onError, active: true };
     __listeners.push(listener);
-    return () => { listener.active = false; };
+    return () => { listener.active = false; __check(ref.db); };
 }
 export function __reset() {
     __commitError = null;
     __held = null;
+    __dead = new Set();
     __network.length = 0;
     __listeners.length = 0;
     __writes.length = 0;
@@ -137,7 +151,10 @@ export function __reset() {
 }
 `;
 
-const FAKE_FIREBASE_APP = `export const firestore = { __fake: true };\nexport default { __fake: true };`;
+const FAKE_FIREBASE_APP = `
+export let firestore = { client: 0 };
+export function renewFirestore() { firestore = { client: firestore.client + 1 }; }
+export default { __fake: true };`;
 
 async function writeSharedFakes() {
     await mkdir(tmpDir, { recursive: true });
@@ -638,6 +655,92 @@ async function run() {
         firestore.__network.length = 0;
         return { sync, firestore, t0: Date.now() };
     };
+
+    console.log('\nsync.js — a client the SDK has given up on');
+
+    const breakClient = async (firestore) => {
+        const app = await import(path.join(tmpDir, 'fake-firebase.mjs'));
+        firestore.__breakClient(app.firestore);
+        return app;
+    };
+    const tick = () => new Promise(r => setTimeout(r, 5));
+
+    await test('a broken client never throws at the caller, and a new one takes over', async () => {
+        const { sync, firestore } = await loadSync();
+        subscribeSessions(sync, async () => [{ id: 's1', updatedAt: 5 }]);
+        sync.subscribeFavourites('u1', { applyRemote: async () => {}, getLocal: async () => [] });
+        await sessionListener(firestore).onNext(snapshot([]));
+        firestore.__writes.length = 0;
+        firestore.__batches.length = 0;
+        const app = await breakClient(firestore);
+        const before = app.firestore.client;
+        const old = [...firestore.__listeners];
+
+        // As store.upsertLiveSession calls it: without waiting for it.
+        assert.doesNotThrow(() => { sync.pushRecord('u1', 'liveSessions', { id: 's1', updatedAt: 5 }); });
+        await tick();
+        assert.equal(app.firestore.client, before + 1);
+        assert.ok(old.every(l => !l.active));
+        const attached = firestore.__listeners.filter(l => l.active).map(l => l.path).sort();
+        assert.deepEqual(attached, ['users/u1/favourites', 'users/u1/liveSessions']);
+        assert.ok(firestore.__writes.some(w => w.path === 'users/u1/liveSessions/s1'), 'the refused save is sent again');
+        assert.equal(sync.getRecordsSyncState().pending, 0);
+    });
+
+    await test('a new client compares everything again, and signing out stops its listeners', async () => {
+        const { sync, firestore } = await loadSync();
+        const stop = sync.subscribeCollection('u1', 'liveSessions', {
+            versioned: true, applyRemote: async () => {}, getLocal: async () => [{ id: 'mine', updatedAt: 3 }],
+        });
+        await firestore.__listeners[0].onNext(snapshot([{ id: 'mine', updatedAt: 3 }]));
+        await breakClient(firestore);
+        sync.deleteRecord('u1', 'liveSessions', 'other');
+        await tick();
+        firestore.__writes.length = 0;
+        await firestore.__listeners.find(l => l.active).onNext(snapshot([]));
+        assert.deepEqual(firestore.__writes.map(w => w.path), ['users/u1/liveSessions/mine']);
+        stop();
+        assert.ok(firestore.__listeners.every(l => !l.active));
+    });
+
+    await test('a client that broke with nothing on its way to the account is noticed too', async () => {
+        const { sync, firestore } = await loadSync();
+        subscribeSessions(sync);
+        await sessionListener(firestore).onNext(snapshot([]));
+        const app = await breakClient(firestore);
+        const before = app.firestore.client;
+        sync.checkAutoReconnect(Date.now());
+        await tick();
+        assert.equal(app.firestore.client, before + 1);
+    });
+
+    await test('in the background it waits, and a client that keeps breaking is not replaced in a loop', async () => {
+        const { sync, firestore } = await loadSync();
+        subscribeSessions(sync, async () => [{ id: 's1', updatedAt: 5 }]);
+        const app = await breakClient(firestore);
+        const before = app.firestore.client;
+        const { __events } = await import(path.join(tmpDir, 'fake-eventbus.mjs'));
+        __events.length = 0;
+        globalThis.document = { visibilityState: 'hidden', addEventListener() {} };
+        try {
+            sync.pushRecord('u1', 'liveSessions', { id: 's1', updatedAt: 5 });
+            await tick();
+            assert.equal(app.firestore.client, before, 'hidden');
+            globalThis.document.visibilityState = 'visible';
+            const now = Date.now();
+            assert.equal(sync.checkAutoReconnect(now), true);
+            await tick();
+            assert.equal(app.firestore.client, before + 1);
+            firestore.__breakClient(app.firestore);
+            sync.pushRecord('u1', 'liveSessions', { id: 's1', updatedAt: 6 });
+            await tick();
+            assert.equal(app.firestore.client, before + 1, 'not again at once');
+            sync.checkAutoReconnect(now + 40_000);
+            await tick();
+            assert.equal(app.firestore.client, before + 2);
+            assert.equal(__events.filter(e => e.name === 'syncError').length, 0, 'nothing alarming on screen');
+        } finally { delete globalThis.document; }
+    });
 
     await test('a quiet connection with nothing outstanding is left alone, however long', async () => {
         const { sync, firestore } = await loadSync();
@@ -1604,6 +1707,35 @@ async function run() {
         assert.equal((await store.getTuneSets()).length, 2);
         await assert.rejects(store.importUserData(JSON.stringify({ version: 6, tuneSets: [{}] })), /Invalid set/);
     });
+    await test('saving a session does not make this device read and rewrite every other one', async () => {
+        const { sync, firestore } = await loadSync();
+        let reads = 0;
+        const applied = [];
+        const local = [{ id: 's1', updatedAt: 5 }, { id: 's2', updatedAt: 9 }];
+        sync.subscribeCollection('u1', 'liveSessions', {
+            versioned: true,
+            getLocal: async () => { reads++; return local; },
+            applyRemote: async upserts => { applied.push(upserts.map(r => r.id)); },
+        });
+        const { onNext } = firestore.__listeners[0];
+        await onNext(snapshot([{ id: 's1', updatedAt: 5 }, { id: 's2', updatedAt: 9 }]));
+        assert.equal(reads, 1, 'the first server snapshot is compared in full');
+        applied.length = 0;
+
+        // A save: our own write echoed back, then acknowledged.
+        await onNext(snapshot([{ id: 's1', updatedAt: 6 }], { pendingWrites: true }));
+        await onNext(snapshot([{ id: 's1', updatedAt: 6 }, { id: 's2', updatedAt: 9 }], { changes: [] }));
+        assert.deepEqual([reads, applied], [1, []]);
+
+        // Another device sending an older copy is still merged and answered.
+        const old = snapshot([{ id: 's2', updatedAt: 8 }]).docs[0];
+        await onNext({ ...snapshot([{ id: 's1', updatedAt: 1 }, { id: 's2', updatedAt: 8 }]),
+            docChanges: () => [{ type: 'modified', doc: old }] });
+        assert.deepEqual(applied, [['s2']]);
+        assert.deepEqual(firestore.__writes.map(w => w.path), ['users/u1/liveSessions/s2'],
+            'and only the session that changed is compared');
+    });
+
     await test('versioned collection seeds newer offline edits and deletion tombstones', async () => {
         const { sync, firestore } = await loadSync();
         const local = [ { id: 'edit', updatedAt: 20 }, { id: 'gone', deleted: true, updatedAt: 30 } ];

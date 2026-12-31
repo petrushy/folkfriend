@@ -1,0 +1,8 @@
+{
+    "appId": "io.github.petrushy.folkfriend",
+    "appName": "FolkFriend",
+    "webDir": "dist-ios",
+    "ios": {
+        "contentInset": "always"
+    }
+}

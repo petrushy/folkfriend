@@ -143,16 +143,23 @@ export function handleDropboxCallback() {
     document.body.textContent = 'Dropbox authorization finished. Return to the FolkFriend window where you connected.';
     return true;
 }
+// The iOS app has no popup: the system shows the login page (iosLogin.js).
+// Dropbox accepts this redirect without it being registered.
+let nativeLogin = null;
+export function useNativeLogin(login) { nativeLogin = login; }
 export async function connectDropbox({ includeSpaceUsage = stored(SPACE_KEY) === 'true' } = {}) {
     if (!APP_KEY) throw new Error('Dropbox backup is not configured for this installation.');
-    const popup = window.open('about:blank', 'folkfriend-dropbox', 'width=600,height=750');
-    if (!popup) throw new Error('Allow the Dropbox sign-in popup, then try again.');
+    const popup = nativeLogin ? null : window.open('about:blank', 'folkfriend-dropbox', 'width=600,height=750');
+    if (!nativeLogin && !popup) throw new Error('Allow the Dropbox sign-in popup, then try again.');
     const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)));
     const state = `ffdb-${base64url(crypto.getRandomValues(new Uint8Array(24)))}`;
-    const redirect = new URL(process.env.BASE_URL || '/', location.origin).href;
+    const redirect = nativeLogin ? `db-${APP_KEY}://2/token` : new URL(process.env.BASE_URL || '/', location.origin).href;
     try {
         const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-        const code = await new Promise((resolve, reject) => {
+        const url = `https://www.dropbox.com/oauth2/authorize?${new URLSearchParams({ client_id: APP_KEY, response_type: 'code',
+            redirect_uri: redirect, state, code_challenge: challenge, code_challenge_method: 'S256', token_access_type: 'offline',
+            scope: 'files.metadata.read files.content.read files.content.write' + (includeSpaceUsage ? ' account_info.read' : '') })}`;
+        const code = nativeLogin ? await nativeLogin({ url, redirect, state }) : await new Promise((resolve, reject) => {
             const cleanup = () => { clearInterval(timer); window.removeEventListener('message', receive); };
             const receive = event => {
                 if (event.origin !== location.origin || event.source !== popup || event.data?.type !== 'folkfriend-dropbox' || event.data.state !== state) return;
@@ -165,9 +172,7 @@ export async function connectDropbox({ includeSpaceUsage = stored(SPACE_KEY) ===
                 if (popup.closed || Date.now() - started > 300000) { cleanup(); reject(new Error('Dropbox connection was cancelled or timed out.')); }
             }, 1000);
             window.addEventListener('message', receive);
-            popup.location.href = `https://www.dropbox.com/oauth2/authorize?${new URLSearchParams({ client_id: APP_KEY, response_type: 'code',
-                redirect_uri: redirect, state, code_challenge: challenge, code_challenge_method: 'S256', token_access_type: 'offline',
-                scope: 'files.metadata.read files.content.read files.content.write' + (includeSpaceUsage ? ' account_info.read' : '') })}`;
+            popup.location.href = url;
         });
         const response = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams({
             grant_type: 'authorization_code', client_id: APP_KEY, code, code_verifier: verifier, redirect_uri: redirect,
@@ -186,7 +191,7 @@ export async function connectDropbox({ includeSpaceUsage = stored(SPACE_KEY) ===
         });
         eventBus.$emit('dropboxConnected');
         await syncDropbox();
-    } finally { if (!popup.closed) popup.close(); }
+    } finally { if (popup && !popup.closed) popup.close(); }
 }
 export async function disconnectDropbox() {
     // Stop scheduling immediately; wait for the one in-flight request chain.

@@ -32,7 +32,7 @@ export const PRACTICE_STEP_SECONDS = 4;
 export class PracticeFollow {
     // deps: { mic, backend, live, emit, now, sleep }
     //   mic     — startContinuous(s), stopContinuous(), ensureMicHealthy(),
-    //             getContinuousAudio(), sampleRate, isListening()
+    //             recentAudio() → { pcm, sampleRate }, isListening()
     //   backend — transcribePCMSignal(pcm, rate) → { error, contour }
     //   live    — the live session service: isRunning, isPaused, scorePosition
     //   emit    — (event, payload) for 'practiceFollowState' and
@@ -138,10 +138,12 @@ export class PracticeFollow {
                 if (!current()) break;
                 // A capture that could not be reacquired holds stale audio;
                 // following it would claim the player is somewhere they are not.
-                const pcm = healthy ? this.deps.mic.getContinuousAudio() : new Float32Array(0);
                 // The window ends now, not when its transcription returns.
                 const readAt = this.deps.now();
-                const sampleRate = this.deps.mic.sampleRate || 48000;
+                const { pcm, sampleRate } = healthy
+                    ? await this.deps.mic.recentAudio()
+                    : { pcm: new Float32Array(0), sampleRate: 48000 };
+                if (!current()) break;
                 if (pcm.length > 0) {
                     const started = this.deps.now();
                     let response;

@@ -22,11 +22,10 @@ function harness({ sessionListening = false, transcribe = null } = {}) {
     const calls = { start: 0, stop: 0, transcribe: 0 };
     let listening = false;
     const mic = {
-        sampleRate: 48000,
         async startContinuous() { calls.start++; listening = true; },
         async stopContinuous() { calls.stop++; listening = false; },
         async ensureMicHealthy() { return true; },
-        getContinuousAudio() { return new Float32Array(48000 * 6); },
+        async recentAudio() { return { pcm: new Float32Array(48000 * 6), sampleRate: 48000 }; },
         isListening: () => listening,
     };
     const live = { isRunning: sessionListening, isPaused: false, scorePosition: null };

@@ -23,17 +23,14 @@ module.exports = {
         //  It's super easy to just supply the manifest file in /public ourselves.
         config.plugins.delete('pwa');
 
-        // if (process.env.NODE_ENV === 'production') {
-        //     config.plugin('copy').tap((opts) => {
-        //         opts[0][0].ignore.push({
-        //             glob: 'folkfriend-non-user-data.json*',
-        //         });
-        //         opts[0][0].ignore.push({
-        //             glob: 'nud-meta.json',
-        //         });
-        //         return opts;
-        //     });
-        // }
+        // Production clients fetch the catalogue from folkfriend-data.web.app.
+        // Keep local development datasets out of the signed iOS bundle.
+        if (process.env.VUE_APP_IOS === 'true') {
+            config.plugin('copy').tap((options) => {
+                options[0].patterns[0].globOptions.ignore.push('**/res/**');
+                return options;
+            });
+        }
     },
     pwa: {
         name: 'FolkFriend',

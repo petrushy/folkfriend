@@ -74,12 +74,11 @@ test('a partial window needs a contour of minContourLength notes', () => {
     assert.equal(partialWindowUsable(null, 12), false);
 });
 
-test('a new tune needs confirming only as far as the step is shorter than configured', () => {
-    // A slow device steps at the configured 5 s and behaves exactly as before.
-    assert.equal(confirmSpanSeconds(5, 5), 0);
+test('a new tune needs a second window at any speed, and more as the step shortens', () => {
+    assert.equal(confirmSpanSeconds(5, 5), 1, 'a slow device is not exempt');
     assert.equal(confirmSpanSeconds(5, 3), 2);
     assert.equal(confirmSpanSeconds(5, 2), 3);
-    assert.equal(confirmSpanSeconds(5, 7), 0, 'never negative');
+    assert.equal(confirmSpanSeconds(5, 7), 1, 'nor one slower than the step');
     assert.equal(confirmSpanSeconds(5, null), 0, 'no step known yet: nothing held back');
 });
 

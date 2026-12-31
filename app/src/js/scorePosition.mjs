@@ -20,7 +20,7 @@
 // A fraction, not a quaver count, on purpose. The stored contour is not an
 // exact clock: grace notes are stripped, sub-quaver notes are rounded up or
 // dropped, dotted notes are rounded (see the contour pipeline notes in
-// CLAUDE.md). Those errors accumulate along the tune, and a fraction of the
+// docs/notes/detection.md). Those errors accumulate along the tune, and a fraction of the
 // whole spreads them out rather than letting them pile up at the end.
 //
 // The target is a staff LINE, never a note. A line is usually four bars, which

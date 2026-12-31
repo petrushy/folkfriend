@@ -279,6 +279,7 @@ async function loadMic() {
         ["from '@/services/backend.js'", `from './${names.backend}'`],
         ["from '@/eventBus.js'", `from './${names.bus}'`],
         ["from './store'", `from './${names.store}'`],
+        ["from '@/js/captureHealth.mjs'", `from '${path.join(srcDir, '..', 'js', 'captureHealth.mjs')}'`],
     ];
     for (const [from, to] of replacements) {
         assert.ok(source.includes(from), `expected to find ${JSON.stringify(from)} in mic.js`);
@@ -1078,6 +1079,199 @@ await test('a page left in playback audio mode by the recording player can still
         delete navigator.audioSession;
         await mic.stopContinuous();
     }
+});
+
+// --- the iOS app's own recorder ---------------------------------------------
+
+async function loadNative() {
+    const loaded = await loadMic();
+    const { NativeCapture } = await import(path.join(srcDir, 'nativeCapture.js'));
+    const heard = {};
+    const plugin = {
+        running: false, streaming: false, refuse: false, left: null,
+        async addListener(name, fn) { heard[name] = fn; },
+        async status() { return { running: this.running, problem: '' }; },
+        async start() {
+            if (this.refuse) throw new Error('denied');
+            this.running = true;
+            return this.status();
+        },
+        async stop() { this.running = false; },
+        async retry() { return this.status(); },
+        async stream({ on }) {
+            if (!on && this.left) { this.say(this.left); this.left = null; }
+            this.streaming = on;
+        },
+        say(samples) {
+            heard.audio({ pcm: Buffer.from(Int16Array.from(samples, s => s * 32767).buffer).toString('base64') });
+        },
+        async recentAudio() { return { pcm: '', sampleRate: 48000 }; },
+    };
+    const native = new NativeCapture(plugin, { beforeStart: () => loaded.mic.releaseForNative() });
+    loaded.mic.useNative(native);
+    await native.connect();
+    return { ...loaded, native, plugin };
+}
+
+await test('iOS: a search recording comes whole from the native microphone, never the web view\'s', async () => {
+    const { mic, store, plugin } = await loadNative();
+    await mic.startRecording();
+    assert.equal(env.streams.length, 0, 'getUserMedia is not used');
+    assert.ok(store.isRecording());
+    assert.equal(plugin.streaming, true);
+    plugin.say(new Float32Array(1500).fill(0.25));
+    plugin.say(new Float32Array(500).fill(0.5));
+    // What the phone had not sent yet when it was told to stop.
+    plugin.left = new Float32Array(1096).fill(0.5);
+    await mic.stopRecording();
+    const pcm = store.state.lastRecordedPcm;
+    assert.equal(pcm.length, 3072);
+    assert.ok(Math.abs(pcm[1499] - 0.25) < 1e-3 && Math.abs(pcm[1500] - 0.5) < 1e-3, 'in order');
+    assert.equal(mic.sampleRate, 48000);
+    assert.equal(plugin.running, false);
+    assert.equal(plugin.streaming, false);
+});
+
+await test('iOS: a refused microphone leaves the search ready to try again', async () => {
+    const { mic, store, plugin, native } = await loadNative();
+    plugin.refuse = true;
+    await assert.rejects(mic.startRecording(), /denied/);
+    assert.ok(store.isReady());
+    assert.equal(native.held('record'), false);
+    plugin.refuse = false;
+    await mic.startRecording();
+    assert.ok(store.isRecording());
+    await mic.stopRecording();
+});
+
+await test('iOS: the live view takes over from a search recording, and monitoring outlives it', async () => {
+    const { mic, native, plugin } = await loadNative();
+    await mic.startRecording();
+    await native.start({ windowSeconds: 10, stepSeconds: 5 });
+    assert.equal(native.held('record'), false);
+    assert.equal(plugin.running, true);
+    await assert.rejects(mic.startRecording(), /in use/);
+    await native.stop();
+    assert.equal(plugin.running, false);
+    await mic.startContinuous(10);
+    assert.equal(env.streams.length, 0);
+    await native.start({ windowSeconds: 10, stepSeconds: 5 });
+    await native.stop();
+    assert.equal(plugin.running, true);
+    await mic.stopContinuous();
+    assert.equal(plugin.running, false);
+});
+
+// --- collecting sound on the audio thread ------------------------------------
+
+// A browser with AudioWorklet. `nodes` are the capture nodes it made.
+function withWorklet({ addModule = async () => {} } = {}) {
+    const nodes = [];
+    const originalAddModule = FakeAudioContext.prototype.audioWorklet;
+    FakeAudioContext.prototype.audioWorklet = { addModule };
+    globalThis.AudioWorkletNode = class {
+        constructor() {
+            this.port = { onmessage: null, sent: [], postMessage(m) { this.sent.push(m); } };
+            nodes.push(this);
+        }
+        connect() {}
+        disconnect() {}
+        chunk(at, value = 0.1) {
+            this.port.onmessage({ data: { samples: new Float32Array(1024).fill(value + (at % 997) * 1e-7), at } });
+        }
+    };
+    return { nodes, restore() { FakeAudioContext.prototype.audioWorklet = originalAddModule; delete globalThis.AudioWorkletNode; } };
+}
+const CHUNK_MS = 1024 / 48;
+
+await test('sound is collected on the audio thread where the browser can', async () => {
+    const { mic } = await loadMic();
+    const w = withWorklet();
+    try {
+        await mic.startContinuous(10);
+        assert.equal(w.nodes.length, 1);
+        assert.equal(env.contexts[0].processor, null, 'no main-thread processor beside it');
+        w.nodes[0].chunk(1000);
+        assert.equal(mic.getContinuousAudio().length, 1024);
+        const { port } = w.nodes[0];
+        await mic.stopContinuous();
+        assert.deepEqual([port.onmessage, port.sent], [null, ['stop']]);
+    } finally { w.restore(); }
+});
+
+await test('a worklet that will not load falls back to the main thread, and says why', async () => {
+    const { mic } = await loadMic();
+    const w = withWorklet({ addModule: async () => { throw new Error('blocked'); } });
+    try {
+        await mic.startContinuous(10);
+        env.contexts[0].deliver(2);
+        assert.equal(mic.getContinuousAudio().length, 2048);
+        assert.deepEqual([mic._captureMethod, mic._captureMethodNote], ['main', 'blocked']);
+        await mic.stopContinuous();
+    } finally { w.restore(); }
+});
+
+await test('a worklet that never delivers anything is not used again', async () => {
+    const { mic } = await loadMic();
+    const w = withWorklet();
+    try {
+        await mic.startContinuous(10);
+        mic._lastChunkAt = Date.now() - 5000;
+        assert.equal(await mic.ensureMicHealthy(), true);
+        assert.equal(mic._captureMethod, 'main');
+        await mic.stopContinuous();
+    } finally { w.restore(); }
+});
+
+await test('missing sound is measured, announced, and cleared when it is complete again', async () => {
+    const { mic, bus } = await loadMic();
+    const w = withWorklet();
+    try {
+        await mic.startContinuous(10);
+        let at = 1e6;
+        const run = (count, keepEvery) => { for (let i = 0; i < count; i++) { at += CHUNK_MS; if (i % keepEvery === 0) w.nodes[0].chunk(at); } };
+        run(480, 1);
+        assert.equal(mic.checkSoundLost(), false);
+        run(960, 2);   // every other buffer never arrives
+        assert.equal(mic.checkSoundLost(), true);
+        run(480, 1);
+        assert.equal(mic.checkSoundLost(), false);
+        assert.deepEqual(bus.emitted.filter(e => e[0] === 'micSoundLost').map(e => e[1]), [true, false]);
+        const s = mic.captureStats;
+        assert.deepEqual([s.method, s.windows, s.skipped], ['worklet', 3, 1]);
+        assert.ok(Math.abs(s.worstLoss - 0.5) < 0.02, `worst ${s.worstLoss}`);
+        await mic.stopContinuous();
+    } finally { w.restore(); }
+});
+
+await test('buffers handed over again with old contents count as missing', async () => {
+    const { mic } = await loadMic();
+    const w = withWorklet();
+    try {
+        await mic.startContinuous(10);
+        let at = 1e6;
+        const send = value => w.nodes[0].port.onmessage({ data: { samples: new Float32Array(1024).fill(value), at: at += CHUNK_MS } });
+        for (let i = 0; i < 60; i++) for (let j = 0; j < 8; j++) send(0.1 + (i * 10 + j % 2) * 1e-4);
+        assert.equal(mic.checkSoundLost(), true);
+        assert.ok(mic.captureStats.worstLoss > 0.7);
+        await mic.stopContinuous();
+    } finally { w.restore(); }
+});
+
+await test('time spent in the background is not counted as missing sound', async () => {
+    const { mic } = await loadMic();
+    const w = withWorklet();
+    try {
+        await mic.startContinuous(10);
+        let at = 1e6;
+        for (let i = 0; i < 240; i++) w.nodes[0].chunk(at += CHUNK_MS);
+        setVisibility('hidden');
+        setVisibility('visible');
+        at += 60_000;
+        for (let i = 0; i < 240; i++) w.nodes[0].chunk(at += CHUNK_MS);
+        assert.equal(mic.checkSoundLost(), false);
+        await mic.stopContinuous();
+    } finally { w.restore(); }
 });
 
 await rm(tmpDir, { recursive: true, force: true });

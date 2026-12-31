@@ -4,7 +4,7 @@ import { register } from 'register-service-worker';
 import eventBus from '@/eventBus';
 
 // eslint-disable-next-line no-undef
-if (process.env.NODE_ENV === 'production') {
+if (process.env.NODE_ENV === 'production' && process.env.VUE_APP_IOS !== 'true') {
     // eslint-disable-next-line no-undef
     register(`${process.env.BASE_URL}service-worker.js`, {
         ready() {

@@ -9,7 +9,7 @@ import {
 import { biasResultsTowardPrevious } from '@/js/biasResults.mjs';
 import { detectionFreshness } from '@/js/detectionFreshness.mjs';
 import { MUSIC_EVIDENCE_MIN_SCORE } from '@/js/audioKeep.mjs';
-import { beginCapture, captureVerdict, captureEndMessage } from '@/js/tuneCapture.mjs';
+import { beginCapture, captureVerdict, captureEndMessage, MAX_CAPTURE_SECONDS } from '@/js/tuneCapture.mjs';
 import {
     firstQueryDelaySeconds, updateLatencyEstimate, effectiveStepSeconds,
     isPartialWindow, partialWindowUsable, confirmSpanSeconds,
@@ -42,6 +42,22 @@ const CHECKPOINT_DEBOUNCE_MS = 10_000;
 // during exactly the long unbroken session it exists for.
 const CHECKPOINT_MAX_WAIT_MS = 60_000;
 
+// How often the raw window matches are saved when the native recorder keeps a
+// journal of its own. They grow all evening, to several MB, and rewriting them
+// every minute made iOS report the app for writing 1 GB in five hours.
+// Whatever is newer than the last save is read back from the journal.
+const MATCHES_SAVE_MS = 10 * 60_000;
+
+// How often a session that is only going on is saved when the native recorder
+// keeps a journal. Each save rewrites every stored session (3 MB on the first
+// phone measured), and the journal has whatever is newer. Well inside
+// AUTO_RESUME_WINDOW_MS. An edit is not in the journal and is still saved
+// after CHECKPOINT_DEBOUNCE_MS.
+const NATIVE_SAVE_MS = 5 * 60_000;
+
+// The least time between saves caused by the tune changing.
+const MIN_TUNE_SAVE_GAP_MS = 15_000;
+
 // How recently a paused session must have been active for the one-tap "Follow
 // session" entry point to CONTINUE it rather than start a new one.
 //
@@ -58,7 +74,8 @@ const RESUME_WINDOW_MS = 6 * 60 * 60 * 1000;
 // is the same evening carrying on, and making the user find Session Tools and
 // tap Resume loses every tune played until they notice. Beyond it, a session
 // coming back on its own would be a surprise, so it stays paused. Checkpoints
-// land at least every CHECKPOINT_MAX_WAIT_MS, so lastActiveAt is fresh.
+// land at least every CHECKPOINT_MAX_WAIT_MS (NATIVE_SAVE_MS in the iOS app),
+// so lastActiveAt is fresh.
 const AUTO_RESUME_WINDOW_MS = 30 * 60 * 1000;
 
 // How much the live view's own tune list remembers. It is a display, not a
@@ -94,6 +111,8 @@ function defaultLiveOptions(windowSeconds = 10, stepSeconds = 5) {
 class LiveAnalysisService {
     constructor() {
         this.isRunning = false;
+        // Set in the iOS app only. See useNative().
+        this.native = null;
         // The listener. See the comment above the class.
         this.isListening = false;
         this._liveViewActive = false;
@@ -293,6 +312,134 @@ class LiveAnalysisService {
         return start <= Number(removal.endSeconds) && end >= Number(removal.startSeconds);
     }
 
+    // ---- the iOS app's own recorder ----------------------------------------
+    //
+    // With one (services/nativeCapture.js), the microphone and the recognition
+    // are native and carry on while this page is suspended. _runLoop is then
+    // not used: windows are read in batches, one at a time while the app is in
+    // use and an hour's worth after the phone has been in a pocket, and go
+    // through the same rules on their own times.
+    useNative(native) {
+        this.native = native;
+        // The n-th window of the session is the last one in _windowMatches'
+        // history. Saved with them, so a reload reads on from exactly there.
+        this._nativeCursor = 0;
+        this._nativeSeq = 0;
+        this._clearedAtMs = 0;
+        this._unreported = [];
+        this._matchesSaved = null;
+        this._matchesEditedAt = -Infinity;
+        native.on('windows', () => { if (this.isListening) this._readNative(); });
+        native.on('status', status => {
+            if (!this.isListening || !status.running || !status.problem === this.micHealthy) return;
+            this.micHealthy = !status.problem;
+            this.micIssue = status.problem || '';
+            eventBus.$emit('liveAnalysisMicState', { healthy: this.micHealthy, reason: this.micIssue });
+            // Back in view, or the microphone is: there may be windows waiting.
+            this._readNative();
+        });
+    }
+
+    _readNative() {
+        this._nativeReadAgain = true;
+        if (!this._nativeRead) {
+            this._nativeRead = (async () => {
+                while (this._nativeReadAgain) {
+                    this._nativeReadAgain = false;
+                    const windows = await this.native.windows(this._nativeSeq);
+                    if (!windows.length) continue;
+                    this._nativeSeq = windows[windows.length - 1].seq;
+                    await this._acceptNative(windows);
+                }
+            })().catch(e => console.warn('Could not read what was heard:', e && e.message))
+                .finally(() => { this._nativeRead = null; });
+        }
+        return this._nativeRead;
+    }
+
+    async _acceptNative(windows) {
+        const responses = windows.map(w => ({
+            contour: w.contour,
+            error: w.contour ? null : 'nothing transcribed',
+            results: w.results.map(r => ({
+                setting_id: r.settingID, display_name: r.title, score: r.score, setting: { tune_id: r.tuneID },
+            })),
+        }));
+        try {
+            const extras = await ffBackend.attachTuneData(responses.flatMap(r => r.results));
+            for (const response of responses) response.results = extras.splice(0, response.results.length);
+        } catch (e) {
+            console.warn('Could not look up tune sources:', e && e.message);
+        }
+
+        const options = this.options;
+        if (!options) return;
+        let live = false;
+        let session = false;
+        windows.forEach((w, i) => {
+            const response = responses[i];
+            let mine = !!w.sessionID && w.sessionID === this.sessionId;
+            if (mine && w.n) {
+                // Read from disk already, when the session was restored.
+                if (w.n <= this._nativeCursor) mine = false;
+                else this._nativeCursor = w.n;
+            }
+            if (mine && w.atMs <= this._clearedAtMs) mine = false;
+            if (mine) {
+                this.elapsedSeconds = Math.max(this.elapsedSeconds, Math.ceil(w.sessionSeconds));
+                this._lastActiveAt = Math.max(this._lastActiveAt, w.atMs);
+                const report = [w.audioSeconds ?? null, response, { ...options, windowSeconds: w.windowSeconds }, true];
+                if (sessionRecorder.isActive) this._reportAnalysedWindow(...report);
+                else this._unreported.push(report);
+            }
+            this._liveStepSeconds = w.stepSeconds;
+            const usable = !isPartialWindow(w.windowSeconds, 1, options.windowSeconds) ||
+                partialWindowUsable(response, options.minContourLength);
+            const heard = !response.error && usable && this._matchFrom(response, response.results, w.atMs, options);
+            if (!heard) return;
+            // The next window is biased toward this one, before any clustering.
+            if (this.isListening) {
+                this._hearLive(heard, w.seconds);
+                this._liveHeardTuneId = heard.tuneId;
+                live = true;
+            }
+            if (mine) {
+                this._windowMatches.push({ ...heard, startSeconds: w.sessionSeconds, audioSeconds: w.audioSeconds ?? null });
+                this._heardTuneId = heard.tuneId;
+                session = true;
+            }
+        });
+
+        const last = windows[windows.length - 1];
+        if (this.isListening) this._publishScorePosition(last.contour, last.atMs, last.windowSeconds);
+        if (live) this._reclusterLive();
+        if (session) this._sessionHeard();
+        if (live) eventBus.$emit('liveViewUpdate', this.liveDetections);
+        if (this.isRunning) {
+            this._checkTuneCapture();
+            this._syncRecorderToSetting();
+        }
+    }
+
+    // Everything the native side still holds that this page has not seen to:
+    // called once at launch, after the unfinished session has been restored.
+    async _settleNative() {
+        const native = this.native;
+        // Reads throw rather than answer "none": what is not in this list is deleted.
+        const sessions = new Set((await store.getLiveSessionsStrict()).map(s => String(s.id)));
+        if (native.running && !this.isListening && !this._listenStartPromise) await native.stop();
+        for (const id of await native.storedSessions()) {
+            if (id === this.sessionId || id === native.sessionId) continue;
+            if (!sessions.has(id)) {
+                await native.forget(id, { audio: true });
+                continue;
+            }
+            await sessionRecorder.recoverNative(id)
+                .then(() => native.forget(id))
+                .catch(e => console.warn('Could not recover recorded audio:', e && e.message));
+        }
+    }
+
     // True when a session exists but the microphone is released — the state
     // Pause leaves behind, and the one a reloaded app restores into.
     get isPausedSession() {
@@ -412,8 +559,14 @@ class LiveAnalysisService {
 
         try {
             await this._ensureListening(this.options);
+            if (this.native && this.isRunning) {
+                await this.native.beginSession(this.sessionId, this.elapsedSeconds);
+                this.elapsedSeconds = Math.floor(this.native.sessionSeconds ?? this.elapsedSeconds);
+                this._readNative();
+            }
         } catch (e) {
             this.isRunning = false;
+            if (this.native) await this._maybeStopListening();
             // The session itself survives a microphone that would not open —
             // resuming is exactly what the user will try next, and throwing
             // away their tune list for a failed getUserMedia would be the
@@ -452,7 +605,8 @@ class LiveAnalysisService {
             this.liveDetections = [];
             this._liveHeardTuneId = null;
             try {
-                await micService.startContinuous(options.windowSeconds);
+                if (this.native) await this.native.start(options);
+                else await micService.startContinuous(options.windowSeconds);
             } catch (e) {
                 this.isListening = false;
                 throw e;
@@ -463,6 +617,13 @@ class LiveAnalysisService {
             this._startTimer();
 
             const generation = ++this._generation;
+            if (this.native) {
+                this._nativeSeq = 0;
+                this.micHealthy = !this.native.problem;
+                this._liveStepSeconds = null;
+                this._readNative();
+                return;
+            }
             // Fire-and-forget: loop runs independently of any Vue component
             this._runLoop(options, false, generation).catch(e => {
                 console.error('Live analysis loop error:', e);
@@ -495,7 +656,8 @@ class LiveAnalysisService {
         this._liveHeardTuneId = null;
         this._listenStopPromise = (async () => {
             try {
-                await micService.stopContinuous();
+                if (this.native) await this.native.stop();
+                else await micService.stopContinuous();
             } finally {
                 this._listenStopPromise = null;
                 eventBus.$emit('liveListeningStopped');
@@ -585,6 +747,9 @@ class LiveAnalysisService {
         await sessionRecorder.end(this.sessionId)
             .catch(e => console.warn('Could not finish session recording:', e && e.message));
 
+        // Audio that could not be stored stays, for the next launch to retry.
+        if (this.native) await this.native.forget(this.sessionId).catch(e => console.warn('Could not clean up:', e && e.message));
+
         await this._clearResumeState();
         this._resetSessionState();
         eventBus.$emit('liveAnalysisFinished');
@@ -616,6 +781,9 @@ class LiveAnalysisService {
         this.placeName = '';
         this._sessionStartedAt = null;
         this._sessionFix = null;
+        this._nativeCursor = 0;
+        this._clearedAtMs = 0;
+        this._unreported = [];
         this._lastSavedTuneId = null;
         this._hasPersisted = false;
         this.detections = [];
@@ -639,6 +807,8 @@ class LiveAnalysisService {
         // The transcription in flight must not repopulate the cleared list.
         // The loop itself carries on: the live view may be using it.
         this._captureGeneration++;
+        this._clearedAtMs = this._nowMs();
+        this._matchesEditedAt = this._nowMs();
         this._windowMatches = [];
         this.detections = [];
         this._lastSavedTuneId = null;
@@ -659,6 +829,10 @@ class LiveAnalysisService {
         // the audio too, for the paths that never come through here.
         await sessionRecorder.discard(this.sessionId)
             .catch(e => console.warn('Could not delete session audio:', e && e.message));
+        if (this.native) {
+            await this.native.forget(this.sessionId, { audio: true })
+                .catch(e => console.warn('Could not delete recorded audio:', e && e.message));
+        }
         // Delete only after earlier checkpoints have settled.
         await store.deleteLiveSession(this.sessionId);
         await this.abandon();
@@ -672,7 +846,9 @@ class LiveAnalysisService {
     // all, which reads as broken.
     async retryMicrophone() {
         if (!this.isListening) return false;
-        const healthy = await micService.ensureMicHealthy({ force: true });
+        const healthy = this.native
+            ? !(await this.native.retry()).problem
+            : await micService.ensureMicHealthy({ force: true });
         this.micHealthy = healthy;
         eventBus.$emit('liveAnalysisMicState', { healthy });
         return healthy;
@@ -701,6 +877,7 @@ class LiveAnalysisService {
             this.tuneCapture = { ...capture, tuneId: String(selection.tuneId) };
         }
 
+        this._matchesEditedAt = this._nowMs();
         const epsilon = 1e-6;
         for (const match of this._windowMatches) {
             const withinRow = match.tuneId === target.tuneId &&
@@ -725,6 +902,7 @@ class LiveAnalysisService {
     removeDetection(id) {
         const target = this.detections.find(d => d.id === id);
         if (!target) return;
+        this._matchesEditedAt = this._nowMs();
         const epsilon = 1e-6;
         this._windowMatches = this._windowMatches.filter(match => !(
             match.tuneId === target.tuneId &&
@@ -750,6 +928,8 @@ class LiveAnalysisService {
         if (tuneId == null) return;
         const key = String(tuneId);
         this._rejectedTunes.set(key, this._nowMs());
+        this._matchesEditedAt = this._nowMs();
+        if (this.native) this.native.rejectTune(key).catch(() => {});
         // The user is saying the NAME was wrong, not that the music stopped:
         // the room is still playing whatever made them press record. Unbind
         // the capture so it adopts the next tune recognised, with a fresh
@@ -823,14 +1003,16 @@ class LiveAnalysisService {
     // next-best candidate is promoted to the top instead of the whole window
     // being thrown away — a window that only matched the rejected tune still
     // yields nothing, which is the same as before.
-    _withoutRejectedTunes(results) {
+    // `at` is when the window was heard: one read long afterwards is judged by
+    // its own time.
+    _withoutRejectedTunes(results, at = this._nowMs()) {
         if (!this._rejectedTunes.size) return results;
         return results.filter(result => {
             const tuneId = result.setting ? result.setting.tune_id : null;
             if (tuneId == null) return true;
             const rejectedAt = this._rejectedTunes.get(String(tuneId));
             if (rejectedAt == null) return true;
-            if (this._nowMs() - rejectedAt >= REJECT_COOLDOWN_SECONDS * 1000) {
+            if (at - rejectedAt >= REJECT_COOLDOWN_SECONDS * 1000) {
                 this._rejectedTunes.delete(String(tuneId));
                 return true;
             }
@@ -944,6 +1126,17 @@ class LiveAnalysisService {
                     await sessionRecorder.stop()
                         .catch(e => console.warn('Could not stop session recording:', e && e.message));
                 }
+                // What was heard up to this moment, before the session's clock
+                // is let go.
+                if (this.native && this.native.running) {
+                    try {
+                        this.elapsedSeconds = Math.max(this.elapsedSeconds, Math.ceil(this.native.sessionSeconds || 0));
+                        await this.native.endSession();
+                        await this._readNative();
+                    } catch (e) {
+                        console.warn('Could not close the capture:', e && e.message);
+                    }
+                }
                 // The microphone is released FIRST — unless the live view is
                 // still using it. Pause is a direct response to a tap — often
                 // "stop listening to me" — and making it wait on a storage
@@ -981,10 +1174,15 @@ class LiveAnalysisService {
         if (this._timerInterval) return;
         this._timerInterval = setInterval(() => {
             // The listener's clock always; the session's only while capturing.
-            this.listenSeconds++;
+            if (this.native) this.listenSeconds = Math.floor(this.native.seconds);
+            else this.listenSeconds++;
             eventBus.$emit('liveListenTick', this.listenSeconds);
             if (this.isRunning) {
-                this.elapsedSeconds++;
+                if (!this.native) this.elapsedSeconds++;
+                else {
+                    this.elapsedSeconds = Math.max(this.elapsedSeconds, Math.floor(this.native.sessionSeconds || 0));
+                    this._checkTuneCapture();
+                }
                 eventBus.$emit('liveAnalysisTimerTick', this.elapsedSeconds);
             }
         }, 1000);
@@ -1054,7 +1252,10 @@ class LiveAnalysisService {
             // worse than no detection, because the list then claims tunes were
             // played that were not. Skip the cycle and try again next time;
             // mic.js is backing off and retrying underneath.
-            const pcm = healthy ? micService.getContinuousAudio() : new Float32Array(0);
+            // The same goes for a window with too much sound missing: its pieces
+            // joined together match random tunes (js/captureHealth.mjs).
+            const usable = healthy && !micService.checkSoundLost();
+            const pcm = usable ? micService.getContinuousAudio() : new Float32Array(0);
             // Read here rather than after the transcription: this is the moment
             // the analysed window ends, and a backend call can take seconds. A
             // stamp taken afterwards would place every tune that much late in
@@ -1099,6 +1300,7 @@ class LiveAnalysisService {
                 // Only a completed analysis says how fast this device is; a
                 // timeout would just pin the step at its configured maximum.
                 if (!response.error) {
+                    micService.noteAnalysisTime(Date.now() - analysisStart);
                     latencyMs = updateLatencyEstimate(latencyMs, Date.now() - analysisStart);
                     // What the windows are about to be spaced by, which is
                     // what decides how much a run of matches is worth.
@@ -1110,7 +1312,7 @@ class LiveAnalysisService {
                 // always was.
                 const usableResults = response.results &&
                     (!partialWindow || partialWindowUsable(response, options.minContourLength))
-                    ? this._withoutRejectedTunes(response.results)
+                    ? response.results
                     : [];
 
                 // The transcription above is the long await, and the one a
@@ -1122,38 +1324,11 @@ class LiveAnalysisService {
                     this._publishScorePosition(response.contour, readAt, pcm.length / sampleRate);
                 }
 
-                if (this.isListening && !response.error && usableResults.length > 0) {
-                    const previousTuneId = this._biasTargetTuneId();
-                    const biasedResults = biasResultsTowardPrevious(
-                        usableResults,
-                        previousTuneId,
-                        options.previousTuneBiasDelta,
-                    );
-                    const normalized = normaliseQueryResults(biasedResults, options);
-                    if (normalized) {
-                        const heard = {
-                            // Wall clock, for the gaps between sets: see
-                            // startedAtMs in sessionAnalysis.js.
-                            atMs: readAt,
-                            tuneId: normalized.tuneId,
-                            settingId: normalized.settingId,
-                            sourceUrl: normalized.sourceUrl,
-                            dataset: normalized.dataset,
-                            displayName: normalized.displayName,
-                            score: normalized.score,
-                            alternatives: normalized.alternatives,
-                            // Decide once for both the live view and the ongoing session.
-                            releaseLiveTitle: canReleaseLiveTitle(
-                                response.results, normalized.tuneId, response.contour?.length,
-                            ),
-                        };
-
+                if (this.isListening && !response.error) {
+                    const heard = this._matchFrom(response, usableResults, readAt, options);
+                    if (heard) {
                         // The live view's list hears everything.
-                        this._liveMatches.push({ ...heard, startSeconds: this.listenSeconds, audioSeconds: null });
-                        const horizon = this.listenSeconds - LIVE_HISTORY_SECONDS;
-                        if (this._liveMatches[0].startSeconds < horizon) {
-                            this._liveMatches = this._liveMatches.filter(m => m.startSeconds >= horizon);
-                        }
+                        this._hearLive(heard, this.listenSeconds);
                         this._reclusterLive();
 
                         // The session only what was heard while it captured.
@@ -1168,16 +1343,7 @@ class LiveAnalysisService {
                                 // elapsedSeconds — see sessionRecorder.
                                 audioSeconds,
                             });
-                            this._recluster();
-                            this._recordSighting();
-                            this._maybeSaveSessionSnapshot();
-                            // Even when the tail tune has not changed, the
-                            // tune's duration, the elapsed time and the resume
-                            // state have — so a tune played for twenty minutes
-                            // would otherwise store nothing after its first
-                            // cycle.
-                            this._scheduleCheckpoint();
-                            eventBus.$emit('liveAnalysisUpdate', this.detections);
+                            this._sessionHeard();
                         }
                         eventBus.$emit('liveViewUpdate', this.liveDetections);
                     }
@@ -1194,6 +1360,62 @@ class LiveAnalysisService {
             const remainingMs = Math.max(0, stepMs - analysisMs);
             await this._sleepCancellable(remainingMs);
         }
+    }
+
+    // The tune one window counts as, or null: rejected tunes out, the tune
+    // already being heard favoured, and the score high enough.
+    _matchFrom(response, results, atMs, options) {
+        const candidates = this._withoutRejectedTunes(results, atMs);
+        if (!candidates.length) return null;
+        const normalized = normaliseQueryResults(biasResultsTowardPrevious(
+            candidates, this._biasTargetTuneId(), options.previousTuneBiasDelta), options);
+        return normalized && {
+            // Wall clock, for the gaps between sets: see startedAtMs in
+            // sessionAnalysis.js.
+            atMs,
+            tuneId: normalized.tuneId,
+            settingId: normalized.settingId,
+            sourceUrl: normalized.sourceUrl,
+            dataset: normalized.dataset,
+            displayName: normalized.displayName,
+            score: normalized.score,
+            alternatives: normalized.alternatives,
+            // Decide once for both the live view and the ongoing session.
+            releaseLiveTitle: canReleaseLiveTitle(
+                response.results, normalized.tuneId, response.contour?.length,
+            ),
+        };
+    }
+
+    _hearLive(heard, seconds) {
+        this._liveMatches.push({ ...heard, startSeconds: seconds, audioSeconds: null });
+        const horizon = seconds - LIVE_HISTORY_SECONDS;
+        if (this._liveMatches[0].startSeconds < horizon) {
+            this._liveMatches = this._liveMatches.filter(m => m.startSeconds >= horizon);
+        }
+    }
+
+    // The session's matches have grown.
+    _sessionHeard() {
+        this._recluster();
+        this._recordSighting();
+        if (this.native) {
+            this._scheduleNativeCheckpoint();
+            eventBus.$emit('liveAnalysisUpdate', this.detections);
+            return;
+        }
+        // Not at every change of tune: each save rewrites every stored
+        // session, so a list that is jumping about would load a slow device
+        // just when it can least afford it. The next window or the checkpoint
+        // below picks it up.
+        if (Date.now() - (this._lastCheckpointAt || 0) >= MIN_TUNE_SAVE_GAP_MS) {
+            this._maybeSaveSessionSnapshot();
+        }
+        // Even when the tail tune has not changed, the tune's duration, the
+        // elapsed time and the resume state have — so a tune played for twenty
+        // minutes would otherwise store nothing after its first cycle.
+        this._scheduleCheckpoint();
+        eventBus.$emit('liveAnalysisUpdate', this.detections);
     }
 
     // Hands the follow view what was just heard. Whether it matched anything is
@@ -1216,10 +1438,11 @@ class LiveAnalysisService {
     // whether a tune was playing, and reporting it as "no music" would delete
     // audio that was never judged. The RAW results, before rejections: a tune
     // the user said was misidentified was still a tune being played.
-    _reportAnalysedWindow(audioSeconds, response, options) {
+    // `searched`: the native detector has an index of its own.
+    _reportAnalysedWindow(audioSeconds, response, options, searched = !!(store.state && store.state.indexLoaded)) {
         sessionRecorder.keepTunesOnly = !!store.userSettings.sessionAudioTunesOnly;
         if (audioSeconds === null || audioSeconds === undefined) return;
-        if (!response || response.error || !(store.state && store.state.indexLoaded)) return;
+        if (!response || response.error || !searched) return;
         const best = Array.isArray(response.results) ? response.results[0] : null;
         const music = !!(best && typeof best.score === 'number' &&
             best.score >= MUSIC_EVIDENCE_MIN_SCORE);
@@ -1420,7 +1643,12 @@ class LiveAnalysisService {
         if (!wanted()) {
             // end() rather than stop(): stop() is a Pause, and leaves the
             // session open for the loop to pick straight back up.
-            if (!sessionRecorder.isActive) return;
+            if (!sessionRecorder.isActive) {
+                // Still recording natively from before a reload, for a reason
+                // that no longer holds. Adopt it, or nothing could stop it.
+                if (!this.native || !this.native.recording) return;
+                await sessionRecorder.resume(this.sessionId);
+            }
             await sessionRecorder.end()
                 .catch(e => console.warn('Could not stop session recording:', e && e.message));
             return;
@@ -1430,6 +1658,9 @@ class LiveAnalysisService {
         // open for the live view alone, and the session is not listening.
         if (!this.isRunning) return;
 
+        if (this.native) {
+            sessionRecorder.limitSeconds = store.userSettings.recordSessionAudio ? null : MAX_CAPTURE_SECONDS;
+        }
         if (sessionRecorder.isActive && !resuming) {
             sessionRecorder.ensureRecording();
             return;
@@ -1454,6 +1685,9 @@ class LiveAnalysisService {
             }
             return;
         }
+        if (this.native && sessionRecorder.isActive) {
+            for (const report of this._unreported.splice(0)) this._reportAnalysedWindow(...report);
+        }
         sessionRecorder.ensureRecording();
     }
 
@@ -1473,13 +1707,25 @@ class LiveAnalysisService {
         const latest = this.detections[this.detections.length - 1];
         if (!latest || latest.tuneId == null) return;
         if (String(latest.tuneId) === String(this._lastSightingTuneId)) return;
+        // Several at once when they were heard with the phone locked: every
+        // row after the last one logged. Only the latest when that row is gone.
+        let from = this.detections.length - 1;
+        if (this.native) {
+            const logged = this._lastSightingTuneId === null ? -1
+                : this.detections.map(d => String(d.tuneId)).lastIndexOf(String(this._lastSightingTuneId));
+            if (logged >= 0 || this._lastSightingTuneId === null) from = logged + 1;
+        }
+        const heard = this.detections.slice(from).filter(d => d.tuneId != null);
         this._lastSightingTuneId = latest.tuneId;
 
         const sessionId = this.sessionId;
         (async () => {
             // A fix already cached from the start of the session costs nothing
             // here; only the first tune of an evening can wait on the radio.
-            const fix = await geoService.getFix();
+            // Heard a while ago, with the phone locked: where the session was,
+            // not where the phone is by now.
+            const late = this.native && this._sessionFix && Date.now() - latest.endedAtMs > 5 * 60 * 1000;
+            const fix = late ? this._sessionFix : await geoService.getFix();
             // First fix of the session, reused by _persistSession() so a saved
             // session records where it happened without a second fix per save.
             // Only ever set here, so it stays null whenever geoTagDetections is
@@ -1490,13 +1736,16 @@ class LiveAnalysisService {
                 this._sessionFix = fix;
                 this._scheduleCheckpoint();
             }
-            await store.addSighting({
-                tuneID: latest.tuneId,
-                settingID: latest.settingId,
-                displayName: latest.title,
-                fix,
-                source: 'live',
-            });
+            for (const tune of heard) {
+                await store.addSighting({
+                    tuneID: tune.tuneId,
+                    settingID: tune.settingId,
+                    displayName: tune.title,
+                    fix,
+                    source: 'live',
+                    ...(this.native ? { timestamp: tune.startedAtMs } : {}),
+                });
+            }
         })().catch(e => console.warn('Could not record sighting:', e && e.message));
     }
 
@@ -1545,6 +1794,20 @@ class LiveAnalysisService {
             this._checkpointTimer = null;
             this._persistSession();
         }, Math.min(delayMs, remaining));
+    }
+
+    // See NATIVE_SAVE_MS. A save already waiting, for an edit, is left alone.
+    _scheduleNativeCheckpoint() {
+        if (!this.sessionId || this._sessionTransition) return;
+        const wait = this._rejectionUnsaved() ? CHECKPOINT_MAX_WAIT_MS : NATIVE_SAVE_MS;
+        const since = Date.now() - (this._lastCheckpointAt || 0);
+        if (since >= wait) this._persistSession();
+        else if (!this._checkpointTimer) {
+            this._checkpointTimer = setTimeout(() => {
+                this._checkpointTimer = null;
+                this._persistSession();
+            }, wait - since);
+        }
     }
 
     _cancelCheckpoint() {
@@ -1653,14 +1916,23 @@ class LiveAnalysisService {
     // rather than starting a second one beside it. They are also several times
     // the size of the record itself and of no interest to another device, so
     // they have no business on the synced document.
-    _saveResumeState() {
-        if (!this.sessionId) return Promise.resolve();
-        return store.setOpenLiveSession({
+    async _saveResumeState() {
+        if (!this.sessionId) return;
+        // Before the state that relies on them.
+        if (this.native && this._matchesDue()) {
+            const saved = { sessionId: this.sessionId, at: this._nowMs() };
+            await store.setOpenLiveMatches({
+                sessionId: this.sessionId, windowMatches: [...this._windowMatches], nativeCursor: this._nativeCursor,
+            });
+            this._matchesSaved = saved;
+            if (this.sessionId !== saved.sessionId) return;
+        }
+        await store.setOpenLiveSession({
             sessionId: this.sessionId,
             startedAt: this._sessionStartedAt,
             elapsedSeconds: this.elapsedSeconds,
             options: this.options,
-            windowMatches: this._windowMatches,
+            ...(this.native ? { matchesApart: true } : { windowMatches: this._windowMatches }),
             lastSightingTuneId: this._lastSightingTuneId,
             lastSavedTuneId: this._lastSavedTuneId,
             lastActiveAt: this._lastActiveAt,
@@ -1670,7 +1942,25 @@ class LiveAnalysisService {
             // false (stop() flushes after clearing isRunning), which is what
             // keeps a session the user paused from coming back on its own.
             capturing: this.isRunning,
+            ...(this.native ? { clearedAtMs: this._clearedAtMs } : {}),
         });
+    }
+
+    // The journal holds what was heard, not what the user made of it. So an
+    // edit is saved with the next checkpoint, and again for as long as a
+    // rejection keeps changing what the windows count as.
+    _matchesDue() {
+        const saved = this._matchesSaved;
+        if (!saved || saved.sessionId !== this.sessionId || !this.isRunning) return true;
+        const now = this._nowMs();
+        return now - saved.at >= MATCHES_SAVE_MS || this._rejectionUnsaved();
+    }
+
+    // No save yet from after the latest edit, and after the time a rejection
+    // may go on changing what the windows count as.
+    _rejectionUnsaved() {
+        const saved = this._matchesSaved;
+        return !!saved && saved.at - this._matchesEditedAt < (REJECT_COOLDOWN_SECONDS + 60) * 1000;
     }
 
     _clearResumeState() {
@@ -1697,6 +1987,14 @@ class LiveAnalysisService {
     async _restoreOpenSession() {
         const saved = await store.getOpenLiveSession();
         if (!saved || !saved.sessionId) return false;
+
+        if (saved.matchesApart) {
+            const apart = await store.getOpenLiveMatches();
+            const own = apart && apart.sessionId === saved.sessionId ? apart : null;
+            // Without them the journal is read from its beginning.
+            saved.windowMatches = own ? own.windowMatches : [];
+            saved.nativeCursor = own ? own.nativeCursor : 0;
+        }
 
         // Strict: a read that FAILED must not be read as "the record is gone",
         // because the next line would then throw away recoverable state over a
@@ -1752,8 +2050,29 @@ class LiveAnalysisService {
             }));
         }
 
+        if (this.native) await this._restoreNative(saved)
+            .catch(e => console.warn('Could not read what was heard meanwhile:', e && e.message));
+
         eventBus.$emit('liveAnalysisRestored', this.detections);
         return true;
+    }
+
+    // What the native recorder heard after the page's last save, whether it is
+    // still at it or was closed as well.
+    async _restoreNative(saved) {
+        this._nativeCursor = saved.nativeCursor || 0;
+        this._clearedAtMs = saved.clearedAtMs || 0;
+        const windows = await this.native.journal(this.sessionId, this._nativeCursor);
+        if (windows.length && this.options) {
+            // For the links and sources; without the index they are only plainer.
+            await Promise.race([ffBackend.indexReady(), new Promise(resolve => setTimeout(resolve, 10_000))]);
+            await this._acceptNative(windows);
+        }
+        if (this.native.running && this.native.sessionId === this.sessionId) {
+            this._diedCapturing = true;
+            this._stillCapturing = true;
+            this._lastActiveAt = Date.now();
+        }
     }
 
     // App launch. Brings an unfinished session back so the session bar shows
@@ -1767,7 +2086,16 @@ class LiveAnalysisService {
     //
     // `indexReady` resolves true once the tune index can answer queries;
     // a session configured to save audio can resume before that point.
-    async restoreOnLaunch({ indexReady = null } = {}) {
+    async restoreOnLaunch(options) {
+        const result = await this._restoreOnLaunch(options);
+        // Not after a failed read: what looks unknown then may be a session.
+        if (this.native && !(result.error && !result.restored)) {
+            await this._settleNative().catch(e => console.warn('Could not tidy up after the recorder:', e && e.message));
+        }
+        return result;
+    }
+
+    async _restoreOnLaunch({ indexReady = null } = {}) {
         let restored = false;
         try {
             restored = await this.restoreOpenSession();
@@ -1782,7 +2110,7 @@ class LiveAnalysisService {
         }
 
         const sessionId = this.sessionId;
-        if (!store.userSettings.recordSessionAudio && indexReady && !(await indexReady())) return { restored, resumed: false };
+        if (!this._stillCapturing && !store.userSettings.recordSessionAudio && indexReady && !(await indexReady())) return { restored, resumed: false };
         // The user may have closed, deleted or resumed it while we waited.
         if (this.sessionId !== sessionId || this.isRunning) return { restored, resumed: false };
 

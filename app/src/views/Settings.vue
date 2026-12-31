@@ -131,7 +131,7 @@
                     Disconnect the headset (or turn Bluetooth off) and listen again.
                 </span>
             </p>
-            <p class="caption text--secondary mb-0 pl-2">
+            <p v-if="!appliedAudioSettings || !appliedAudioSettings.native" class="caption text--secondary mb-0 pl-2">
                 <strong>Audio processing actually applied:</strong>
                 <span v-if="!appliedAudioSettings">
                     unknown — record or listen once, then come back.
@@ -148,6 +148,15 @@
                 </span>
                 The app asks for echo cancellation and noise suppression to be off — they are
                 speech processing, and they damage music — but the device decides.
+            </p>
+            <p v-if="!installState.native" class="caption text--secondary mt-1 mb-0 pl-2">
+                <strong>Last live listening:</strong>
+                <span v-if="!lastListening">nothing measured yet.</span>
+                <span v-else>
+                    {{ lastListening.when }}. Sound collected {{ lastListening.method }}.
+                    Sound lost: {{ lastListening.loss }}; {{ lastListening.skipped }}.
+                    Time to look up a tune: {{ lastListening.analysis }}.
+                </span>
             </p>
         </v-card>
         <v-card class="pa-5 my-2">
@@ -192,7 +201,12 @@
                 it is the sort of thing that changes from one evening to the next. What is
                 here is the part that does not: quality, and what is already stored.
             </p>
-            <p class="caption text--secondary">
+            <p v-if="installState.native" class="caption text--secondary">
+                <strong>The phone can be locked.</strong> A session keeps recording and
+                recognising tunes in the background. Closing the app from the app switcher
+                stops it; what was recorded until then is kept.
+            </p>
+            <p v-else class="caption text--secondary">
                 <strong>Keep the screen on.</strong> A web app stops running when the phone
                 locks, so recording — like detection — pauses with it. Leave the phone awake
                 and plugged in for a long session.
@@ -211,7 +225,7 @@
             >
                 This browser cannot record audio, so this setting will have no effect here.
             </v-alert>
-            <v-row>
+            <v-row v-if="!installState.native">
                 <v-switch
                     v-model="userSettings.sessionAudioStereo"
                     inset
@@ -220,14 +234,18 @@
                     @change="settingsChanged"
                 />
             </v-row>
-            <p class="caption text--secondary mb-0 pl-2">
+            <p v-if="installState.native" class="caption text--secondary mb-0 pl-2">
+                Recordings are in stereo, from the phone's own microphones or a connected
+                USB microphone.
+            </p>
+            <p v-if="!installState.native" class="caption text--secondary mb-0 pl-2">
                 Off records one channel, which is what most phones actually capture and
                 what plays through both speakers everywhere. Stereo splits the same
                 recording quality across two channels, so it sounds slightly worse at the
                 same setting. Either way this changes the next recording, not one already
                 made, and what the device really did is shown under Audio above.
             </p>
-            <p class="caption text--secondary mt-2 mb-0 pl-2">
+            <p v-if="!installState.native" class="caption text--secondary mt-2 mb-0 pl-2">
                 On iPhone and iPad this has no effect: every iOS browser, and an app added
                 to the Home Screen, gets one microphone channel only, whatever is asked for.
                 A recording made there with stereo on can play from the left speaker only,
@@ -999,6 +1017,7 @@
         </v-card>
 
         <v-card
+            v-if="!installState.native"
             class="pa-5 my-2"
         >
             <h1>Download</h1>
@@ -1073,15 +1092,17 @@
 import DropboxBackup from '@/components/DropboxBackup.vue';
 import { THEMES, THEME_LABELS, THEME_DESCRIPTIONS } from '@/js/theme.mjs';
 import { applyTheme } from '@/services/theme.js';
+import { installState } from '@/services/installPrompt.js';
 import store, { KNOWN_DATASETS } from '@/services/store.js';
 import { datasetDisplayName, DATASET_DESCRIPTIONS } from '@/js/source.mjs';
 import { describeMicInput } from '@/js/micInput.mjs';
+import { describeCaptureStats } from '@/js/captureHealth.mjs';
 import ffBackend from '@/services/backend.js';
 import geoService from '@/services/geo.js';
 import micService from '@/services/mic.js';
 import sessionRecorder from '@/services/sessionRecorder.js';
 import {
-    BITRATE_CHOICES_KBPS, bytesPerHour, formatBytes as formatAudioBytes,
+    BITRATE_CHOICES_KBPS, IOS_BITRATE_CHOICES_KBPS, bytesPerHour, formatBytes as formatAudioBytes,
     listManifests as listAudioManifests, deleteSessionAudio, headroomBytes,
     reclaimOrphans,
 } from '@/services/sessionAudioStore.js';
@@ -1119,7 +1140,7 @@ import {
     mdiRefresh,
     mdiUpload,
 } from '@mdi/js';
-import { formatDateTime } from '@/js/dateFormat.mjs';
+import { formatDateTime, formatTime } from '@/js/dateFormat.mjs';
 
 function formatBytes(bytes) {
     if (!bytes) return '0 MB';
@@ -1143,10 +1164,12 @@ export default {
         next();
     },
     data: () => ({
+        installState,
         // What the device actually applied the last time capture opened.
         // Read once: it only changes when a capture opens, and this panel is
         // not on screen then.
         appliedAudioSettings: micService.appliedAudioSettings,
+        captureStats: micService.captureStats,
         sessionAudioAvailable: sessionRecorder.available,
         sessionAudioCount: 0,
         sessionAudioBytes: 0,
@@ -1242,6 +1265,13 @@ export default {
         clearAiDialog: false,
     }),
     computed: {
+        lastListening() {
+            const described = describeCaptureStats(this.captureStats);
+            return described && {
+                ...described,
+                when: `${formatDateTime(this.captureStats.startedAt)}–${formatTime(this.captureStats.updatedAt)}`,
+            };
+        },
         micInput() {
             return describeMicInput(this.appliedAudioSettings);
         },
@@ -1265,7 +1295,8 @@ export default {
         // choice is really a storage decision and the number is the whole
         // basis for making it.
         bitrateChoices() {
-            return BITRATE_CHOICES_KBPS.map(kbps => ({
+            const choices = this.installState.native ? IOS_BITRATE_CHOICES_KBPS : BITRATE_CHOICES_KBPS;
+            return choices.map(kbps => ({
                 value: kbps,
                 text: `${kbps} kbps — ${formatAudioBytes(bytesPerHour(kbps))} per hour`,
             }));
@@ -1279,9 +1310,9 @@ export default {
             const kbps = this.userSettings.sessionAudioBitrateKbps || 64;
             const threeHours = bytesPerHour(kbps) * 3;
             return `About ${formatAudioBytes(threeHours)} for a three-hour session. ` +
-                'Below 64 kbps a recording is still good to listen to, but less useful ' +
+                `Below ${this.installState.native ? 128 : 64} kbps a recording is still good to listen to, but less useful ` +
                 'to re-analyse later' +
-                (this.userSettings.sessionAudioStereo
+                (this.userSettings.sessionAudioStereo && !this.installState.native
                     ? ' — and stereo splits it across two channels, so consider one step up.'
                     : '.');
         },
@@ -1877,6 +1908,7 @@ export default {
                     'auth/unauthorized-domain': 'This domain is not authorised in Firebase. Add it under Authentication → Authorized domains in the Firebase console.',
                     'auth/popup-blocked': 'The sign-in popup was blocked. Allow popups for this site and try again.',
                     'auth/popup-closed-by-user': 'Sign-in cancelled.',
+                    cancelled: 'Sign-in cancelled.',
                 };
                 this.authError = messages[err.code] || `Sign-in failed: ${err.message}`;
             } finally {

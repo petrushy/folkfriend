@@ -22,8 +22,8 @@ import { syncDropbox } from '@/services/dropbox.js';
 // `cancelled` is reset only when an operation starts, and an import is ONE
 // operation: a Stop pressed while its original is being stored still counts
 // when the converting would begin. `kept`, for an import: whether the original
-// is stored (null until that is known).
-const IDLE = { sessionId: null, stage: '', done: 0, total: 0, cancelled: false, importing: false, kept: null };
+// is stored (null until that is known). `shrinking`: it is shrinkRecording.js's.
+const IDLE = { sessionId: null, stage: '', done: 0, total: 0, cancelled: false, importing: false, kept: null, shrinking: false };
 export const conversion = Vue.observable({ ...IDLE });
 
 export function cancelConversion() { conversion.cancelled = true; }
@@ -34,7 +34,8 @@ export function isHeavyHere(seconds) {
     return isHeavyToConvert(seconds, platformGroup(detectInstallPlatform({ userAgent, maxTouchPoints })) !== 'desktop');
 }
 
-function enter(stage) {
+// Also where a Cancel takes effect.
+export function enter(stage) {
     if (conversion.cancelled) throw new ExportCancelled();
     conversion.stage = stage;
 }
@@ -69,7 +70,7 @@ async function convert(blob, name, durationSeconds) {
 const BUSY = 'another recording is being converted';
 
 // Resolves what `work` does, or null when cancelled.
-async function exclusively(sessionId, start, work) {
+export async function exclusively(sessionId, start, work) {
     if (conversion.sessionId) throw new Error(BUSY);
     Object.assign(conversion, IDLE, { sessionId }, start);
     // Or the backup uploads an original that is about to be replaced.

@@ -1596,6 +1596,8 @@ export default {
     async stopContinuous() {},
     async ensureMicHealthy() { return true; },
     getContinuousAudio() { return __pcm; },
+    checkSoundLost() { return !!globalThis.__soundLost; },
+    noteAnalysisTime() {},
 };`;
 
 const FAKE_LA_RECORDER = `
@@ -2862,6 +2864,83 @@ await test('a conversion called off just before the switch leaves the original, 
     }), /cancelled/);
     await assertWhole(await store.readManifest('imp'), 'called off');
     assert.equal(idb.__db.has(store.segmentKey('imp', 3)), false);
+});
+
+// A session recorded by the iOS app: two tracks, with a break cut out of the first.
+async function storeIosRecording() {
+    await resetAll();
+    await store.putManifest('ios', store.createManifest({ sessionId: 'ios', mimeType: 'audio/aac', bitsPerSecond: 320000 }));
+    for (const [index, trackIndex, startSeconds] of [[0, 0, 0], [1, 0, 60], [2, 0, 120], [3, 1, 200]]) {
+        await store.appendSegment('ios', {
+            index, trackIndex, startSeconds, durationSeconds: 60, bytes: 2400,
+            chunks: [{ startSeconds, bytes: 2400 }], blob: new Blob([new Uint8Array(2400).fill(index)], { type: 'audio/aac' }),
+        }, {
+            index: trackIndex, startSeconds: trackIndex ? 200 : 0, durationSeconds: 60, init: null,
+            wholeFile: true, live: true, mimeType: 'audio/aac', bitsPerSecond: 320000, channels: 2,
+        });
+    }
+    await store.pruneSegments('ios', [1]);
+    await store.patchManifest('ios', { finalizedAt: 1 });
+    return store.readManifest('ios');
+}
+const smaller = manifest => manifest.segments.map(s => ({ index: s.index, read: async () => new Uint8Array(960).fill(s.index + 100).buffer }));
+async function assertIosWhole(manifest, label) {
+    for (const s of manifest.segments) {
+        const piece = await store.readSegment('ios', s.index);
+        assert.equal(piece && piece.blob && piece.blob.size, s.bytes, `${label}: piece ${s.index}`);
+    }
+}
+
+await test('a smaller recording has the same pieces at the same times', async () => {
+    const before = await storeIosRecording();
+    assert.equal(store.canShrink(before), true);
+    await store.replaceWithSmaller('ios', before, smaller(before), { bitsPerSecond: 128000 });
+    const after = await store.readManifest('ios');
+    const places = m => m.segments.map(s => [s.trackIndex, s.startSeconds, s.durationSeconds]);
+    assert.deepEqual(places(after), places(before));
+    assert.deepEqual(after.segments.map(s => s.index), [4, 5, 6]);
+    assert.deepEqual([after.bytes, after.bitsPerSecond, after.totalSeconds, after.finalizedAt], [2880, 128000, before.totalSeconds, 1]);
+    assert.deepEqual(after.tracks.map(t => t.bitsPerSecond), [128000, 128000]);
+    assert.deepEqual([after.pruned, after.replaced], [before.pruned, before.segments]);
+    await assertIosWhole(after, 'smaller');
+    const clip = await store.buildClip('ios', 200, 260, after);
+    assert.equal(new Uint8Array(await clip.blob.arrayBuffer())[0], 103, 'and each piece took the place of its own original');
+    for (const { index } of before.segments) assert.equal(idb.__db.has(store.segmentKey('ios', index)), false);
+    // Once more, with numbers never used before.
+    await store.replaceWithSmaller('ios', after, smaller(after), { bitsPerSecond: 64000 });
+    assert.deepEqual((await store.readManifest('ios')).segments.map(s => s.index), [7, 8, 9]);
+});
+
+await test('whatever fails while making a recording smaller, the old one remains whole', async () => {
+    const attempts = {
+        'no room for a piece': before => { idb.__failWrites.add(store.segmentKey('ios', 5)); return smaller(before); },
+        'the switch cannot be written': before => { idb.__failWrites.add(store.manifestKey('ios')); return smaller(before); },
+        'a new piece cannot be read': before => smaller(before).map((p, i) => (i === 2 ? { ...p, read: async () => { throw new Error('gone'); } } : p)),
+        'a new piece is empty': before => smaller(before).map((p, i) => (i === 1 ? { ...p, read: async () => new ArrayBuffer(0) } : p)),
+        'one piece too few': before => smaller(before).slice(1),
+    };
+    for (const [name, make] of Object.entries(attempts)) {
+        const before = await storeIosRecording();
+        await assert.rejects(store.replaceWithSmaller('ios', before, make(before), { bitsPerSecond: 128000 }), name);
+        idb.__failWrites.clear();
+        const now = await store.readManifest('ios');
+        assert.deepEqual(now, before, name);
+        await assertIosWhole(now, name);
+        for (const index of [4, 5, 6]) assert.equal(idb.__db.has(store.segmentKey('ios', index)), false, `${name}: ${index} is taken back`);
+    }
+    const before = await storeIosRecording();
+    await assert.rejects(store.replaceWithSmaller('ios', before, smaller(before), {
+        bitsPerSecond: 128000, beforeCommit: () => { throw new Error('cancelled'); },
+    }), /cancelled/);
+    await assertIosWhole(await store.readManifest('ios'), 'cancelled');
+});
+
+await test('only a finished recording the iOS app made here can be made smaller', async () => {
+    const ios = await storeIosRecording();
+    assert.equal(store.canShrink({ ...ios, finalizedAt: null }), false, 'still recording');
+    assert.equal(store.canShrink({ ...ios, cloudSchema: 1 }), false, 'on another device');
+    assert.equal(store.canShrink({ ...ios, tracks: ios.tracks.map(({ live, ...t }) => t) }), false, 'imported');
+    assert.equal(store.canShrink(null), false);
 });
 
 // Web Locks as every tab of one browser shares them: requests queue in order,

@@ -102,7 +102,7 @@ it compares rules fairly. A setting stored very differently from how it is
 played (about one change in nine to seven) is still not followed and needs Next
 tune.
 
-The line shown follows the shared score tracker (see CLAUDE.md, "Measured on
+The line shown follows the shared score tracker (see docs/notes/live-view.md, "Measured on
 transcriber output, and an octave fix"): semitone-tolerant and octave-invariant
 matching, floors set to what the right tune actually scores.
 

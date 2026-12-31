@@ -1,6 +1,9 @@
 import ffBackend from '@/services/backend.js';
 import eventBus from '@/eventBus.js';
 import store from './store';
+import {
+    audioLoss, continueCaptureStats, createWorkletCapture, MAX_AUDIO_LOSS,
+} from '@/js/captureHealth.mjs';
 
 // Build getUserMedia constraints.
 //
@@ -114,6 +117,11 @@ const RESUME_DEADLINE_MS = 2000;
 // sitting behind a permission prompt the user is still reading, and a deadline
 // there would refuse a microphone they were about to allow.
 const REACQUIRE_DEADLINE_MS = 10_000;
+// Loading the capture worklet, before falling back to the main thread.
+const WORKLET_DEADLINE_MS = 3000;
+
+const CAPTURE_STATS_KEY = 'captureStats';
+const CAPTURE_STATS_SAVE_MS = 10_000;
 
 class DeadlineError extends Error {}
 
@@ -137,6 +145,9 @@ function withDeadline(promise, ms, label, onLate) {
         deadline,
     ]).finally(() => clearTimeout(timer));
 }
+
+// At most five minutes of a search recording kept for "Save clip".
+const NATIVE_RECORDING_CHUNKS = Math.ceil(5 * 60 * 48000 / 1024);
 
 class MicService {
     constructor() {
@@ -210,6 +221,7 @@ class MicService {
         // soundless chunks is a REPEAT rather than zeroes — only for saying
         // which it was. See the note above SILENT_RMS's neighbour.
         this._prevSumSquares = -1;
+        this._prevPrevSumSquares = -1;
         this._repeating = false;
 
         // What the device ACTUALLY applied, from the track itself — asking for
@@ -239,6 +251,22 @@ class MicService {
         this._lastLevelAt = 0;
 
         this._ringBuffer = [];
+        // Length and time of every chunk in the ring buffer, to measure how
+        // much sound is missing from it (js/captureHealth.mjs).
+        this._ringTimes = [];
+        // The next chunk follows a stretch where none were expected.
+        this._captureBreak = true;
+        this._soundLost = false;
+        // 'worklet' (audio thread) or 'main' (ScriptProcessorNode), and why
+        // the worklet was not used.
+        this._captureMethod = '';
+        this._captureMethodNote = '';
+        // Set when a worklet opened and never delivered anything, so the
+        // rebuild does not repeat it.
+        this._workletSilent = false;
+        this._pipelineChunks = 0;
+        this._captureStats = null;
+        this._captureStatsSavedAt = 0;
         // Listeners for every continuous-capture chunk (the Follow diagnostic
         // capture). Held on the service, not the pipeline, so they survive a
         // microphone recovery; a recovery shows up as a gap, not a stop.
@@ -276,6 +304,7 @@ class MicService {
         // the live analysis loop.
         if (typeof document !== 'undefined') {
             document.addEventListener('visibilitychange', () => {
+                this._captureBreak = true;
                 if (document.visibilityState !== 'visible') return;
                 // Returning to the foreground is exactly when a backed-off
                 // retry deserves a fresh chance.
@@ -289,6 +318,7 @@ class MicService {
     // this so a concurrent file analysis cannot change how their samples are
     // interpreted — see backend._applySampleRateForJob.
     get sampleRate() {
+        if (this._native) return this._native.sampleRate;
         return (this.audioCtx && this.audioCtx.sampleRate) || this._recordingSampleRate || null;
     }
 
@@ -321,7 +351,7 @@ class MicService {
     // Whether the recording branch can actually be silenced independently.
     // False on a browser with no MediaStreamTrack.clone(), where the mute
     // control must not be offered rather than quietly doing nothing.
-    get recordingMuteSupported() { return !!this._recordingStream; }
+    get recordingMuteSupported() { return !!this._native || !!this._recordingStream; }
 
     get recordingMuted() { return this._recordingMuted; }
 
@@ -353,6 +383,9 @@ class MicService {
         if (!this.recordingMuteSupported) return false;
         this._recordingMuted = wanted;
         this._applyRecordingMute();
+        if (this._nativeRunning) {
+            this._native.setMuted(wanted).catch(e => console.error('Could not mute the recording:', e && e.message));
+        }
         return this._recordingMuted;
     }
 
@@ -396,6 +429,7 @@ class MicService {
         // screen; it needs a resume just as 'suspended' does.
         const state = this.audioCtx && this.audioCtx.state;
         if (state === 'suspended' || state === 'interrupted') {
+            this._captureBreak = true;
             try {
                 await withDeadline(this.audioCtx.resume(), this._resumeDeadlineMs, 'AudioContext.resume()');
             } catch (e) {
@@ -513,6 +547,11 @@ class MicService {
     // seconds, which reads as broken. A tap is also new information — the user
     // has probably just hung up the call that took the microphone.
     ensureMicHealthy({ force = false } = {}) {
+        if (this._native) {
+            return force
+                ? this._native.retry().then(status => !status.problem)
+                : Promise.resolve(!this._native.problem);
+        }
         if (!this._mode) return Promise.resolve(true);
         if (this._recovering) return this._recovering;
         if (force) {
@@ -588,6 +627,10 @@ class MicService {
 
         this._recovering = (async () => {
             console.warn(`Microphone capture lost (${reason}) — reacquiring`);
+            if (reason === 'no audio delivered' && this._captureMethod === 'worklet' &&
+                !this._pipelineChunks && this.audioCtx && this.audioCtx.state === 'running') {
+                this._workletSilent = true;
+            }
             try {
                 await this._teardownPipeline();
                 if (this._captureGeneration !== generation) return false;
@@ -660,15 +703,23 @@ class MicService {
 
     // `mode` is bound at wiring time rather than read from this._mode, so a
     // buffer that lands during setup can't be routed to the wrong sink.
-    _onAudioChunk(audioProcessingEvent, mode) {
-        const channelData = audioProcessingEvent.inputBuffer.getChannelData(0);
+    // `channelData` belongs to this service from here on. `at` is when the
+    // chunk ended, on the thread that collected it.
+    _onAudioChunk(channelData, at, mode) {
         this._chunkCount++;
+        this._pipelineChunks++;
         this._lastChunkAt = Date.now();
         const sumSquares = this._accumulateRms(channelData);
 
         // A buffer bit-identical in energy to the one before is a capture
         // replaying itself, not a microphone — see the note by SILENT_RMS.
         const repeat = sumSquares === this._prevSumSquares;
+        // A main-thread collector may also hand over the RIGHT number of
+        // buffers with old contents: the node owns two, and a late handler
+        // reads whatever they hold by then (A B A B). That is lost sound, so
+        // it counts as none. Real sound never has equal energy twice.
+        const stale = sumSquares > 0 && (repeat || sumSquares === this._prevPrevSumSquares);
+        this._prevPrevSumSquares = this._prevSumSquares;
         this._prevSumSquares = sumSquares;
         const audible = sumSquares > channelData.length * SILENT_RMS * SILENT_RMS;
         if (audible) this._repeating = repeat;
@@ -691,16 +742,18 @@ class MicService {
         }
 
         if (mode === 'continuous') {
-            const copy = new Float32Array(channelData);
-            this._ringBuffer.push(copy);
+            this._ringBuffer.push(channelData);
+            this._ringTimes.push({ samples: stale ? 0 : channelData.length, at, afterBreak: this._captureBreak });
+            this._captureBreak = false;
             for (const tap of this._continuousTaps) {
-                try { tap(copy, this.sampleRate || (this.audioCtx && this.audioCtx.sampleRate)); } catch (e) { console.warn('continuous tap failed', e); }
+                try { tap(channelData, this.sampleRate || (this.audioCtx && this.audioCtx.sampleRate)); } catch (e) { console.warn('continuous tap failed', e); }
             }
             if (this._ringBuffer.length > this._ringBufferMaxChunks) {
                 this._ringBuffer.shift();
+                this._ringTimes.shift();
             }
         } else {
-            this._recordingPcm.push(new Float32Array(channelData)); // copy for export
+            this._recordingPcm.push(channelData); // kept for export
             if (this._recordingPcm.length > this._recordingMaxChunks) {
                 this._recordingPcm.shift();
             }
@@ -799,8 +852,17 @@ class MicService {
         //  widespread support for anything else (e.g. AudioWorklet) to replace
         //  it yet. But the cognoscente (rtoy) reckon it's not going anywhere
         //  anytime soon; https://github.com/WebAudio/web-audio-api/issues/2391.
-        this.micProcessor = this.audioCtx.createScriptProcessor(this.bufferSize, 1, 1);
-        this.micProcessor.onaudioprocess = (event) => this._onAudioChunk(event, mode);
+        // December 2026: AudioWorklet is that support now, and is used where it
+        //  works, because this node's handler loses sound whenever the main
+        //  thread is busy (js/captureHealth.mjs). This is the fallback.
+        this._captureBreak = true;
+        this._pipelineChunks = 0;
+        this.micProcessor = await this._createWorkletProcessor(mode);
+        if (!this.micProcessor) {
+            this.micProcessor = this.audioCtx.createScriptProcessor(this.bufferSize, 1, 1);
+            this.micProcessor.onaudioprocess = (event) => this._onAudioChunk(
+                new Float32Array(event.inputBuffer.getChannelData(0)), Date.now(), mode);
+        }
 
         // Connect things up
         this.micSource = this.audioCtx.createMediaStreamSource(this.micStream);
@@ -820,6 +882,81 @@ class MicService {
         await ffBackend.setSampleRate(sampleRate);
     }
 
+    // The audio-thread capture node, or null to use the main thread instead.
+    async _createWorkletProcessor(mode) {
+        try {
+            if (this._workletSilent) throw new Error('the audio thread delivered no sound');
+            const node = await withDeadline(
+                createWorkletCapture(this.audioCtx, (samples, at) => this._onAudioChunk(samples, at, mode)),
+                WORKLET_DEADLINE_MS, 'The audio thread');
+            this._captureMethod = 'worklet';
+            this._captureMethodNote = '';
+            return node;
+        } catch (e) {
+            this._captureMethod = 'main';
+            this._captureMethodNote = (e && e.message) || String(e);
+            console.warn('Collecting sound on the main thread:', this._captureMethodNote);
+            return null;
+        }
+    }
+
+    // ---- missing sound ----------------------------------------------------
+
+    // Whether so much is missing from the current window that searching it
+    // would find random tunes. Asked once per analysis cycle, which is also
+    // what the figures in Settings count.
+    checkSoundLost() {
+        const loss = audioLoss(this._ringTimes, this.sampleRate);
+        this._setSoundLost(loss !== null && loss > MAX_AUDIO_LOSS);
+        if (loss !== null) {
+            const stats = this._currentCaptureStats();
+            stats.windows++;
+            stats.lossSum += loss;
+            stats.worstLoss = Math.max(stats.worstLoss, loss);
+            if (this._soundLost) stats.skipped++;
+            this._saveCaptureStats();
+        }
+        return this._soundLost;
+    }
+
+    noteAnalysisTime(ms) {
+        const stats = this._currentCaptureStats();
+        stats.analyses++;
+        stats.analysisMsSum += ms;
+        stats.slowestMs = Math.max(stats.slowestMs, ms);
+    }
+
+    get soundLost() { return this._soundLost; }
+
+    _setSoundLost(value) {
+        if (value === this._soundLost) return;
+        this._soundLost = value;
+        eventBus.$emit('micSoundLost', value);
+    }
+
+    // The last listening's figures: this run's, or what an earlier launch
+    // stored, since iOS may have discarded the app before anyone looked.
+    get captureStats() {
+        if (this._captureStats) return this._captureStats;
+        try { return JSON.parse(localStorage.getItem(CAPTURE_STATS_KEY)); } catch (e) { return null; }
+    }
+
+    _currentCaptureStats() {
+        const now = Date.now();
+        this._captureStats = continueCaptureStats(this.captureStats, now);
+        this._captureStats.updatedAt = now;
+        this._captureStats.method = this._captureMethod;
+        this._captureStats.methodNote = this._captureMethodNote;
+        return this._captureStats;
+    }
+
+    _saveCaptureStats({ force = false } = {}) {
+        if (!this._captureStats) return;
+        if (!force && Date.now() - this._captureStatsSavedAt < CAPTURE_STATS_SAVE_MS) return;
+        this._captureStatsSavedAt = Date.now();
+        try { localStorage.setItem(CAPTURE_STATS_KEY, JSON.stringify(this._captureStats)); } catch (e) { /* full or blocked */ }
+    }
+
     async _teardownPipeline() {
         this._stopHealthWatchdog();
         // Nothing is expected to arrive with no capture open, so a closed
@@ -827,7 +964,12 @@ class MicService {
         this._lastSoundAt = 0;
 
         if (this.micProcessor) {
-            this.micProcessor.onaudioprocess = null;
+            if (this.micProcessor.port) {
+                this.micProcessor.port.onmessage = null;
+                this.micProcessor.port.postMessage('stop');
+            } else {
+                this.micProcessor.onaudioprocess = null;
+            }
             this.micProcessor.disconnect();
             this.micProcessor = null;
         }
@@ -876,6 +1018,7 @@ class MicService {
     // arrived for a second: a frozen capture must not keep showing its last
     // level, which is the one thing this reading exists to reveal.
     get currentLevel() {
+        if (this._nativeRunning) return this._native.level.rms;
         if (!this._lastLevelAt || Date.now() - this._lastLevelAt > 1000) return 0;
         return this._lastChunkRms;
     }
@@ -885,6 +1028,7 @@ class MicService {
     // read, returns 0. Designed for a single consumer at a time — concurrent
     // consumers would each see partial readings.
     getRmsLevel() {
+        if (this._nativeRunning) return this._native.level.rms;
         if (this._rmsSampleCount === 0) return 0;
         const rms = Math.sqrt(this._rmsSquaredSum / this._rmsSampleCount);
         this._rmsSquaredSum = 0;
@@ -898,12 +1042,14 @@ class MicService {
     // input has run out of headroom. Only the second can say "this is being
     // clipped", and only the first is worth drawing as a level.
     getPeakLevel() {
+        if (this._nativeRunning) return this._native.level.peak;
         const peak = Math.sqrt(this._peakSquared);
         this._peakSquared = 0;
         return peak;
     }
 
     async startRecording() {
+        if (this._native && this._native.held('listen')) throw new Error('The microphone is in use by a session.');
         if (store.isRecording()) {
             return;
         }
@@ -921,7 +1067,7 @@ class MicService {
         });
 
         try {
-            await this._openPipeline('recording');
+            await (this._native ? this._openNative('recording') : this._openPipeline('recording'));
         } catch (e) {
             // finishOpening must run before stopRecording, which awaits it.
             this.finishOpening();
@@ -946,16 +1092,20 @@ class MicService {
         // Search screen while a recording is running, and must not have to be
         // disabled to stay safe.
         if (this._mode === 'recording') {
-            await this._teardownPipeline();
+            await (this._native ? this._closeNative() : this._teardownPipeline());
         }
 
         this._continuousTransition = (async () => {
             store.setSearchState(store.searchStates.LISTENING);
             this._setSilentInput(null);
+            this._setSoundLost(false);
             this._ringBuffer = [];
+            this._ringTimes = [];
 
             try {
-                await this._openPipeline('continuous', durationSecs);
+                await (this._native
+                    ? this._openNative('continuous')
+                    : this._openPipeline('continuous', durationSecs));
             } catch (e) {
                 store.setSearchState(store.searchStates.READY);
                 throw e;
@@ -975,7 +1125,81 @@ class MicService {
 
     // `tap(chunk, sampleRate)` for every continuous chunk until removed. The
     // chunk is shared with the ring buffer: read it, never modify it.
-    addContinuousTap(tap) { this._continuousTaps.add(tap); return () => this._continuousTaps.delete(tap); }
+    addContinuousTap(tap) {
+        if (this._native) return this._native.tapAudio(tap);
+        this._continuousTaps.add(tap);
+        return () => this._continuousTaps.delete(tap);
+    }
+
+    // ---- the iOS app's own recorder ----------------------------------------
+    //
+    // There, a native engine owns the microphone (services/nativeCapture.js),
+    // so that a session and the live view survive the lock screen. This
+    // service then never opens the web view's own. What is opened here, for a
+    // search or practising, holds the same engine.
+    useNative(native) {
+        this._native = native;
+        native.on('level', ({ silent }) => {
+            if (!silent) this._setSilentInput(null);
+            else if (!this._silentInput) this._setSilentInput(this.appliedAudioSettings || {});
+        });
+        native.on('status', status => {
+            if (!status.running) return this._setSilentInput(null);
+            this.appliedAudioSettings = {
+                label: status.input, channelCount: status.channels, sampleRate: native.sampleRate, native: true,
+            };
+        });
+    }
+
+    get _nativeRunning() { return !!(this._native && this._native.running); }
+
+    async _openNative(mode) {
+        this._mode = mode;
+        this._recordingSampleRate = this._native.sampleRate;
+        const recording = mode === 'recording';
+        if (recording) await ffBackend.setSampleRate(this._native.sampleRate);
+        await this._native.start({ windowSeconds: 10, stepSeconds: 5 }, recording ? 'record' : 'monitor');
+        if (!recording) return;
+        // The detector takes windows of exactly this size, and the rest of a
+        // window at the end is dropped, as from the web view's microphone.
+        let rest = new Float32Array(0);
+        this._endNativeTap = this._native.tapAudio(chunk => {
+            const samples = new Float32Array(rest.length + chunk.length);
+            samples.set(rest);
+            samples.set(chunk, rest.length);
+            let at = 0;
+            for (; at + this.bufferSize <= samples.length; at += this.bufferSize) {
+                const piece = samples.slice(at, at + this.bufferSize);
+                this._recordingPcm.push(piece);
+                if (this._recordingPcm.length > NATIVE_RECORDING_CHUNKS) this._recordingPcm.shift();
+                ffBackend.feedSinglePCMWindow(piece);
+            }
+            rest = samples.slice(at);
+        });
+    }
+
+    async _closeNative() {
+        const mode = this._mode;
+        this._mode = null;
+        const endTap = this._endNativeTap;
+        this._endNativeTap = null;
+        try {
+            if (endTap) await endTap();
+        } finally {
+            if (mode) await this._native.stop(mode === 'recording' ? 'record' : 'monitor');
+        }
+    }
+
+    // The live view or a session is starting: a search recording gives way.
+    async releaseForNative() {
+        if (this._mode === 'recording') await this._closeNative();
+    }
+
+    // What was just heard, from whichever microphone is open.
+    async recentAudio() {
+        if (this._nativeRunning) return this._native.recentAudio();
+        return { pcm: this.getContinuousAudio(), sampleRate: this.sampleRate };
+    }
 
     getContinuousAudio() {
         const chunks = this._ringBuffer || [];
@@ -998,10 +1222,15 @@ class MicService {
         await this._endCapture();
 
         this._setSilentInput(null);
+        this._setSoundLost(false);
+        this._saveCaptureStats({ force: true });
         this._ringBuffer = [];
+        this._ringTimes = [];
         this._rmsSquaredSum = 0;
         this._rmsSampleCount = 0;
         this._peakSquared = 0;
+        // Still open for the live view or a session.
+        if (this._native && this._native.held('listen')) return;
         store.setSearchState(store.searchStates.READY);
     }
 
@@ -1040,6 +1269,7 @@ class MicService {
     // Shared stop path: mark the capture as no longer wanted, let any in-flight
     // recovery notice (via the generation bump) and finish, then tear down.
     async _endCapture() {
+        if (this._native) return this._closeNative();
         this._captureGeneration++;
         this._mode = null;
         this._continuousDurationSecs = null;

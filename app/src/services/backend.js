@@ -498,10 +498,30 @@ class FFBackend {
         });
     }
 
-    analyzeRingBuffer(pcm) {
+    analyzeRingBuffer(pcm, sampleRate = null) {
         return this._withPCMBufferLock(async () => {
+            if (sampleRate) await this._applySampleRateForJob(sampleRate);
             await this.feedEntirePCMSignal(pcm);
             await this._submitFilledBufferUnlocked(true);
+        });
+    }
+
+    // For the iOS app's own detector (services/nativeCapture.js).
+    async indexSignature() {
+        return new Promise((resolve, reject) => {
+            this.folkfriendWorker.indexSignature(Comlink.proxy(resolve)).catch(reject);
+        });
+    }
+
+    async exportIndex(onPiece) {
+        return new Promise((resolve, reject) => {
+            this.folkfriendWorker.exportIndex(Comlink.proxy(onPiece), Comlink.proxy(resolve)).catch(reject);
+        });
+    }
+
+    async attachTuneData(results) {
+        return new Promise((resolve, reject) => {
+            this.folkfriendWorker.attachTuneData(results, Comlink.proxy(resolve)).catch(reject);
         });
     }
 

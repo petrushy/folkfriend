@@ -1506,6 +1506,43 @@ class FolkFriendWASMWrapper {
         return merged;
     }
 
+    // What is loaded now, as one string: a copy of the index made from it is
+    // current for as long as this does not change.
+    async indexSignature(cb) {
+        cb(this._indexSignature());
+    }
+
+    _indexSignature() {
+        return Object.keys(this.loadedDatasets).sort()
+            .map(id => `${id}:${this.loadedDatasets[id].v}`).join('|');
+    }
+
+    // The loaded index as JSON text in pieces, for the iOS app's own detector.
+    // WASM keeps no copy that can be read back, so it is merged again from
+    // disk. Resolves to the signature of what was sent, or '' when it could
+    // not be sent whole.
+    async exportIndex(onPiece, cb) {
+        const signature = this._indexSignature();
+        const ids = Object.keys(this.loadedDatasets);
+        const { parts } = await readDatasets(ids);
+        if (!signature || parts.length !== ids.length) return cb('');
+        const text = JSON.stringify(mergeIndexParts(parts).indexData);
+        const size = 2 * 1024 * 1024;
+        for (let from = 0; from < text.length;) {
+            let to = Math.min(text.length, from + size);
+            // Never between the two halves of one character.
+            if (to < text.length && /[\uD800-\uDBFF]/.test(text[to - 1])) to--;
+            await onPiece(text.slice(from, to));
+            from = to;
+        }
+        cb(signature === this._indexSignature() ? signature : '');
+    }
+
+    // Results found outside WASM get the same extras as its own.
+    async attachTuneData(results, cb) {
+        cb(this._reattachSidebandData(results));
+    }
+
     async setSampleRate(sampleRate) {
         await this.loadedWASM;
 

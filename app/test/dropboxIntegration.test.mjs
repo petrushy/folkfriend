@@ -855,5 +855,34 @@ await test('disconnect revokes the grant at Dropbox, not only on this device', a
     assert.equal(revoke.token.refreshToken, 'refresh-1', 'with the grant being forgotten, not a new one');
     assert.equal(localStorage.getItem('folkfriend.dropbox.auth'), null);
 });
+await test('the iOS app connects without a popup, and one code request and exchange agree on the redirect', async () => {
+    const { f, api } = await load({ enabled: false });
+    const realFetch = globalThis.fetch, realWindow = globalThis.window;
+    let asked, posted;
+    globalThis.window = { open: () => assert.fail('there is no popup in the app') };
+    globalThis.fetch = async (url, options) => {
+        posted = options.body;
+        return { ok: true, json: async () => ({ access_token: 'a', expires_in: 14400, refresh_token: 'r', account_id: 'account-2' }) };
+    };
+    try {
+        api.useNativeLogin(async request => { asked = request; return 'the-code'; });
+        await api.connectDropbox();
+    } finally { globalThis.fetch = realFetch; globalThis.window = realWindow; }
+    const params = new URL(asked.url).searchParams;
+    assert.match(asked.redirect, /^db-\w+:\/\/2\/token$/);
+    assert.equal(params.get('redirect_uri'), asked.redirect);
+    assert.equal(params.get('state'), asked.state);
+    assert.equal(posted.get('redirect_uri'), asked.redirect);
+    assert.equal(posted.get('code'), 'the-code');
+    assert.equal(api.dropboxState.connected, true);
+    assert.equal(JSON.parse(localStorage.getItem('folkfriend.dropbox.auth')).refreshToken, 'r');
+    assert.ok(f.events.some(e => e[0] === 'dropboxConnected'));
+});
+await test('cancelling the login in the iOS app leaves Dropbox as it was', async () => {
+    const { api } = await load({ enabled: false });
+    api.useNativeLogin(async () => { throw Object.assign(new Error('Sign-in cancelled.'), { code: 'cancelled' }); });
+    await assert.rejects(api.connectDropbox(), /cancelled/);
+    assert.equal(api.dropboxState.enabled, false);
+});
 console.log(`${passed} Dropbox coordinator tests passed in total`);
 

@@ -1,8 +1,83 @@
 import {
-    doc, collection, setDoc, deleteDoc, writeBatch, onSnapshot, disableNetwork, enableNetwork,
+    doc, collection, setDoc, deleteDoc, writeBatch, onSnapshot, onSnapshotsInSync, disableNetwork, enableNetwork,
 } from 'firebase/firestore';
-import { firestore as db } from './firebase.js';
+import { firestore as db, renewFirestore } from './firebase.js';
 import eventBus from '@/eventBus';
+
+// ---- A broken client -----------------------------------------------------
+//
+// Once the SDK has hit an internal error, every later call THROWS, there and
+// then rather than through its promise. That went straight up through the
+// store into the session's own save, which had already succeeded, and told
+// the user their session could not be saved (December 2026, iPhone).
+//
+// So every call goes through attempt(), which only ever rejects, and a broken
+// client is replaced by a new one with the same listeners.
+const RENEW_INTERVAL_MS = 30_000;
+const subscriptions = new Set(); // { attach, detach, resend }
+let broken = false;
+let renewedAt = -Infinity;
+
+function attempt(call) {
+    const note = e => {
+        if (!/INTERNAL ASSERTION FAILED/.test((e && e.message) || '')) return;
+        broken = true;
+        // Not from inside the failed call.
+        setTimeout(() => renewIfBroken());
+    };
+    try {
+        const result = Promise.resolve(call());
+        result.catch(note);
+        return result;
+    } catch (e) {
+        note(e);
+        return Promise.reject(e);
+    }
+}
+
+// Only in view: hidden is when iOS takes the database away. The regular check
+// asks again, also on coming back.
+function renewIfBroken(now = Date.now()) {
+    if (!broken && subscriptions.size && visible()) {
+        // The listeners of a broken client only go quiet, so with nothing
+        // being sent, ask.
+        attempt(() => onSnapshotsInSync(db, () => {})()).catch(() => {});
+    }
+    if (!broken || !visible() || now - renewedAt < RENEW_INTERVAL_MS) return false;
+    renewedAt = now;
+    broken = false;
+    console.warn('[folkfriend sync] the Firestore client broke; starting a new one');
+    for (const s of subscriptions) s.detach();
+    renewFirestore();
+    for (const s of subscriptions) s.attach();
+    for (const s of subscriptions) if (s.resend) s.resend();
+    retryRecords().catch(e => console.warn('[folkfriend sync] could not send again:', e && e.message));
+    return true;
+}
+
+// onSnapshot, on whichever client is current. `begin` runs at every start.
+function listen(ref, onNext, onError, { begin = () => {}, resend = null } = {}) {
+    let stop = null;
+    const subscription = {
+        resend,
+        attach() {
+            begin();
+            attempt(() => {
+                stop = onSnapshot(ref(), { includeMetadataChanges: true }, onNext, onError);
+            }).catch(e => console.warn('[folkfriend sync] could not listen:', e && e.message));
+        },
+        detach() {
+            try { if (stop) stop(); } catch (e) { /* its client is gone */ }
+            stop = null;
+        },
+    };
+    subscriptions.add(subscription);
+    subscription.attach();
+    return () => {
+        subscriptions.delete(subscription);
+        subscription.detach();
+    };
+}
 
 // Canonical map ordering keeps equal-version conflict resolution stable across
 // IndexedDB and Firestore, which do not preserve the same object key order.
@@ -142,7 +217,7 @@ export function subscribeFavourites(uid, { applyRemote, seed, retry }) {
     // metadata.fromCache — and without this option the SDK never delivers it.
     // The device then never sees a server snapshot: the status reads
     // "Checking…" for ever and seeding never runs.
-    const unsubCollection = onSnapshot(collectionRef(uid, FAVOURITES_COLLECTION), { includeMetadataChanges: true }, snap => enqueue(async () => {
+    const unsubCollection = listen(() => collectionRef(uid, FAVOURITES_COLLECTION), snap => enqueue(async () => {
         const changed = [];
         const fromServer = !(snap.metadata && snap.metadata.fromCache);
         let confirmed = false;
@@ -196,6 +271,13 @@ export function subscribeFavourites(uid, { applyRemote, seed, retry }) {
         favSync.listenerError = err.code || 'unknown';
         favSync.listening = false;
         emitFavSync();
+    }, {
+        begin() {
+            seeded = false;
+            favSync.serverSeen = false;
+            favSync.listening = true;
+        },
+        resend: retry,
     });
 
     const onOnline = () => { if (favSync.pending.size && retry) retry(); };
@@ -228,12 +310,12 @@ export async function pushFavouriteRecords(uid, docs) {
     emitFavSync();
     for (let i = 0; i < usable.length; i += BATCH_LIMIT) {
         const slice = usable.slice(i, i + BATCH_LIMIT);
-        const batch = writeBatch(db);
-        for (const d of slice) {
-            batch.set(recordRef(uid, FAVOURITES_COLLECTION, d.id), toPlain(d));
-        }
         try {
-            await batch.commit();
+            await attempt(() => {
+                const batch = writeBatch(db);
+                for (const d of slice) batch.set(recordRef(uid, FAVOURITES_COLLECTION, d.id), toPlain(d));
+                return batch.commit();
+            });
             for (const d of slice) confirmFavourite(d.id, d.updatedAt);
             favSync.lastError = null;
             favSync.confirmedAt = Date.now();
@@ -433,6 +515,7 @@ function visible() {
 
 // One look, at `now`. Returns whether it reconnected. Exported for tests.
 export function checkAutoReconnect(now = Date.now()) {
+    if (renewIfBroken(now)) return true;
     if (!online() || !visible()) return false;
     const since = waitingSince();
     if (since == null) return false;
@@ -488,9 +571,9 @@ export function __resetAutoReconnect() {
 // again from this device's own copy.
 export async function reconnectSync() {
     try {
-        await disableNetwork(db);
+        await attempt(() => disableNetwork(db));
     } finally {
-        await enableNetwork(db);
+        await attempt(() => enableNetwork(db));
     }
     await retryRecords();
 }
@@ -543,6 +626,8 @@ const lastReported = new Map();
 
 function reportSyncProblem(key, message) {
     const now = Date.now();
+    // Being put right already. The status line keeps count meanwhile.
+    if (broken || now - renewedAt < RENEW_INTERVAL_MS) return;
     if (now - (lastReported.get(key) || 0) < REPORT_INTERVAL_MS) return;
     lastReported.set(key, now);
     eventBus.$emit('syncError', message);
@@ -587,14 +672,19 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
     // cache means the server snapshot is never delivered and the seed never runs.
     let chain = Promise.resolve();
     let active = true;
-    const unsubscribe = onSnapshot(collectionRef(uid, name), { includeMetadataChanges: true }, snap => {
+    const unsubscribe = listen(() => collectionRef(uid, name), snap => {
         return chain = chain.then(async () => {
             if (!active) return;
             const upserts = [];
             const removals = [];
             for (const change of snap.docChanges()) {
-                if (change.type === 'removed') removals.push(change.doc.id);
-                else upserts.push(change.doc.data());
+                if (change.type === 'removed') { removals.push(change.doc.id); continue; }
+                // Our own write coming back before the server has it. It was
+                // stored on this device before it was pushed, so merging it
+                // would only read and rewrite the whole collection again — on
+                // the main thread, at every save of a running session.
+                if (change.doc.metadata && change.doc.metadata.hasPendingWrites) continue;
+                upserts.push(change.doc.data());
             }
             if (!snap.metadata.fromCache) confirmFromServerSnapshot(name, snap);
 
@@ -619,16 +709,24 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
                 }
             }
 
-            if ((!seeded || versioned) && !snap.metadata.fromCache) {
+            // The first server snapshot is compared in full. After that only
+            // what the server changed can have become older than our copy, and
+            // the acknowledgement of our own write changes nothing: comparing
+            // every session each time cost over a second per save on a slow
+            // tablet, during which it could not collect sound.
+            const reseed = seeded && versioned && upserts.length > 0;
+            if ((!seeded || reseed) && !snap.metadata.fromCache) {
                 seeded = true;
-                const local = await getLocal();
-                const remoteIDs = new Set(snap.docs.map(d => d.id));
-                const remote = new Map(snap.docs.map(d => [d.id, d.data()]));
+                const changed = reseed ? new Set(upserts.map(r => String(r && r.id))) : null;
+                const local = (await getLocal() || []).filter(r => r && r.id && (!changed || changed.has(String(r.id))));
+                const docs = changed ? snap.docs.filter(d => changed.has(d.id)) : snap.docs;
+                const remoteIDs = new Set(docs.map(d => d.id));
+                const remote = new Map(docs.map(d => [d.id, d.data()]));
                 // Versioned: push what the account lacks OR holds older. A
                 // missing stamp counts as 0 here and in the store's merge
                 // (remoteWins), so the two always pick the same winner.
                 const stamp = x => Number(x && x.updatedAt) || 0;
-                const missing = (local || []).filter(r => r && r.id && (versioned
+                const missing = local.filter(r => (versioned
                     ? !remote.has(String(r.id)) || stamp(r) > stamp(remote.get(String(r.id))) ||
                         (stamp(r) === stamp(remote.get(String(r.id))) && canonicalRecord(r) > canonicalRecord(remote.get(String(r.id))))
                     : !remoteIDs.has(String(r.id))));
@@ -646,6 +744,12 @@ export function subscribeCollection(uid, name, { applyRemote, getLocal, versione
         recSync.listenerErrors.set(name, err.code || 'unknown');
         recSync.listening.delete(name);
         emitRecordSync();
+    }, {
+        begin() {
+            seeded = false;
+            recSync.serverSeen.delete(name);
+            recSync.listening.add(name);
+        },
     });
     return () => {
         active = false;
@@ -692,7 +796,7 @@ export function pushRecord(uid, name, record) {
     if (!record || record.id == null) return Promise.resolve();
     markRecordPending(name, record.id, record.updatedAt, false);
     emitRecordSync();
-    return setDoc(recordRef(uid, name, record.id), toPlain(record)).then(() => {
+    return attempt(() => setDoc(recordRef(uid, name, record.id), toPlain(record))).then(() => {
         confirmRecord(name, record.id, { updatedAt: record.updatedAt });
         recSync.lastError = null;
         noteServerContact();
@@ -717,11 +821,11 @@ export async function pushRecords(uid, name, records) {
     if (usable.length) emitRecordSync();
     for (let i = 0; i < usable.length; i += BATCH_LIMIT) {
         const slice = usable.slice(i, i + BATCH_LIMIT);
-        const batch = writeBatch(db);
-        for (const record of slice) {
-            batch.set(recordRef(uid, name, record.id), toPlain(record));
-        }
-        await batch.commit().then(() => {
+        await attempt(() => {
+            const batch = writeBatch(db);
+            for (const record of slice) batch.set(recordRef(uid, name, record.id), toPlain(record));
+            return batch.commit();
+        }).then(() => {
             for (const record of slice) confirmRecord(name, record.id, { updatedAt: record.updatedAt });
             recSync.lastError = null;
             noteServerContact();
@@ -743,7 +847,7 @@ export function deleteRecord(uid, name, id) {
     if (id == null) return Promise.resolve();
     markRecordPending(name, id, 0, true);
     emitRecordSync();
-    return deleteDoc(recordRef(uid, name, id)).then(() => {
+    return attempt(() => deleteDoc(recordRef(uid, name, id))).then(() => {
         confirmRecord(name, id, { deleted: true });
         recSync.lastError = null;
         noteServerContact();
@@ -764,11 +868,11 @@ export async function deleteRecords(uid, name, ids) {
     if (usable.length) emitRecordSync();
     for (let i = 0; i < usable.length; i += BATCH_LIMIT) {
         const slice = usable.slice(i, i + BATCH_LIMIT);
-        const batch = writeBatch(db);
-        for (const id of slice) {
-            batch.delete(recordRef(uid, name, id));
-        }
-        await batch.commit().then(() => {
+        await attempt(() => {
+            const batch = writeBatch(db);
+            for (const id of slice) batch.delete(recordRef(uid, name, id));
+            return batch.commit();
+        }).then(() => {
             for (const id of slice) confirmRecord(name, id, { deleted: true });
             recSync.lastError = null;
             noteServerContact();

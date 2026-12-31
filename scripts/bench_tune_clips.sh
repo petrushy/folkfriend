@@ -23,7 +23,7 @@
 #
 # Recordings are private: keep the folder OUT of git (.git/info/exclude, or
 # outside the repo). Only the numbers belong in commits. See "Private
-# recordings" in CLAUDE.md.
+# recordings" in docs/notes/detection.md.
 #
 # Needs: ffmpeg, node, and a Rust toolchain.
 set -euo pipefail

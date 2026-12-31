@@ -69,7 +69,8 @@ const USER_SETTING_DEFAULTS = {
     // this app will ever put in storage. Neither is something to opt someone
     // into. See sessionAudioStore.js.
     recordSessionAudio: false,
-    sessionAudioBitrateKbps: 64,
+    // For the whole recording. The iOS app records two channels.
+    sessionAudioBitrateKbps: process.env.VUE_APP_IOS === 'true' ? 128 : 64,
     // Record two channels rather than one.
     //
     // Off by default, and the default is the load-bearing half of this: asking
@@ -236,6 +237,8 @@ const KEY_LIVE_SESSIONS = 'liveSessions';
 // cannot continue this device's capture), and it is scratch state — the
 // session itself is already safely in 'liveSessions'.
 const KEY_OPEN_LIVE_SESSION = 'openLiveSession';
+// Its window matches, where they are saved apart (the iOS app).
+const KEY_OPEN_LIVE_MATCHES = 'openLiveMatches';
 
 // A version stamp on every session write, and the ONE field that says which of
 // two devices' copies of a session is newer.
@@ -1872,6 +1875,16 @@ class Store {
 
     async clearOpenLiveSession() {
         await this._dbSetStrict(KEY_OPEN_LIVE_SESSION, null);
+        await this._dbSetStrict(KEY_OPEN_LIVE_MATCHES, null);
+    }
+
+    // Both strict: a failed read is not an empty evening.
+    async setOpenLiveMatches(matches) {
+        await this._dbSetStrict(KEY_OPEN_LIVE_MATCHES, matches);
+    }
+
+    async getOpenLiveMatches() {
+        return await get(KEY_OPEN_LIVE_MATCHES) || null;
     }
 
     // Rethrows rather than answering "no sessions" for a read that failed.
@@ -2276,7 +2289,13 @@ class Store {
         eventBus.$emit('authStateChanged', null);
     }
 
+    // The iOS app signs in through the system's login page (iosLogin.js).
+    useNativeSignIn(signIn) {
+        this._nativeSignIn = signIn;
+    }
+
     async signIn() {
+        if (this._nativeSignIn) return this._nativeSignIn(this.auth);
         const provider = new GoogleAuthProvider();
         // Pass browserPopupRedirectResolver explicitly — WKWebView (iOS PWA) cannot
         // auto-detect it, causing "null is not an object (t_popupRedirectResolver)".

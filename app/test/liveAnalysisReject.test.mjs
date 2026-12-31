@@ -41,6 +41,8 @@ const FAKE_MIC = `export default {
     async stopContinuous() {},
     async ensureMicHealthy() {},
     getContinuousAudio() { return new Float32Array(0); },
+    checkSoundLost() { return !!globalThis.__soundLost; },
+    noteAnalysisTime() {},
     currentLevel: 0,
 };`;
 const FAKE_BACKEND = `export default { async transcribeAndQueryPCMSignal() { return { results: [] }; } };`;

@@ -7,6 +7,8 @@ import store from './services/store.js';
 import { applyTheme } from './services/theme.js';
 
 import { handleDropboxCallback, startDropbox } from './services/dropbox.js';
+import { startIosCapture } from './services/iosCapture.js';
+import { startIosLogin } from './services/iosLogin.js';
 
 Vue.config.productionTip = false;
 
@@ -30,6 +32,20 @@ if (!isCallbackTab) {
         applyTheme(vuetify, store.userSettings.colorTheme);
     } catch (e) {
         console.error('Could not apply colour theme', e);
+    }
+
+    // Before the mount: the app restores an unfinished session as it opens,
+    // and must find the recorder that may still be running it.
+    try {
+        startIosCapture();
+    } catch (e) {
+        console.error('Could not set up the iOS recorder', e);
+    }
+
+    try {
+        startIosLogin();
+    } catch (e) {
+        console.error('Could not set up signing in', e);
     }
 
     new Vue({

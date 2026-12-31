@@ -477,6 +477,8 @@
             </v-alert>
         </v-card>
 
+        <NativeTakes v-if="viewMode === 'file'" @open="openSavedSession" />
+
         <!-- Analysis settings for the next capture. Only before one starts:
              a session keeps the window it was captured with. -->
         <!-- File controls, entirely independent of the live session. -->
@@ -593,6 +595,7 @@
                     </v-expansion-panel-header>
                     <v-expansion-panel-content>
                         <ConvertRecording :session-id="audioSessionId" />
+                        <ShrinkRecording v-if="!isOpenSession(activeSession)" :session-id="audioSessionId" />
                         <DropboxBackup :session-id="audioSessionId" :active="isOpenSession(activeSession)" />
                     </v-expansion-panel-content>
                 </v-expansion-panel>
@@ -995,8 +998,10 @@ import fileSessionAnalysisService from '@/services/fileSessionAnalysis.js';
 import VolumeMeter from '@/components/VolumeMeter.vue';
 import DropboxBackup from '@/components/DropboxBackup.vue';
 import ConvertRecording from '@/components/ConvertRecording.vue';
+import ShrinkRecording from '@/components/ShrinkRecording.vue';
 import ConversionProgress from '@/components/ConversionProgress.vue';
 import SessionPlan from '@/components/SessionPlan.vue';
+import NativeTakes from '@/components/NativeTakes.vue';
 import { playerHost, sessionPlayer, showPlayerIn, parkPlayer } from '@/services/sessionPlayerHost.js';
 import { backupStatus, sessionConflictMessage } from '@/services/dropbox.js';
 import sessionRecorder from '@/services/sessionRecorder.js';
@@ -1082,7 +1087,7 @@ const emptyLiveState = () => ({
 
 export default {
     name: 'SessionAnalysisView',
-    components: { VolumeMeter, DropboxBackup, ConvertRecording, ConversionProgress, SessionPlan },
+    components: { VolumeMeter, DropboxBackup, ConvertRecording, ShrinkRecording, ConversionProgress, SessionPlan, NativeTakes },
     data() {
         return {
             dragActive: false,
@@ -1891,7 +1896,9 @@ export default {
             }
         },
         async openImportedSession() {
-            const id = this.importSave.savedSessionId;
+            await this.openSavedSession(this.importSave.savedSessionId);
+        },
+        async openSavedSession(id) {
             if (!id) return;
             if (!this.pastSessions.some(s => s.id === id)) await this.refreshPastSessions();
             if (!this.pastSessions.some(s => s.id === id)) {

@@ -2,7 +2,7 @@
 // clips from the audio store, decoding through an OfflineAudioContext, and MP3
 // encoding in a worker.
 import { buildClip, recordingParts } from '@/services/sessionAudioStore.js';
-import { exportSession, mp3KbpsFor, EXPORT_SAMPLE_RATE } from '@/js/sessionExport.mjs';
+import { exportSession, exportChannels, mp3KbpsFor, EXPORT_SAMPLE_RATE } from '@/js/sessionExport.mjs';
 
 export { canExportWholeSession, ExportCancelled } from '@/js/sessionExport.mjs';
 
@@ -98,7 +98,8 @@ export async function createMp3FileEncoder(options) {
 // The whole recording of `sessionId` as one MP3 File.
 export async function exportWholeSessionMp3(sessionId, manifest, { onProgress, isCancelled, name, maxWindowSeconds } = {}) {
     const parts = recordingParts(manifest);
-    const options = { sampleRate: EXPORT_SAMPLE_RATE, kbps: mp3KbpsFor(manifest.bitsPerSecond) };
+    const channels = exportChannels(manifest, parts);
+    const options = { sampleRate: EXPORT_SAMPLE_RATE, channels, kbps: mp3KbpsFor(manifest.bitsPerSecond, channels) };
     const encoder = await createMp3FileEncoder(options);
     try {
         const { result, seconds } = await exportSession({
@@ -107,6 +108,7 @@ export async function exportWholeSessionMp3(sessionId, manifest, { onProgress, i
             buildClip: (from, to) => buildClip(sessionId, from, to, manifest, { requireComplete: true }),
             decode: decodeBlob,
             encoder,
+            channels,
             onProgress,
             isCancelled,
             // Tests only: decoding windows of one segment.

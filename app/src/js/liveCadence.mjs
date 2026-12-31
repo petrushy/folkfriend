@@ -31,6 +31,9 @@
 export const EARLY_FIRST_QUERY_SECONDS = 5;
 export const MIN_ADAPTIVE_STEP_SECONDS = 2;
 export const ADAPTIVE_STEP_FACTOR = 2;
+// The least a new tune is ever confirmed by: shorter than any step, so it
+// means "a second window agreed".
+export const MIN_CONFIRM_SPAN_SECONDS = 1;
 // Smoothing for the analysis-time estimate: one slow cycle (garbage
 // collection, a background tab) must not double the step, nor one fast one
 // halve it.
@@ -72,16 +75,20 @@ export function effectiveStepSeconds(configuredStepSeconds, latencyMs) {
 
 /**
  * How long a new tune's matching windows must span before live listening
- * treats it as the tune being played, given the step actually in use. Zero at
- * the configured step, so a slow device behaves exactly as before; more as
- * the step shortens and neighbouring windows share more of the same audio.
+ * treats it as the tune being played, given the step actually in use. A second
+ * window at the configured step; more as the step shortens and neighbouring
+ * windows share more of the same audio.
+ *
+ * It was zero at the configured step until December 2026, so on a slow device
+ * any single weak match changed the tune on screen. Synthetic sessions at a
+ * 5 s step: an unplayed tune shown 6.0 % of the time, 0.9 % with this.
  * See buildSessionDetections() in sessionAnalysis.js.
  */
 export function confirmSpanSeconds(configuredStepSeconds, actualStepSeconds) {
     const configured = Number(configuredStepSeconds);
     const actual = Number(actualStepSeconds);
     if (!(configured > 0) || !(actual > 0)) return 0;
-    return Math.max(0, configured - actual);
+    return Math.max(MIN_CONFIRM_SPAN_SECONDS, configured - actual);
 }
 
 /** Whether `sampleCount` samples are clearly less than a full window. */
