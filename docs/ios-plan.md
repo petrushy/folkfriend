@@ -212,7 +212,7 @@ First real evening (iPhone 16, 2026-12-30, the build before the log): 4 h 36 min
 restarted twice, for an unknown reason; no crash report. Two faults, both fixed:
 
 - Sync broke and made a stored session look unsaved. See "A broken Firestore
-  client is replaced" in CLAUDE.md.
+  client is replaced" in docs/notes/sync.md.
 - The page wrote too much. Every checkpoint rewrote all window matches and all
   stored sessions (3 MB on this phone), up to once a minute. The matches are now
   saved every 10 min and the session every 5 min, both soon after an edit; the
@@ -256,7 +256,7 @@ capturing, long sessions, low storage, battery, and iPad.
 
 The browser requests no echo cancellation or noise suppression, with optional
 automatic gain and stereo. In the September 2026 iPhone export documented in
-CLAUDE.md, 2 h 42 min of two-channel AAC had left RMS −26 dB and right −123 dB.
+docs/notes/session-audio.md, 2 h 42 min of two-channel AAC had left RMS −26 dB and right −123 dB.
 [WebKit issue 210231](https://bugs.webkit.org/show_bug.cgi?id=210231) describes
 the mono capture limitation. Playback repair cannot restore spatial information.
 The whole-session MP3 (app/src/js/sessionExport.mjs) keeps stereo for tracks

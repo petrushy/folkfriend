@@ -17,7 +17,7 @@
 #
 # Recordings are private: keep the folder OUT of git (.git/info/exclude, or
 # outside the repo). Only the numbers belong in commits. See "Private
-# recordings" in CLAUDE.md.
+# recordings" in docs/notes/detection.md.
 #
 # Needs: ffmpeg, the rustup toolchain, and the thesession dataset in
 # app/public/res/ (cd app && bash download_tune_data.sh).

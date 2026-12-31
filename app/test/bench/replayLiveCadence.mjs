@@ -1,6 +1,7 @@
 // Replays synthetic sessions through the live loop's own decision code under
 // different cadences. A benchmark, not a test (the runner only picks up
-// *.test.mjs). See "Measuring live detection without recordings" in CLAUDE.md.
+// *.test.mjs). See "Measuring live detection without recordings" in
+// docs/notes/detection.md.
 //
 //   cd rust && cargo run --release --example detect_sim -- \
 //       ../app/public/res/thesession.json 60 20261111 > /tmp/sim.jsonl

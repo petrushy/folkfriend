@@ -4,7 +4,7 @@
 //
 // ffBackend is only ever reached inside functions: this module is imported
 // by App.vue's dialog, and backend.js sits in an import cycle with the router
-// (see "Practice follow" in CLAUDE.md), so a value captured at evaluation
+// (see "Practice follow" in docs/notes/live-view.md), so a value captured at evaluation
 // time could be undefined.
 
 import store from './store.js';

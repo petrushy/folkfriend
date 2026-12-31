@@ -1,0 +1,258 @@
+# Other features
+
+Moved unchanged from CLAUDE.md. "Above", "below" and "Recent changes" refer to
+that file as it was; a section named here may now be in a sibling file.
+
+### User settings added
+
+- `recordingTimeLimitSecs` (default: 10, range: 5–60) — max recording length before auto-stop. Note: the search algorithm is optimised for ~10s; longer recordings can reduce accuracy due to NW alignment scoring and quadratic query time.
+- `aiSummariesEnabled` (default: false) — shows the (i) tune-background button. See "AI tune background notes" under Recent changes.
+- `aiSummaryModel` (default: `claude-haiku-4-5`) — which model writes the note.
+
+### Help/About page additions
+
+- Tune dataset date derived from `store.state.tuneIndexVersion` (set in `backend.js` after `setupTuneIndex`). The version `v` is days since 2020-01-01; convert with `new Date((1577836800 + v * 86400) * 1000)`.
+
+### Colour themes: Light, Dim, Dark (November 2026)
+
+Settings → **Appearance**, saved as `userSettings.colorTheme`
+(`'light'`, `'warm'`, `'dim'` or `'dark'`, default `'light'`):
+
+- **Light** is the original look.
+- **Warm** is cream paper with dark warm-brown text, so the score stays dark
+  ink on paper. It is a LIGHT theme (Vuetify light mode, `isDarkTheme` false).
+  Because Vuetify's light mode paints cards and the app background pure
+  white, the `App.vue` override rules are written twice: once for
+  `.theme--dark`, and once for `html[data-theme="warm"] .theme--light`.
+  Light itself is left entirely to Vuetify.
+- **Dim** is a soft charcoal ground with warm off-white text. It is
+  deliberately lower contrast than Dark, and still AAA.
+- **Dark** is a true black ground, which also saves battery on OLED screens.
+
+How it fits together:
+
+- `js/theme.mjs` holds the palettes and is pure. `services/theme.js` applies
+  one. Dim and Dark both switch on Vuetify's dark mode with their own palette.
+  Every theme sets all four palette keys, which is what restores Light's
+  colours after Warm (a test pins it).
+  The original #055581 blue is unreadable on black, so the dark themes use
+  lighter primary colours.
+- The theme also sets `--ff-*` CSS variables on `:root`. Hand-written component
+  CSS must use them, not literal white or grey: `var(--ff-surface, #fff)`.
+  A literal `white` background reads as a glaring box in a dark pub.
+- Global rules in `App.vue` swap Vuetify's fixed dark greys for the theme's own
+  grounds.
+- **Scores need nothing.** abcjs draws in `currentColor`, so the notes follow
+  the page's text colour. Do not pass `foregroundColor`.
+- The theme is applied in `main.js` before the mount, and `index.html` paints
+  the dark ground before any JS loads, so a dark theme does not flash white at
+  launch. Those inline colours mirror `theme.mjs`.
+- `applyTheme` accepts either the Vuetify instance from `main.js` (whose theme
+  service lives on `.framework`) or a component's `this.$vuetify`. Setting
+  `vuetify.theme.dark` on the instance silently does nothing.
+- `theme.test.mjs` asserts WCAG contrast for every text colour on every ground
+  in every theme. It caught Dim's muted text at 4.5:1 on its lighter panels.
+
+⚠️ Not every hard-coded colour was converted. Fixed-colour indicators
+(LEDs, session block colours, map markers) stay as they are on purpose. Some
+`rgba(0, 0, 0, …)` borders remain and will look faint on dark grounds.
+
+### Install page and drawer entry (November 2026)
+
+The drawer shows **Install the app** at the bottom until the app runs installed,
+and it opens `/install` (`views/Install.vue`). That page shows the steps for the
+browser it detects, with every other platform under expandable panels so the
+user can help a friend. `js/installPlatform.mjs` is the pure detection, tested
+by `installPlatform.test.mjs`. An iPad that reports itself as a Mac is detected
+by its touch points. In-app browsers (Instagram, Facebook, Gmail, an Android
+WebView) get "open in a real browser", because they cannot install anything.
+`services/installPrompt.js` catches `beforeinstallprompt` when it is imported,
+which is before App mounts, because the event fires once and early. On Chromium
+the page then offers a real **Install now** button. The service also listens for
+`appinstalled` and for display-mode changes, so the drawer entry goes away
+without a reload. ⚠️ The step wording for each browser comes from current
+browser menus and has not been checked on each device.
+
+### Played in sets with — set partners (November 2026)
+
+A **"Played in sets with"** chip on the Tune view, and a playlist icon in the
+`LiveScoreFollow` header, open one shared `SetPartnersDialog` (mounted in
+`App.vue`, opened with `eventBus.$emit('showSetPartners', { tuneID, title })`)
+listing the tunes most often played in a set with the one in focus — for
+choosing what to play next in a session, and for building sets beforehand.
+First step towards sets as a real abstraction.
+
+- **The data is thesession's**: member tune sets plus recording tracks,
+  counted by the data repo's `thesession_sets.py` and embedded in
+  `thesession.json` as a top-level `sets` map (`tune_id → [[partner, in_sets,
+  on_recordings, followed_by, preceded_by], ...]`, top 12). Only thesession
+  tunes have it.
+- **It never reaches WASM.** `splitIndexPayload` strips it into a
+  `setPartners` sideband (with a `danceByTune` one for the tune type), so it
+  rides the offline copy, the install path and every invariant above for free.
+  `mergeIndexParts` takes a dataset's sets **only for its own tunes**, so an
+  import cannot rewrite thesession's suggestions. Rebuilt wholesale on every
+  merge, like `datasetByTune`.
+- `worker.setPartnersFromTuneID` resolves each partner against the LOADED
+  index and drops what is not there.
+- **Both directions come from the PAIR's own entry, never from the
+  partner's list.** That list is cut to the partner's own top 12 and often
+  lacks this tune, and reading "absent" as zero invented a direction for
+  ~2,700 pairs (The Cock and the Hen → The Kid on the Mountain read "usually
+  played after it" on 6 transitions each way). An entry without the fifth
+  field gives `precededBy: null` — unknown — and `partnerDirection` claims
+  nothing from one side alone.
+- **Ownership applies to the one-dataset merge too.** `mergeIndexParts`'s
+  fast path for a single part returned its whole partner map, so an import
+  selected alone could supply suggestions for a thesession tune opened from a
+  saved favourite. Both branches go through `ownSetPartners`.
+- **The button re-asks when the index settles** (`indexStatusChanged` →
+  `ready`/`unavailable`), not only on `indexLoaded`, which fires once on the
+  first usable edge. Otherwise a Tune view opened on a cached copy without set
+  data stays buttonless after the background update that brings it. Every
+  check supersedes earlier ones, same tune included; the counter initialises
+  inside the method because the immediate watcher runs before `created()`.
+- **Ordering is `js/setPartners.mjs`**: starred tunes first, but only when
+  *commonly* played with this one (≥ 15 % of the strongest partner, floor 3);
+  then by `in_sets + on_recordings`, ties by tune id. "Usually played
+  after/before it" is shown only when one direction is ≥ 2× the other and seen
+  ≥ 3 times.
+- The button hides itself for a tune with no partners (every folkwiki tune),
+  rather than opening an empty list.
+- **`<router-view>` is keyed by `fullPath` for the Tune route only**: Tune.vue
+  loads in `created()`, so jumping from one tune to a partner reused the
+  component and left the previous tune on screen.
+
+Tests: `setPartners.test.mjs` (11), `setPartnersDialog.test.mjs` (4, the
+stale-answer race), `setPartnersButton.test.mjs` (5), 6 cases in
+`tune-index-install.test.mjs`. Verified by mutation: dropping the own-tunes
+guard (either branch), leaving `sets` in the WASM payload, dropping the
+dialog's stale-answer check, reading the reverse as zero, not guarding an
+unknown reverse, no re-check on a status change, an uninitialised counter and
+no generation guard each fail. The direction and ownership bugs were found by
+an outside review (Codex), not by the original tests.
+
+⚠️ Needs the data repo's thesession v2505+ deployed to show anything.
+
+### Favourites view took seconds to populate (August 2026)
+
+On an older iPad the Favourites view sat blank for several seconds before
+anything appeared. Nothing was slow about *loading* the data — `getFavourites`
+is a single `idb-keyval` read of one array — it was all rendering, in one
+synchronous pass, before the first paint.
+
+**The dominant cost was engraving every ABC preview.** `FavouriteRow.abcSvg` is
+a computed that calls `ABCJS.renderAbc` and hands the result to `v-html`, so it
+ran inside the render that was supposed to put the view on screen. Measured in
+headless Chromium on a desktop-class machine, one preview is ~3.8 ms and
+produces several hundred SVG nodes; an older iPad is several times slower again,
+so a few hundred favourites is seconds of blocked main thread before a single
+row is visible — for scores that are almost all below the fold.
+
+Two fixes, and they compose: the first cuts what each row costs, the second cuts
+how many rows there are.
+
+1. **A row only engraves once it is near the viewport.** `FavouriteRow` observes
+   itself with an `IntersectionObserver` (400 px of lookahead) and
+   `showAbcPreview` now requires `inView`. The gate is one-way — a row that has
+   been engraved keeps its score rather than re-rendering every time it scrolls
+   past.
+
+   The gate has to be on `showAbcPreview`, which is what the `v-if` reads,
+   *because* the engraving is a computed: a computed costs nothing until
+   something reads it, and `v-if` short-circuits the `v-html`. Anything that
+   reads `abcSvg` from outside that `v-if` puts the whole cost straight back,
+   which is why `favouriteRow.test.mjs` counts calls into a faked ABCJS rather
+   than asserting on the shape of `showAbcPreview`.
+
+2. **The list renders a budget of rows and grows it on scroll**
+   (`app/src/js/rowWindow.mjs`, `INITIAL_ROW_BUDGET` 24, `ROW_BUDGET_STEP` 24).
+   Even with no preview a row is a `v-checkbox`, a `v-menu`, two `v-btn`s and a
+   `TuneBackgroundButton`; a few hundred of those is its own delay.
+
+   A sentinel element below the last row grows the budget when it scrolls into
+   view. **The observer alone is not enough**: it only fires on a threshold
+   crossing, and a sentinel that is already on screen and stays there never
+   crosses anything, so growth would stall with the viewport half empty. Hence
+   `_fillViewport()` in `updated()`, which re-checks the sentinel's position and
+   grows again — one step per animation frame, so what is already rendered gets
+   painted before the next batch is built. Growing in a tight loop would just
+   reproduce the freeze.
+
+Rules the tests pin, each verified by reinstating the bug:
+
+- **Windowing never loses a row.** Growing the budget far enough must reproduce
+  the unwindowed list exactly, and `hasMore` is true for exactly as long as
+  something is held back. A window that silently dropped the last group would
+  look identical on screen to a short list.
+- **A collapsed group costs no budget.** It renders nothing, so charging it
+  would leave every group below it stuck empty — collapse the top group and the
+  rest of the list disappears. Its rows are still carried through, because the
+  header shows their count and the group checkbox selects them. Removing the
+  exemption fails 1 test.
+- **Only *rendering* is windowed.** Selection, select-all, the tag/place chip
+  counts, sharing and export all still run off `allRows` / `filteredItems`, so a
+  row that has not been rendered yet is never an excluded one. This is the
+  property that makes the whole thing safe to do.
+- **Changing the filter, grouping or sort resets the budget**, since it changes
+  what is at the top; otherwise a user who had scrolled to row 200 and then
+  typed a name filter keeps paying to render 200 rows of a three-row list.
+- **No `IntersectionObserver` means the old behaviour, not a broken list.** The
+  row starts `inView` and `rowBudget` goes to `Infinity`. Slow, but never a list
+  the user cannot scroll to the end of.
+
+Also removed a wasted render pass: `FavouriteRow` measured its own width in
+`$nextTick` + `requestAnimationFrame`, so every row rendered once knowing
+nothing about its width and again a frame later. It is measured synchronously in
+`mounted()` now (the element is already in the DOM), with the deferred read kept
+as a safety net for a row that is not laid out yet.
+
+**Not done: virtualising the list** (rendering only the visible window and
+recycling rows). It would cap the cost rather than defer it, but it fights the
+four grouping modes, the collapsible headers and the variable row height, and
+progressive rendering plus the visibility gate already moves the expensive work
+off the critical path. Worth revisiting if someone reports slowness while
+*scrolling* rather than while opening the view.
+
+Tests: `app/test/rowWindow.test.mjs` (13 cases, the pure budget arithmetic) and
+`app/test/favouriteRow.test.mjs` (6 cases, the visibility gate — same
+lift-the-SFC harness as `tuneBackgroundDialog.test.mjs`, with ABCJS faked so
+engraving calls can be counted).
+
+### ABC thumbnails in search results (April 2026)
+
+**`app/src/components/ResultRow.vue`** — Search result rows now show an ABC score preview thumbnail, matching the `FavouriteRow` pattern.
+
+- `loadedAbc` reactive data property: pre-populated from `result.setting.abc` when the worker pre-attaches it (transcription results), otherwise lazily fetched via `ffBackend.settingsFromTuneID`.
+- `ResizeObserver` tracks row width; thumbnail shown only when row ≥ 480 px (constant `ABC_PREVIEW_MIN_ROW_WIDTH`).
+- `abcSvg` computed: strips chords/tempo, filters to voice 1, clips to 4 bars, renders via ABCJS at scale 0.65.
+- **`app/src/views/Results.vue`** — fixed striping CSS selector from `.resultsTable > a:nth-child(odd)` to `.resultsTable > div:nth-child(odd)` (ResultRow root is a `div`).
+- **`app/src/services/worker.js`** — `runTranscriptionQuery` and `runNameQuery` now re-attach ABC strings from `abcStringBySetting` to results that have a `setting_id`.
+
+### Web app: per-setting source links (`app/src/views/Tune.vue`)
+
+Each expansion panel in the Tune view has a "Source" chip in the header, linking to:
+`https://thesession.org/tunes/{tuneID}#setting{settingID}`
+The chip is only visible when that panel is expanded.
+
+### Web app: Favourites feature
+
+Users can star individual settings to save them to a persistent Favourites list.
+
+**New files:**
+
+- `app/src/views/Favourites.vue` — list view, navigates to Tune on row click
+- `app/src/components/FavouriteRow.vue` — row with amber star button to un-star
+
+**Modified files:**
+
+- `app/src/js/schema.js` — added `FavouriteItem` class (same shape as `HistoryItem`)
+- `app/src/services/store.js` — added `getFavourites`, `addFavourite`, `removeFavourite`, `isFavourite`; favourited setting IDs are cached in a `_favouriteIDs` Set to avoid per-row IndexedDB reads
+- `app/src/components/ResultRow.vue` — star button alongside each result row (outside the router-link so it doesn't trigger navigation)
+- `app/src/views/Tune.vue` — star icon in each expansion panel header, left of the chord icon and Source chip; only visible when the panel is expanded
+- `app/src/router/index.js` — added `/favourites` route
+- `app/src/App.vue` — added Favourites nav entry
+
+**Data model:** Favourites are stored in IndexedDB under the key `'favouriteItems'` as an array of `FavouriteItem` objects: `{ result: { settingID, setting, displayName }, timestamp }`.
+
+**Type convention:** `setting_id` / `settingID` is consistently an integer throughout. Prop types in `ResultRow`, `FavouriteRow`, and `Tune.vue` are all `Number`.
