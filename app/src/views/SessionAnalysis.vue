@@ -1008,6 +1008,7 @@ import { openLiveView } from '@/services/liveView.js';
 import { saveImportedSession } from '@/services/sessionImport.js';
 import { largestMp3Bytes } from '@/js/mp3Convert.mjs';
 import { conversion, isHeavyHere } from '@/services/mp3Conversion.js';
+import { firstSound } from '@/js/mutedAudio.mjs';
 import { groupIntoRuns, selectionKey, setNameFromSession } from '@/js/sessionSets.mjs';
 import { setsPlayedInRun } from '@/js/setMembership.mjs';
 import {
@@ -1169,6 +1170,8 @@ export default {
             // Which stretches of the active session's audio are on disk.
             // See _rangesFor() — a recording can have holes.
             audioRanges: [],
+            // Where it was muted: audio is on disk there, but silent.
+            audioMuted: [],
             // Whether this session's audio is being kept.
             //
             // Deliberately local state refreshed from _recordAudioState(), NOT
@@ -2375,8 +2378,11 @@ export default {
 
         hasAudioFor(detection) {
             if (!this.audioSessionId || typeof detection.audioStartSeconds !== 'number') return false;
-            return this.audioRanges.some(range =>
-                detection.audioStartSeconds >= range.from && detection.audioStartSeconds < range.to);
+            const start = detection.audioStartSeconds;
+            if (!this.audioRanges.some(range => start >= range.from && start < range.to)) return false;
+            // Nothing to hear is nothing to play.
+            return firstSound(detection.audioAnchorSeconds ?? start,
+                Math.max(start, detection.audioEndSeconds || 0), this.audioMuted) !== null;
         },
 
         // The row under the playhead acts as the transport: ⏸ while playing,
@@ -2429,6 +2435,8 @@ export default {
                 // ranges, not a single maximum. Recomputed on every segment
                 // write, so the buttons appear as the audio lands.
                 this.audioRanges = this._rangesFor(manifests);
+                const own = this.activeSession && manifests.find(m => m.sessionId === this.activeSession.id);
+                this.audioMuted = (own && own.mutedRanges) || [];
             } catch (e) { /* no player, rather than a broken view */ }
         },
 

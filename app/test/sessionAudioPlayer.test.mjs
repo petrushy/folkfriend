@@ -109,6 +109,8 @@ async function loadPlayer() {
         await readFile(path.join(srcDir, 'js', 'mediaSession.mjs'), 'utf8'));
     await writeFile(path.join(tmpDir, 'playbackLevel.mjs'),
         await readFile(path.join(srcDir, 'js', 'playbackLevel.mjs'), 'utf8'));
+    await writeFile(path.join(tmpDir, 'mutedAudio.mjs'),
+        await readFile(path.join(srcDir, 'js', 'mutedAudio.mjs'), 'utf8'));
     await writeFile(path.join(tmpDir, 'clipWindow.mjs'),
         await readFile(path.join(srcDir, 'js', 'clipWindow.mjs'), 'utf8'));
 
@@ -128,6 +130,7 @@ async function loadPlayer() {
         ["from '@/services/sessionExport.js'", "from './fake-session-export.mjs'"],
         ["from '@/js/mediaSession.mjs'", "from './mediaSession.mjs'"],
         ["from '@/js/playbackLevel.mjs'", "from './playbackLevel.mjs'"],
+        ["from '@/js/mutedAudio.mjs'", "from './mutedAudio.mjs'"],
         ["from '@/js/clipWindow.mjs'", "from './clipWindow.mjs'"],
     ]) {
         assert.ok(source.includes(from), `expected ${JSON.stringify(from)} in the SFC`);
@@ -359,6 +362,20 @@ await test('the gap is drawn, not left looking like ordinary audio', async () =>
     assert.ok(vm.gapBlocks[0].width.startsWith('33.3'));
 });
 
+await test('a muted stretch is named, open-ended or not', async () => {
+    const vm = await mountPlayer({ ...GAPPY, mutedRanges: [{ from: 60, to: 120 }, { from: 130, to: 130.2 }, { from: 400, to: null }] });
+    assert.equal(vm.mutedLabel, 'from 60 to 120 and from 400 to 540');
+});
+await test('a tune plays from where it has sound, and not at all when muted throughout', async () => {
+    const vm = await mountPlayer({ ...GAPPY, mutedRanges: [{ from: 20, to: 120 }, { from: 400, to: null }] });
+    await vm.playTune({ audioStartSeconds: 105, audioAnchorSeconds: 100, audioEndSeconds: 160 });
+    assert.deepEqual(vm.playRequests, [120], 'where the mute ended');
+    await vm.playTune({ audioStartSeconds: 15, audioAnchorSeconds: 10, audioEndSeconds: 90 });
+    assert.deepEqual(vm.playRequests, [120, 10], 'muted later on: from its start');
+    await vm.playTune({ audioStartSeconds: 450, audioAnchorSeconds: 445, audioEndSeconds: 500 });
+    assert.equal(vm.playRequests.length, 2);
+    assert.match(vm.error, /muted/);
+});
 await test('a tune just after a hole is not sought INTO the hole', async () => {
     // Anchored at 360 exactly here; the point is that nothing before the
     // stretch's own start is ever requested.
