@@ -363,6 +363,59 @@ await test('the whole evening is not written again every minute, and is still al
     assert.deepEqual(world.sightings.map(s => s.tuneID), ['1', '2', '3', '4', '5']);
 });
 
+await test('a session that is only going on is saved every five minutes, an edit within seconds', async () => {
+    reset();
+    const { live } = await load();
+    await live.start(10, 5);
+    phone.play(1, 60);
+    await settle();
+    const savedAt = () => world.sessions[0].lastActiveAt;
+    const ago = async ms => {
+        live._cancelCheckpoint();
+        world.sessions[0].lastActiveAt = 0;
+        live._lastCheckpointAt = Date.now() - ms;
+        phone.play(world.next = (world.next || 1) + 1, 60);
+        await settle();
+    };
+    await ago(4 * 60_000);
+    assert.equal(savedAt(), 0, 'not at a change of tune, nor after a minute');
+    assert.ok(live._checkpointTimer, 'but one is waiting');
+    live.removeDetection(live.detections[0].id);
+    await settle();
+    assert.ok(savedAt() > 0, 'an edit is saved at once when the last save is a while ago');
+
+    live.removeDetection(live.detections[0].id);
+    const edit = live._checkpointTimer;
+    assert.ok(edit, 'and shortly after when it is not');
+    phone.play(9, 30);
+    await settle();
+    assert.equal(live._checkpointTimer, edit, 'which more music does not put off');
+    live._matchesEditedAt = -Infinity;
+    await ago(5 * 60_000 + 1000);
+    assert.ok(savedAt() > 0);
+    live._cancelCheckpoint();
+});
+
+await test('the matches are saved once more when a rejection has run out', async () => {
+    reset();
+    const { live } = await load();
+    await live.start(10, 5);
+    phone.play(1, 60);
+    await settle();
+    await live._persistSession();
+    const now = Date.now();
+    live._nowMs = () => now;
+    live._matchesEditedAt = now;
+    await live._persistSession();
+    const saves = world.matchSaves;
+    live._nowMs = () => now + 5 * 60_000;
+    await live._persistSession();
+    assert.equal(world.matchSaves, saves + 1, 'five minutes later, with what the rejection changed');
+    await live._persistSession();
+    assert.equal(world.matchSaves, saves + 1, 'and then no more');
+    live._cancelCheckpoint();
+});
+
 await test('a correction and a removal survive a page that dies after the next save', async () => {
     reset();
     const p = await load();

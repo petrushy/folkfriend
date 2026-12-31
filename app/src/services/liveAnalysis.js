@@ -48,6 +48,13 @@ const CHECKPOINT_MAX_WAIT_MS = 60_000;
 // Whatever is newer than the last save is read back from the journal.
 const MATCHES_SAVE_MS = 10 * 60_000;
 
+// How often a session that is only going on is saved when the native recorder
+// keeps a journal. Each save rewrites every stored session (3 MB on the first
+// phone measured), and the journal has whatever is newer. Well inside
+// AUTO_RESUME_WINDOW_MS. An edit is not in the journal and is still saved
+// after CHECKPOINT_DEBOUNCE_MS.
+const NATIVE_SAVE_MS = 5 * 60_000;
+
 // The least time between saves caused by the tune changing.
 const MIN_TUNE_SAVE_GAP_MS = 15_000;
 
@@ -67,7 +74,8 @@ const RESUME_WINDOW_MS = 6 * 60 * 60 * 1000;
 // is the same evening carrying on, and making the user find Session Tools and
 // tap Resume loses every tune played until they notice. Beyond it, a session
 // coming back on its own would be a surprise, so it stays paused. Checkpoints
-// land at least every CHECKPOINT_MAX_WAIT_MS, so lastActiveAt is fresh.
+// land at least every CHECKPOINT_MAX_WAIT_MS (NATIVE_SAVE_MS in the iOS app),
+// so lastActiveAt is fresh.
 const AUTO_RESUME_WINDOW_MS = 30 * 60 * 1000;
 
 // How much the live view's own tune list remembers. It is a display, not a
@@ -1387,6 +1395,11 @@ class LiveAnalysisService {
     _sessionHeard() {
         this._recluster();
         this._recordSighting();
+        if (this.native) {
+            this._scheduleNativeCheckpoint();
+            eventBus.$emit('liveAnalysisUpdate', this.detections);
+            return;
+        }
         // Not at every change of tune: each save rewrites every stored
         // session, so a list that is jumping about would load a slow device
         // just when it can least afford it. The next window or the checkpoint
@@ -1779,6 +1792,20 @@ class LiveAnalysisService {
         }, Math.min(delayMs, remaining));
     }
 
+    // See NATIVE_SAVE_MS. A save already waiting, for an edit, is left alone.
+    _scheduleNativeCheckpoint() {
+        if (!this.sessionId || this._sessionTransition) return;
+        const wait = this._rejectionUnsaved() ? CHECKPOINT_MAX_WAIT_MS : NATIVE_SAVE_MS;
+        const since = Date.now() - (this._lastCheckpointAt || 0);
+        if (since >= wait) this._persistSession();
+        else if (!this._checkpointTimer) {
+            this._checkpointTimer = setTimeout(() => {
+                this._checkpointTimer = null;
+                this._persistSession();
+            }, wait - since);
+        }
+    }
+
     _cancelCheckpoint() {
         if (this._checkpointTimer) {
             clearTimeout(this._checkpointTimer);
@@ -1922,8 +1949,14 @@ class LiveAnalysisService {
         const saved = this._matchesSaved;
         if (!saved || saved.sessionId !== this.sessionId || !this.isRunning) return true;
         const now = this._nowMs();
-        return now - saved.at >= MATCHES_SAVE_MS || this._matchesEditedAt >= saved.at ||
-            now - this._matchesEditedAt < (REJECT_COOLDOWN_SECONDS + 60) * 1000;
+        return now - saved.at >= MATCHES_SAVE_MS || this._rejectionUnsaved();
+    }
+
+    // No save yet from after the latest edit, and after the time a rejection
+    // may go on changing what the windows count as.
+    _rejectionUnsaved() {
+        const saved = this._matchesSaved;
+        return !!saved && saved.at - this._matchesEditedAt < (REJECT_COOLDOWN_SECONDS + 60) * 1000;
     }
 
     _clearResumeState() {

@@ -1155,8 +1155,11 @@ changing shared code:
   bitrate in Settings and in the manifest is the whole recording's.
 - **The window matches are saved apart there** (`openLiveMatches`, every 10 min
   and after an edit; `_matchesDue`), not with the session's state every minute:
-  they reach several MB, and iOS reported 1 GB written in 4.9 h. Whatever is
-  newer is read back from the engine's journal.
+  they reach several MB. The session itself is saved every 5 min while it only
+  goes on (`NATIVE_SAVE_MS`), since each save rewrites every stored session, and
+  10 s after an edit. Whatever is newer is read back from the engine's journal.
+- **Deleting audio gives no space back to the phone**: WebKit's database file
+  keeps its size and reuses the room.
 - The install page is hidden there (`installPrompt.js`, `native`).
 - Google and Dropbox sign in through the system's login page
   (`services/iosLogin.js`), never a popup.

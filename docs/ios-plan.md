@@ -213,10 +213,21 @@ restarted twice, for an unknown reason; no crash report. Two faults, both fixed:
 
 - Sync broke and made a stored session look unsaved. See "A broken Firestore
   client is replaced" in CLAUDE.md.
-- The page rewrote all window matches every minute, the likely main part of the
-  1 GB iOS reported written in 4.9 h. They are now saved every 10 min and after
-  an edit. ⚠️ All stored sessions are still rewritten at each checkpoint; look
-  for a new disk-write report after the next long session.
+- The page wrote too much. Every checkpoint rewrote all window matches and all
+  stored sessions (3 MB on this phone), up to once a minute. The matches are now
+  saved every 10 min and the session every 5 min, both soon after an edit; the
+  journal has whatever is newer.
+
+iOS also reported 1 GB written in 4.9 h that day. Most of it came before the
+session, which began 22 min before the report ended, so the session was not the
+main cause. What was is unknown. Look for a new report after the next long
+session.
+
+⚠️ **Deleted audio does not give space back to the phone.** WebKit's database
+file does not shrink: 595 MB on this phone, of which 360 MB is free inside it and
+reused by the next recordings. Making a recording smaller or deleting it
+therefore makes room in FolkFriend only. Keeping the audio in files of its own
+would fix it.
 
 From the web app's PR 170 this app gets the quieter Search page, cheaper sync,
 fewer saves and the second-window rule for a new tune. Its AudioWorklet and
