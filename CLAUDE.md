@@ -1161,20 +1161,27 @@ changing shared code:
 - **Deleting audio gives no space back to the phone**: WebKit's database file
   keeps its size and reuses the room.
 - The install page is hidden there (`installPrompt.js`, `native`).
-- **A mute has to be impossible to miss.** On 30 Dec 2026 the sound of 2 h 23 min
-  was lost to one tap on "Mute audio", shown only as small grey text. It is now a
-  warning in the session bar and on the Lock Screen, named in the player, and in
-  the engine's log. Muting itself still takes one tap: it is for privacy.
-- **`hasSound` in `js/mutedAudio.mjs` is the one rule for every ▶**, on the session
-  page and in Favourites. A session only in Dropbox is not checked in Favourites.
+- A mute is also shown on the Lock Screen and written to the engine's log.
+- Google and Dropbox sign in through the system's login page
+  (`services/iosLogin.js`), never a popup.
+
+### A muted recording cannot be missed (December 2026)
+
+2 h 23 min of a session's sound was lost to one tap on "Mute audio", shown only as
+small grey text. Muting still takes one tap, since it is for privacy, but:
+
+- It is a warning in the session bar, on every page, with *Record sound again*.
+- The player says which part was muted, and the hatching covers the lower half of
+  the timeline only, so the tunes heard meanwhile keep their colours.
+- **A tune without sound has no ▶**, and one partly muted plays from where the
+  sound is. `hasSound` in `js/mutedAudio.mjs` is the one rule for every ▶, on the
+  session page and in Favourites. A session only in Dropbox is not checked there.
 - **"Remove silent part…"** in the player deletes the stored pieces that were muted
   throughout (`services/removeMuted.js`, `pruneSegments`). The recording's clock
   does not move, since tune offsets, Dropbox and other devices count on it. Only
   what the player SHOWS is closed up (`toShown` / `fromShown` in
   `js/mutedAudio.mjs`): anything on screen or on the lock screen's player must go
   through them, and everything else must not.
-- Google and Dropbox sign in through the system's login page
-  (`services/iosLogin.js`), never a popup.
 
 ### A broken Firestore client is replaced, and cannot fail a save (December 2026)
 

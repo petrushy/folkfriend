@@ -24,6 +24,8 @@ let player = sfc.split('<script>')[1].split('</script>')[0]
     .replace("from '@/js/recordingCheck.mjs'", "from '/recordingCheck.js'")
     .replace("from '@/js/mediaSession.mjs'", "from '/mediaSession.js'")
     .replace("from '@/js/playbackLevel.mjs'", "from '/playbackLevel.js'")
+    .replace("from '@/js/mutedAudio.mjs'", "from '/mutedAudio.js'")
+    .replace("import { removeMuted } from '@/services/removeMuted.js';", 'const removeMuted = async () => {};')
     .replace("from '@/js/clipWindow.mjs'", "from '/clipWindow.js'")
     .replace("from '@/services/sessionExport.js'", "from '/sessionExport.js'")
     .replace("import ffConfig from '@/ffConfig.js';", "const ffConfig = { FRONTEND_VERSION: 'e2e' };")
@@ -80,6 +82,7 @@ const routes = new Map([
     ['/mediaSession.js', read('src/js/mediaSession.mjs')],
     ['/playbackLevel.js', read('src/js/playbackLevel.mjs')],
     ['/clipWindow.js', read('src/js/clipWindow.mjs')],
+    ['/mutedAudio.js', read('src/js/mutedAudio.mjs')],
     ['/audioKeep.js', read('src/js/audioKeep.mjs')],
     ['/vue.js', read('node_modules/vue/dist/vue.js')],
     ['/idb.js', read('node_modules/idb-keyval/dist/index.js')],
