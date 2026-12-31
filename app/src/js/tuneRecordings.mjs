@@ -45,10 +45,14 @@ export function sessionLabel(session) {
 // somewhere — possibly on another device, possibly since deleted — and a ▶ that
 // can only ever fail is worse than none.
 //
-// A tune heard twice in one session gets ONE entry, for its longest hearing:
+// `hasSound(sessionId, tune)` says whether that tune can be heard in it: a
+// recording can be muted during a tune, or have a hole there.
+//
+// A tune heard twice in one session gets ONE entry, for its longest
+// hearing that can be heard:
 // the picker asks "which session", and two rows for the same evening would
 // read as two evenings.
-export function indexRecordingsByTune(sessions, playable = () => true) {
+export function indexRecordingsByTune(sessions, playable = () => true, hasSound = () => true) {
     const index = new Map();
     for (const session of sessions || []) {
         if (!session || !session.id || !Array.isArray(session.tunes)) continue;
@@ -56,6 +60,7 @@ export function indexRecordingsByTune(sessions, playable = () => true) {
         const best = new Map();
         session.tunes.forEach((tune, i) => {
             if (!hasAudio(tune) || tune.tuneId === undefined || tune.tuneId === null || tune.tuneId === '') return;
+            if (!hasSound(session.id, tune)) return;
             const key = String(tune.tuneId);
             const current = best.get(key);
             if (!current || spanOf(tune) > spanOf(current.tune)) best.set(key, { tune, i });

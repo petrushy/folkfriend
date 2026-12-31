@@ -1400,7 +1400,8 @@ export default {
                 // in the PRECEDING stretch and play unrelated audio. The view
                 // does not offer a button here, but it decides from state that
                 // can be a moment stale while a segment is being written.
-                this.error = 'That part of the session was not recorded.';
+                this.error = sound === null ? 'The recording was muted during this tune.'
+                    : 'That part of the session was not recorded.';
                 return;
             }
             // Muted at first: from where the sound comes back.

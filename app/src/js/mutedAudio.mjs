@@ -14,6 +14,25 @@ export function firstSound(from, to, mutedRanges) {
     return at === from || to - at >= MIN_SOUND_SECONDS ? at : null;
 }
 
+// Whether a tune of a session has sound to play: `ranges` ({ from, to }) is what
+// is stored. The one rule for every ▶, on the session page and in Favourites.
+export function hasSound(tune, ranges, mutedRanges) {
+    const start = tune.audioStartSeconds;
+    if (typeof start !== 'number') return false;
+    const end = Math.max(start, tune.audioEndSeconds || 0);
+    const stored = at => ranges.some(range => at >= range.from && at < range.to);
+    const sound = firstSound(start, end, mutedRanges);
+    return (stored(start) || (sound !== null && stored(sound + 0.5))) &&
+        firstSound(tune.audioAnchorSeconds ?? start, end, mutedRanges) !== null;
+}
+
+// The same for a session's manifest. A piece ends within a hair of the next.
+export function hasSoundIn(manifest, tune) {
+    return hasSound(tune, manifest.segments.map(s => ({
+        from: s.startSeconds, to: s.startSeconds + s.durationSeconds + 0.25,
+    })), manifest.mutedRanges);
+}
+
 // ---- removing the silence ---------------------------------------------------
 //
 // A muted stretch can be deleted from a finished recording, whole stored pieces

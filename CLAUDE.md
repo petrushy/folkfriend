@@ -1165,6 +1165,8 @@ changing shared code:
   was lost to one tap on "Mute audio", shown only as small grey text. It is now a
   warning in the session bar and on the Lock Screen, named in the player, and in
   the engine's log. Muting itself still takes one tap: it is for privacy.
+- **`hasSound` in `js/mutedAudio.mjs` is the one rule for every ▶**, on the session
+  page and in Favourites. A session only in Dropbox is not checked in Favourites.
 - **"Remove silent part…"** in the player deletes the stored pieces that were muted
   throughout (`services/removeMuted.js`, `pruneSegments`). The recording's clock
   does not move, since tune offsets, Dropbox and other devices count on it. Only

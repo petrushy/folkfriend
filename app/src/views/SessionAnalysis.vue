@@ -1013,7 +1013,7 @@ import { openLiveView } from '@/services/liveView.js';
 import { saveImportedSession } from '@/services/sessionImport.js';
 import { largestMp3Bytes } from '@/js/mp3Convert.mjs';
 import { conversion, isHeavyHere } from '@/services/mp3Conversion.js';
-import { firstSound } from '@/js/mutedAudio.mjs';
+import { hasSound } from '@/js/mutedAudio.mjs';
 import { groupIntoRuns, selectionKey, setNameFromSession } from '@/js/sessionSets.mjs';
 import { setsPlayedInRun } from '@/js/setMembership.mjs';
 import {
@@ -2386,14 +2386,7 @@ export default {
         },
 
         hasAudioFor(detection) {
-            if (!this.audioSessionId || typeof detection.audioStartSeconds !== 'number') return false;
-            const start = detection.audioStartSeconds;
-            const end = Math.max(start, detection.audioEndSeconds || 0);
-            const stored = at => this.audioRanges.some(range => at >= range.from && at < range.to);
-            const sound = firstSound(start, end, this.audioMuted);
-            // Nothing to hear is nothing to play.
-            return (stored(start) || (sound !== null && stored(sound + 0.5))) &&
-                firstSound(detection.audioAnchorSeconds ?? start, end, this.audioMuted) !== null;
+            return !!this.audioSessionId && hasSound(detection, this.audioRanges, this.audioMuted);
         },
 
         // The row under the playhead acts as the transport: ⏸ while playing,
