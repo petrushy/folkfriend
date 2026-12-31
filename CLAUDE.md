@@ -1165,6 +1165,12 @@ changing shared code:
   was lost to one tap on "Mute audio", shown only as small grey text. It is now a
   warning in the session bar and on the Lock Screen, named in the player, and in
   the engine's log. Muting itself still takes one tap: it is for privacy.
+- **"Remove silent part…"** in the player deletes the stored pieces that were muted
+  throughout (`services/removeMuted.js`, `pruneSegments`). The recording's clock
+  does not move, since tune offsets, Dropbox and other devices count on it. Only
+  what the player SHOWS is closed up (`toShown` / `fromShown` in
+  `js/mutedAudio.mjs`): anything on screen or on the lock screen's player must go
+  through them, and everything else must not.
 - Google and Dropbox sign in through the system's login page
   (`services/iosLogin.js`), never a popup.
 

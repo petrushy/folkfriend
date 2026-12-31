@@ -1547,6 +1547,7 @@ export default {
         eventBus.$on('tuneSetsChanged', this.loadTuneSets);
         this.loadTuneSets();
         eventBus.$on('sessionAudioState', this._onAudioState);
+        eventBus.$on('sessionAudioReplaced', this.refreshAudioSessions);
         eventBus.$on('fileAnalysisStage', this._onFileStage);
         eventBus.$on('fileAnalysisOptions', this._onFileOptions);
         eventBus.$on('fileAnalysisProgress', this._onFileProgress);
@@ -1609,6 +1610,7 @@ export default {
         eventBus.$off('sessionPlanSaved', this._onPlanSaved);
         eventBus.$off('tuneSetsChanged', this.loadTuneSets);
         eventBus.$off('sessionAudioState', this._onAudioState);
+        eventBus.$off('sessionAudioReplaced', this.refreshAudioSessions);
         eventBus.$off('fileAnalysisStage', this._onFileStage);
         eventBus.$off('fileAnalysisOptions', this._onFileOptions);
         eventBus.$off('fileAnalysisProgress', this._onFileProgress);
@@ -2386,10 +2388,12 @@ export default {
         hasAudioFor(detection) {
             if (!this.audioSessionId || typeof detection.audioStartSeconds !== 'number') return false;
             const start = detection.audioStartSeconds;
-            if (!this.audioRanges.some(range => start >= range.from && start < range.to)) return false;
+            const end = Math.max(start, detection.audioEndSeconds || 0);
+            const stored = at => this.audioRanges.some(range => at >= range.from && at < range.to);
+            const sound = firstSound(start, end, this.audioMuted);
             // Nothing to hear is nothing to play.
-            return firstSound(detection.audioAnchorSeconds ?? start,
-                Math.max(start, detection.audioEndSeconds || 0), this.audioMuted) !== null;
+            return (stored(start) || (sound !== null && stored(sound + 0.5))) &&
+                firstSound(detection.audioAnchorSeconds ?? start, end, this.audioMuted) !== null;
         },
 
         // The row under the playhead acts as the transport: ⏸ while playing,

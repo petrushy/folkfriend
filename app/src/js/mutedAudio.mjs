@@ -13,3 +13,52 @@ export function firstSound(from, to, mutedRanges) {
     }
     return at === from || to - at >= MIN_SOUND_SECONDS ? at : null;
 }
+
+// ---- removing the silence ---------------------------------------------------
+//
+// A muted stretch can be deleted from a finished recording, whole stored pieces
+// at a time. The recording's own clock is left alone, since the tune list, the
+// Dropbox copy and other devices all count on it: what is deleted becomes a
+// hole. Only what the player SHOWS is closed up, by the functions below.
+
+// A mute is stamped by the page and ends a hair before the piece does.
+const SLACK_SECONDS = 0.5;
+
+const endOf = piece => piece.startSeconds + piece.durationSeconds;
+
+function isMuted(piece, mutedRanges) {
+    const muted = (mutedRanges || []).reduce((sum, range) => sum + Math.max(0,
+        Math.min(endOf(piece), range.to == null ? Infinity : range.to) - Math.max(piece.startSeconds, range.from)), 0);
+    return piece.durationSeconds - muted <= SLACK_SECONDS;
+}
+
+// The pieces that can go. None while recording, from another device's copy, or
+// when nothing would be left.
+export function removablePieces(manifest) {
+    if (!manifest || manifest.cloudSchema || !manifest.finalizedAt) return [];
+    const pieces = manifest.segments.filter(s => isMuted(s, manifest.mutedRanges));
+    return pieces.length < manifest.segments.length ? pieces : [];
+}
+
+// The deleted silence, contiguous pieces as one.
+export function removedSilence(manifest) {
+    const cuts = [];
+    const pieces = ((manifest && manifest.pruned) || []).filter(p => isMuted(p, manifest.mutedRanges));
+    for (const piece of pieces.sort((a, b) => a.startSeconds - b.startSeconds)) {
+        const last = cuts[cuts.length - 1];
+        if (last && piece.startSeconds - last.to <= 0.25) last.to = Math.max(last.to, endOf(piece));
+        else cuts.push({ from: piece.startSeconds, to: endOf(piece) });
+    }
+    return cuts;
+}
+
+// A moment of the recording as shown, and back. At a cut, back is after it.
+export function toShown(seconds, cuts) {
+    return seconds - cuts.reduce((sum, c) => sum + Math.max(0, Math.min(seconds, c.to) - c.from), 0);
+}
+
+export function fromShown(shown, cuts) {
+    let seconds = shown;
+    for (const cut of cuts) if (seconds >= cut.from) seconds += cut.to - cut.from;
+    return seconds;
+}

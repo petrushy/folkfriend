@@ -31,7 +31,7 @@
                     <v-icon>{{ loop ? icons.loop : icons.loopOff }}</v-icon>
                 </v-btn>
                 <div class="playerClock">
-                    {{ formatSecondsAsDuration(currentSeconds) }} / {{ formatSecondsAsDuration(totalSeconds) }}
+                    {{ formatSecondsAsDuration(shownSeconds) }} / {{ formatSecondsAsDuration(shownTotal) }}
                 </div>
                 <div v-if="showLoading" class="caption" role="status">Loading…</div>
                 <v-spacer />
@@ -129,8 +129,8 @@
                 tabindex="0"
                 aria-label="Recording position"
                 aria-valuemin="0"
-                :aria-valuemax="Math.round(totalSeconds)"
-                :aria-valuenow="Math.round(currentSeconds)"
+                :aria-valuemax="Math.round(shownTotal)"
+                :aria-valuenow="Math.round(shownSeconds)"
                 :aria-valuetext="positionLabel"
                 @click="onStripClick"
                 @keydown="onStripKey"
@@ -186,7 +186,7 @@
                                  aria-label="Open the score">score &rarr;</router-link>
                 </span>
                 <span v-if="loop">Looping {{ loop.title }}
-                    ({{ formatSecondsAsDuration(loop.from) }}–{{ formatSecondsAsDuration(loop.to) }})</span>
+                    ({{ formatSecondsAsDuration(shown(loop.from)) }}–{{ formatSecondsAsDuration(shown(loop.to)) }})</span>
                 <span v-if="mutedSeconds > 0">{{ formatSecondsAsDuration(mutedSeconds) }} muted</span>
                 <span v-if="gapBlocks.length">Some audio was not saved</span>
                 <span v-if="manifest.stopped">Recording stopped early</span>
@@ -201,6 +201,12 @@
                 Recording was muted {{ mutedLabel }}, so there is no sound there. Tunes were
                 still detected.
             </v-alert>
+            <v-btn v-if="removableSeconds > 0" outlined small color="primary" class="mt-2" @click="askRemove = true">
+                Remove silent part…
+            </v-btn>
+            <div v-if="removedSeconds > 0" class="caption text--secondary mt-2">
+                {{ formatSecondsAsDuration(removedSeconds) }} of muted audio has been removed.
+            </div>
 
             <v-alert v-if="listening" type="info" dense text class="mt-2 mb-0">
                 This session is still listening. Playback comes out of the speaker, so the
@@ -379,6 +385,22 @@
                 </v-card-actions>
             </v-card>
         </v-dialog>
+        <v-dialog v-model="askRemove" max-width="480">
+            <v-card>
+                <v-card-title class="text-h6">Remove the silent part?</v-card-title>
+                <v-card-text>
+                    {{ formatSecondsAsDuration(removableSeconds) }} of this recording was muted and holds
+                    only silence. It is deleted here, and from the Dropbox backup if you have one. This
+                    cannot be undone. Everything with sound is kept, and so is the whole tune list. Up to
+                    a minute of silence can remain on either side.
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer />
+                    <v-btn text @click="askRemove = false">Cancel</v-btn>
+                    <v-btn text color="primary" @click="removeSilence">Remove</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
         <!-- Keep the element alive across session reloads: the Web Audio
              source is permanently attached to this exact DOM node. The key
              changes only when the user turns the correction OFF, which is
@@ -404,7 +426,8 @@ import { formatSecondsAsDuration } from '@/js/sessionAnalysis.js';
 import {
     VOLUME_MIN, VOLUME_MAX, VOLUME_STEP, clampVolume, rmsOf, nextLevel, levelStageGain,
 } from '@/js/playbackLevel.mjs';
-import { firstSound } from '@/js/mutedAudio.mjs';
+import { firstSound, fromShown, removablePieces, removedSilence, toShown } from '@/js/mutedAudio.mjs';
+import { removeMuted } from '@/services/removeMuted.js';
 import { sealedRecording, clipWindow, segmentAfter, clipCutoff, PREFETCH_RETRY_MS } from '@/js/clipWindow.mjs';
 import {
     playbackReadManifest as readManifest, buildClip, trackRanges, recordingParts, formatBytes, fileExtensionFor, playsWhole,
@@ -613,6 +636,7 @@ export default {
             // is over in milliseconds and must not flash "Loading…".
             waitIsLong: false,
             currentSeconds: 0,
+            askRemove: false,
             error: '',
             exportingIndex: null,
             // { file, name, canShare } — an export whose file is built but
@@ -747,6 +771,13 @@ export default {
     },
     computed: {
         totalSeconds() { return this.manifest ? this.manifest.totalSeconds : 0; },
+        // Everything on screen counts without the silence that was removed.
+        // Everything else is on the recording's own clock.
+        cuts() { return removedSilence(this.manifest); },
+        shownTotal() { return this.shown(this.totalSeconds); },
+        shownSeconds() { return this.shown(this.currentSeconds); },
+        removedSeconds() { return this.totalSeconds - this.shownTotal; },
+        removableSeconds() { return removablePieces(this.manifest).reduce((n, p) => n + p.durationSeconds, 0); },
         speedPercent() { return Math.round(this.playbackRate * 100); },
         volumePercent() { return Math.round(this.volume * 100); },
         // What was measured about the stretch being played, or null while
@@ -772,6 +803,7 @@ export default {
                     `${formatSecondsAsDuration(this.prunedSeconds)} of breaks between sets were not kept.` +
                     joined;
             }
+            if (this.removedSeconds > 0) return joined.trim();
             if (n > 1) {
                 return `The session was paused (or the microphone was reacquired) ${n - 1} ` +
                     `${n === 2 ? 'time' : 'times'}.${joined}`;
@@ -786,7 +818,8 @@ export default {
         // rather than calling deliberate removal "missing".
         prunedRanges() {
             const pruned = (this.manifest && this.manifest.pruned) || [];
-            return pruned.map(p => ({ from: p.startSeconds, to: p.startSeconds + p.durationSeconds }));
+            return pruned.map(p => ({ from: p.startSeconds, to: p.startSeconds + p.durationSeconds }))
+                .filter(p => !this.cuts.some(cut => p.from >= cut.from && p.to <= cut.to));
         },
         prunedSeconds() {
             return this.prunedRanges.reduce((n, r) => n + Math.max(0, r.to - r.from), 0);
@@ -815,12 +848,12 @@ export default {
             const ranges = (this.manifest && this.manifest.mutedRanges) || [];
             if (!this.totalSeconds) return [];
             return ranges.map(range => {
-                const from = Math.max(0, range.from);
-                const to = Math.min(this.totalSeconds, range.to == null ? this.totalSeconds : range.to);
-                const left = (from / this.totalSeconds) * 100;
+                const from = this.shown(Math.max(0, range.from));
+                const to = this.shown(Math.min(this.totalSeconds, range.to == null ? this.totalSeconds : range.to));
+                const left = (from / this.shownTotal) * 100;
                 return {
                     left: `${left}%`,
-                    width: `${Math.max(0, Math.min((to - from) / this.totalSeconds * 100, 100 - left))}%`,
+                    width: `${Math.max(0, Math.min((to - from) / this.shownTotal * 100, 100 - left))}%`,
                 };
             }).filter(band => parseFloat(band.width) > 0);
         },
@@ -828,12 +861,15 @@ export default {
             const ranges = (this.manifest && this.manifest.mutedRanges) || [];
             return ranges.reduce((total, range) => {
                 const to = range.to == null ? this.totalSeconds : range.to;
-                return total + Math.max(0, Math.min(to, this.totalSeconds) - range.from);
+                return total + Math.max(0, this.shown(Math.min(to, this.totalSeconds)) - this.shown(range.from));
             }, 0);
         },
         mutedLabel() {
             const ranges = ((this.manifest && this.manifest.mutedRanges) || [])
-                .map(({ from, to }) => ({ from, to: Math.min(to == null ? this.totalSeconds : to, this.totalSeconds) }))
+                .map(({ from, to }) => ({
+                    from: this.shown(from),
+                    to: this.shown(Math.min(to == null ? this.totalSeconds : to, this.totalSeconds)),
+                }))
                 .filter(({ from, to }) => to - from >= 1);
             if (ranges.length > 3) return `${ranges.length} times, ${formatSecondsAsDuration(this.mutedSeconds)} in all`;
             return ranges.map(({ from, to }) =>
@@ -842,19 +878,19 @@ export default {
         // Read out by the slider, and what a screen reader announces after
         // each arrow press.
         positionLabel() {
-            return `${formatSecondsAsDuration(this.currentSeconds)} of ${formatSecondsAsDuration(this.totalSeconds)}`;
+            return `${formatSecondsAsDuration(this.shownSeconds)} of ${formatSecondsAsDuration(this.shownTotal)}`;
         },
         ticks() {
             if (!this.totalSeconds) return [];
             return Array.from({ length: TICK_COUNT }, (_, i) => {
                 const percent = (i / (TICK_COUNT - 1)) * 100;
-                const seconds = (percent / 100) * this.totalSeconds;
+                const seconds = (percent / 100) * this.shownTotal;
                 return { percent, seconds, label: formatSecondsAsDuration(seconds) };
             });
         },
         cursorPercent() {
             if (!this.totalSeconds) return 0;
-            return Math.min(100, Math.max(0, (this.currentSeconds / this.totalSeconds) * 100));
+            return Math.min(100, Math.max(0, (this.shownSeconds / this.shownTotal) * 100));
         },
         playableDetections() {
             return this.detections.filter(d => typeof d.audioStartSeconds === 'number');
@@ -865,18 +901,22 @@ export default {
                 const span = this.audioSpan(detection);
                 const start = span.from;
                 const end = Math.min(this.totalSeconds, span.to);
-                const left = (start / this.totalSeconds) * 100;
-                const width = Math.max(0.4, ((end - start) / this.totalSeconds) * 100);
+                const from = this.shown(start);
+                const length = this.shown(end) - from;
+                // Heard only in what was removed.
+                if (this.cuts.length && length < 0.5) return null;
+                const left = (from / this.shownTotal) * 100;
+                const width = Math.max(0.4, (length / this.shownTotal) * 100);
                 return {
                     key: detection.id || `${detection.tuneId}-${index}`,
-                    title: `${detection.title || 'Unknown'} — ${formatSecondsAsDuration(start)}`,
+                    title: `${detection.title || 'Unknown'} — ${formatSecondsAsDuration(from)}`,
                     style: {
                         left: `${left}%`,
                         width: `${Math.min(width, 100 - left)}%`,
                         background: BLOCK_COLOURS[index % BLOCK_COLOURS.length],
                     },
                 };
-            });
+            }).filter(Boolean);
         },
         // The stretches actually on disk, contiguous runs merged. A recording
         // is not necessarily continuous: a segment that failed to store leaves
@@ -909,12 +949,13 @@ export default {
             }
             if (cursor < this.totalSeconds) gaps.push({ from: cursor, to: this.totalSeconds });
             return gaps.map(gap => {
-                const left = (gap.from / this.totalSeconds) * 100;
+                const from = this.shown(gap.from);
+                const left = (from / this.shownTotal) * 100;
                 return {
                     left: `${left}%`,
-                    width: `${Math.min(((gap.to - gap.from) / this.totalSeconds) * 100, 100 - left)}%`,
+                    width: `${Math.min(((this.shown(gap.to) - from) / this.shownTotal) * 100, 100 - left)}%`,
                 };
-            });
+            }).filter(gap => parseFloat(gap.width) > 0.01);
         },
         // The tune under the playhead, or null between tunes. The last match
         // wins where two spans touch, since playback moves forward.
@@ -1322,8 +1363,21 @@ export default {
 
         _soundFrom(detection, earliest = 0) {
             return firstSound(Math.max(this._anchorFor(detection), earliest),
-                Math.max(detection.audioStartSeconds, detection.audioEndSeconds || 0),
-                this.manifest && this.manifest.mutedRanges);
+                              Math.max(detection.audioStartSeconds, detection.audioEndSeconds || 0),
+                              this.manifest && this.manifest.mutedRanges);
+        },
+
+        shown(seconds) { return toShown(seconds, this.cuts); },
+
+        async removeSilence() {
+            const { sessionId } = this;
+            this.askRemove = false;
+            this.error = '';
+            try {
+                await removeMuted(sessionId);
+            } catch (e) {
+                if (sessionId === this.sessionId) this.error = `The silent part was not removed: ${(e && e.message) || e}`;
+            }
         },
 
         async playTune(detection) {
@@ -1335,7 +1389,11 @@ export default {
             // finds no segment, and reports the audio missing — for a tune
             // whose audio is right there. The same clamp handles the start of
             // the recording, where the anchor would go negative.
-            const range = this._rangeContaining(detection.audioStartSeconds);
+            // It may have been recognised in a muted stretch and have sound later:
+            // half a second in, as a mute can end just before its piece does.
+            const start = detection.audioStartSeconds;
+            const sound = firstSound(start, detection.audioEndSeconds || start, this.manifest && this.manifest.mutedRanges);
+            const range = this._rangeContaining(start) || (sound !== null && this._rangeContaining(sound + 0.5));
             if (!range) {
                 // Nothing was recorded at this tune's position, so there is
                 // nothing to clamp to — and seeking to start - 12 s would land
@@ -2472,7 +2530,7 @@ export default {
                     seekforward: (d) => this.seekBy((d && d.seekOffset) || SKIP_SECONDS),
                     seekto: (d) => {
                         if (!d || typeof d.seekTime !== 'number') return;
-                        this.playFrom(Math.min(this.totalSeconds, Math.max(0, d.seekTime)),
+                        this.playFrom(fromShown(Math.min(this.shownTotal, Math.max(0, d.seekTime)), this.cuts),
                                       { autoplay: this.playing });
                     },
                     previoustrack: () => this.skipTune(-1),
@@ -2485,8 +2543,8 @@ export default {
         _syncPosition() {
             const audio = this.$refs.audio;
             applyPosition(browserNavigator(), {
-                duration: this.totalSeconds,
-                position: this.currentSeconds,
+                duration: this.shownTotal,
+                position: this.shownSeconds,
                 playbackRate: audio && audio.playbackRate,
             });
         },
@@ -2692,9 +2750,8 @@ export default {
         // change.
         seekBy(deltaSeconds) {
             if (!this.totalSeconds) return;
-            const target = Math.min(this.totalSeconds,
-                                    Math.max(0, this.currentSeconds + deltaSeconds));
-            return this.playFrom(target, { autoplay: this.playing });
+            const target = Math.min(this.shownTotal, Math.max(0, this.shownSeconds + deltaSeconds));
+            return this.playFrom(fromShown(target, this.cuts), { autoplay: this.playing });
         },
 
         onStripKey(event) {
@@ -2725,7 +2782,7 @@ export default {
             const rect = strip.getBoundingClientRect();
             if (!rect.width) return;
             const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-            const target = ratio * this.totalSeconds;
+            const target = fromShown(ratio * this.shownTotal, this.cuts);
             // Deliberately NOT gated on covers(): a tap that lands in a hole
             // has to say so. Returning silently is indistinguishable from a
             // timeline that does not respond, and playFrom() already explains
