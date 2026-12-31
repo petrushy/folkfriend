@@ -307,6 +307,29 @@ await test('tunes heard while the page slept are all listed, at their own times'
     assert.equal(live.elapsedSeconds, 905);
 });
 
+await test('one clear window from the engine shows the new tune at once, a close one waits', async () => {
+    reset();
+    const { live } = await load();
+    await live.start(10, 5);
+    phone.play(1, 60);
+    await settle();
+    const hear = async (tune, rival) => {
+        phone.play(tune, 5);
+        const window = phone.pending[phone.pending.length - 1];
+        // As fast as a phone steps, or the clock alone would confirm it.
+        window.stepSeconds = 2;
+        window.contour = 'abcdefghijklmnopqrstuvwx';
+        window.results[0].score = 0.52;
+        window.results.splice(1, Infinity, { ...window.results[0], tuneID: '9', title: '9', score: rival });
+        await settle();
+    };
+    await hear(2, 0.45);
+    assert.deepEqual(titles(live), ['1']);
+    await hear(3, 0.30);
+    assert.deepEqual(titles(live), ['1', '3']);
+    assert.deepEqual(live.liveDetections.map(d => d.title), ['Tune 1', 'Tune 3']);
+});
+
 await test('a page killed mid-session is replaced by one that has the whole evening once', async () => {
     reset();
     world.settings.recordSessionAudio = true;

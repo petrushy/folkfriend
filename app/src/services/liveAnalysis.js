@@ -4,7 +4,7 @@ import geoService from './geo.js';
 import store from './store.js';
 import sessionRecorder from './sessionRecorder.js';
 import {
-    normaliseQueryResults, buildLiveDetections, SESSION_ANALYSIS_DEFAULTS, windowMatchesFromTunes,
+    normaliseQueryResults, buildLiveDetections, canReleaseLiveTitle, SESSION_ANALYSIS_DEFAULTS, windowMatchesFromTunes,
 } from '@/js/sessionAnalysis.js';
 import { biasResultsTowardPrevious } from '@/js/biasResults.mjs';
 import { detectionFreshness } from '@/js/detectionFreshness.mjs';
@@ -395,7 +395,7 @@ class LiveAnalysisService {
             this._liveStepSeconds = w.stepSeconds;
             const usable = !isPartialWindow(w.windowSeconds, 1, options.windowSeconds) ||
                 partialWindowUsable(response, options.minContourLength);
-            const heard = !response.error && usable && this._matchFrom(response.results, w.atMs, options);
+            const heard = !response.error && usable && this._matchFrom(response, response.results, w.atMs, options);
             if (!heard) return;
             // The next window is biased toward this one, before any clustering.
             if (this.isListening) {
@@ -1325,7 +1325,7 @@ class LiveAnalysisService {
                 }
 
                 if (this.isListening && !response.error) {
-                    const heard = this._matchFrom(usableResults, readAt, options);
+                    const heard = this._matchFrom(response, usableResults, readAt, options);
                     if (heard) {
                         // The live view's list hears everything.
                         this._hearLive(heard, this.listenSeconds);
@@ -1364,7 +1364,7 @@ class LiveAnalysisService {
 
     // The tune one window counts as, or null: rejected tunes out, the tune
     // already being heard favoured, and the score high enough.
-    _matchFrom(results, atMs, options) {
+    _matchFrom(response, results, atMs, options) {
         const candidates = this._withoutRejectedTunes(results, atMs);
         if (!candidates.length) return null;
         const normalized = normaliseQueryResults(biasResultsTowardPrevious(
@@ -1380,6 +1380,10 @@ class LiveAnalysisService {
             displayName: normalized.displayName,
             score: normalized.score,
             alternatives: normalized.alternatives,
+            // Decide once for both the live view and the ongoing session.
+            releaseLiveTitle: canReleaseLiveTitle(
+                response.results, normalized.tuneId, response.contour?.length,
+            ),
         };
     }
 

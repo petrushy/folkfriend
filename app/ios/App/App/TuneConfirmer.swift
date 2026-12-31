@@ -4,8 +4,8 @@ import Foundation
 // shared JavaScript rules once the page runs again; this only has to be right
 // enough to glance at while it does not. It follows the same numbers: a match
 // counts from 0.40, the tune already heard wins a near tie, one strong window
-// (0.6) is enough, and otherwise two windows at least three seconds apart
-// have to agree.
+// (0.6) or a clear one (canReleaseLiveTitle in sessionAnalysis.js) is enough,
+// and otherwise two windows at least three seconds apart have to agree.
 struct TuneConfirmer {
     struct Candidate {
         let tuneID: String
@@ -32,13 +32,16 @@ struct TuneConfirmer {
            known.score >= 0.40 {
             best = known
         }
+        // From the raw ranking, before a rejection can remove a close rival.
+        let clear = contour.count >= 24 && results.count > 1 && results[0].tuneID == best.tuneID &&
+            best.score >= 0.50 && best.score - results[1].score >= 0.12
         if best.tuneID != heard {
             heard = best.tuneID
             heardSince = at
         }
         if best.tuneID == shown {
             lastSeen = at
-        } else if best.score >= 0.6 || at - heardSince >= 3 {
+        } else if best.score >= 0.6 || clear || at - heardSince >= 3 {
             shown = best.tuneID
             title = best.title
             lastSeen = at
