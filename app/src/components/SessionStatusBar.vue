@@ -47,14 +47,14 @@
                 {{ audioMuted ? `MUTED ${formatSecondsAsClock(audioMutedSeconds)}` : 'REC' }}
             </v-chip>
             <v-btn
-                v-if="audioRecording && audioMuteSupported"
+                v-if="audioRecording && audioMuteSupported && !audioMuted"
                 x-small
-                :text="!audioMuted"
-                :color="audioMuted ? 'primary' : 'secondary'"
-                :aria-label="audioMuted ? 'Record audio again' : 'Stop recording audio'"
+                text
+                color="secondary"
+                aria-label="Stop recording audio"
                 @click="toggleAudioMute"
             >
-                {{ audioMuted ? 'Record audio' : 'Mute audio' }}
+                Mute audio
             </v-btn>
             <span v-if="sessionName" class="caption session-name" :title="sessionName">{{ sessionName }}</span>
             <span class="caption text--secondary">
@@ -99,8 +99,20 @@
 
         </div>
 
+        <!-- Not a line of small print: a mute nobody noticed cost two and a half
+             hours of a session. -->
+        <v-alert v-if="audioRecording && audioMuted" type="warning" dense class="mt-2 mb-0">
+            <div class="d-flex flex-wrap align-center" style="gap: 8px;">
+                <span>
+                    <strong>No sound is being recorded</strong>
+                    (muted for {{ formatSecondsAsClock(audioMutedSeconds) }}). Tunes are still detected.
+                </span>
+                <v-btn small light @click="toggleAudioMute">Record sound again</v-btn>
+            </div>
+        </v-alert>
+
         <div
-            v-if="(capturing && !micHealthy) || saveState === 'error' || audioError || audioWarning || audioMuted"
+            v-if="(capturing && !micHealthy) || saveState === 'error' || audioError || audioWarning"
             class="d-flex flex-wrap align-center mt-1"
             style="gap: 8px;"
         >
@@ -116,9 +128,6 @@
             >
                 Retry
             </v-btn>
-            <span v-if="audioMuted" class="caption text--secondary">
-                Audio muted — tunes are still being detected, but nothing is being recorded.
-            </span>
             <span v-if="audioWarning" role="alert" class="caption error--text">{{ audioWarning }}</span>
             <span v-if="audioError" class="caption warning--text">
                 {{ audioError }} The session and its tune list are unaffected.

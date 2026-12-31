@@ -14,7 +14,7 @@ final class StereoTestController: UIViewController, AVAudioRecorderDelegate {
     @available(iOS 16.2, *)
     private func shownState(_ title: String?) -> TuneAttributes.ContentState {
         if activityBox == nil { activityStarted = Date() }
-        return .init(title: title, session: false, recording: true, interrupted: false, started: activityStarted)
+        return .init(title: title, session: false, recording: true, muted: false, interrupted: false, started: activityStarted)
     }
     private var detector: NativeDetector?
     private var recorder: AVAudioRecorder?

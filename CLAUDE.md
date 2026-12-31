@@ -1161,6 +1161,10 @@ changing shared code:
 - **Deleting audio gives no space back to the phone**: WebKit's database file
   keeps its size and reuses the room.
 - The install page is hidden there (`installPrompt.js`, `native`).
+- **A mute has to be impossible to miss.** On 30 Dec 2026 the sound of 2 h 23 min
+  was lost to one tap on "Mute audio", shown only as small grey text. It is now a
+  warning in the session bar and on the Lock Screen, named in the player, and in
+  the engine's log. Muting itself still takes one tap: it is for privacy.
 - Google and Dropbox sign in through the system's login page
   (`services/iosLogin.js`), never a popup.
 

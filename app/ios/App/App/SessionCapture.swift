@@ -831,7 +831,7 @@ final class SessionCapture: @unchecked Sendable {
             bitRate: bitRate)
         // Before the first sample: a muted session must come back muted.
         self.muted = muted
-        log.write("recording started, \(format.channelCount) ch, \(writer?.bitRate ?? 0) bit/s")
+        log.write("recording started, \(format.channelCount) ch, \(writer?.bitRate ?? 0) bit/s\(muted ? ", muted" : "")")
         updateActivity()
     }
 
@@ -846,7 +846,13 @@ final class SessionCapture: @unchecked Sendable {
         return writer.seconds
     }
 
-    func setMuted(_ value: Bool) { muted = value && writer != nil }
+    func setMuted(_ value: Bool) {
+        let wanted = value && writer != nil
+        guard wanted != muted else { return }
+        muted = wanted
+        log.write(wanted ? "recording muted" : "recording no longer muted")
+        updateActivity()
+    }
 
     private func record(_ buffer: AVAudioPCMBuffer) {
         guard let writer else { return }
@@ -964,7 +970,7 @@ final class SessionCapture: @unchecked Sendable {
     private var activityState: TuneAttributes.ContentState {
         // To the second, or every update would look like a change.
         let began = sessionID == nil ? listeningSince : Date().addingTimeInterval(-(sessionSeconds ?? 0))
-        return .init(title: confirmer.title, session: sessionID != nil, recording: writer != nil,
+        return .init(title: confirmer.title, session: sessionID != nil, recording: writer != nil, muted: writer != nil && muted,
                      interrupted: problem != nil,
                      started: Date(timeIntervalSince1970: began.timeIntervalSince1970.rounded()))
     }

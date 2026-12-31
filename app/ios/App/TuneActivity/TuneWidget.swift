@@ -12,8 +12,8 @@ struct TuneWidget: Widget {
                     .foregroundStyle(.cyan)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(heading(context.state))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(context.state.muted ? .caption.bold() : .caption)
+                        .foregroundStyle(context.state.muted ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     title(context)
                         .font(.headline)
                         .lineLimit(2)
@@ -56,6 +56,7 @@ struct TuneWidget: Widget {
     private let liveViewURL = URL(string: "folkfriend://live")
 
     private func heading(_ state: TuneAttributes.ContentState) -> String {
+        if state.muted { return "Sound muted, not recorded" }
         if state.recording { return "FolkFriend · Recording" }
         return state.session ? "FolkFriend · Session" : "FolkFriend · Live view"
     }

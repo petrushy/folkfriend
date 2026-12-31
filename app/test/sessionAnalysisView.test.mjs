@@ -410,6 +410,7 @@ export function sessionConflictMessage() { return __state.conflict; }
         ["from '@/js/sessionImport.mjs'", `from '${path.join(srcDir, 'js', 'sessionImport.mjs')}'`],
         // Making sets: the run and selection rules are pure, and the point of
         // the cases below is that the view uses them, so they are real too.
+        ["from '@/js/mutedAudio.mjs'", `from '${path.join(srcDir, 'js', 'mutedAudio.mjs')}'`],
         ["from '@/js/sessionSets.mjs'", `from '${path.join(srcDir, 'js', 'sessionSets.mjs')}'`],
         ["from '@/js/setMembership.mjs'", `from '${path.join(srcDir, 'js', 'setMembership.mjs')}'`],
     ];
@@ -1176,6 +1177,24 @@ await test('a tune inside a HOLE in the recording gets no play button', async ()
     assert.equal(vm.hasAudioFor(vm.activeDetections[0]), true);
     assert.equal(vm.hasAudioFor(vm.activeDetections[1]), false, 'nothing was recorded there');
     assert.equal(vm.hasAudioFor(vm.activeDetections[2]), true, 'and the audio after it still plays');
+});
+
+await test('a tune heard while the recording was muted has no play button', async () => {
+    const { vm, settle, store, audio } = await mountView();
+    await settle();
+    audio.__setManifests([{
+        sessionId: 'muted', bytes: 1, totalSeconds: 600, mutedRanges: [{ from: 200, to: 500 }],
+        segments: [{ index: 0, startSeconds: 0, durationSeconds: 600 }],
+    }]);
+    const tune = (tuneId, from, to) => ({ tuneId, settingId: `${tuneId}0`, title: `T${tuneId}`, startSeconds: from,
+        endSeconds: to, audioAnchorSeconds: from - 5, audioStartSeconds: from, audioEndSeconds: to });
+    store.__liveSessions.push({ id: 'muted', startedAt: 1000, tunes: [
+        tune(2, 100, 190), tune(3, 210, 300), tune(4, 450, 560), tune(5, 570, 590),
+    ] });
+    await vm.refreshPastSessions();
+    vm.selectSession('muted');
+    await vm.refreshAudioSessions();
+    assert.deepEqual(vm.activeDetections.map(d => vm.hasAudioFor(d)), [true, false, true, true]);
 });
 
 await test('contiguous segments are one range, not many', async () => {
