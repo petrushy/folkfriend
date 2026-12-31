@@ -1140,7 +1140,14 @@ small grey text. Muting still takes one tap, since it is for privacy, but:
 - The player says which part was muted, and the hatching covers the lower half of
   the timeline only, so the tunes heard meanwhile keep their colours.
 - **A tune without sound has no ▶**, and one partly muted plays from where the
-  sound is (`js/mutedAudio.mjs`, used by the list and the player).
+  sound is. `hasSound` in `js/mutedAudio.mjs` is the one rule for every ▶, on the
+  session page and in Favourites. A session only in Dropbox is not checked there.
+- **"Remove silent part…"** in the player deletes the stored pieces that were muted
+  throughout (`services/removeMuted.js`, `pruneSegments`). The recording's clock
+  does not move, since tune offsets, Dropbox and other devices count on it. Only
+  what the player SHOWS is closed up (`toShown` / `fromShown` in
+  `js/mutedAudio.mjs`): anything on screen or on the lock screen's player must go
+  through them, and everything else must not.
 
 ### Imported recordings are stored as MP3 (December 2026)
 

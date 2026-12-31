@@ -25,6 +25,7 @@ let player = sfc.split('<script>')[1].split('</script>')[0]
     .replace("from '@/js/mediaSession.mjs'", "from '/mediaSession.js'")
     .replace("from '@/js/playbackLevel.mjs'", "from '/playbackLevel.js'")
     .replace("from '@/js/mutedAudio.mjs'", "from '/mutedAudio.js'")
+    .replace("import { removeMuted } from '@/services/removeMuted.js';", 'const removeMuted = async () => {};')
     .replace("from '@/js/clipWindow.mjs'", "from '/clipWindow.js'")
     .replace("from '@/services/sessionExport.js'", "from '/sessionExport.js'")
     .replace("import ffConfig from '@/ffConfig.js';", "const ffConfig = { FRONTEND_VERSION: 'e2e' };")

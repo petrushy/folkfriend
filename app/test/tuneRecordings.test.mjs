@@ -3,6 +3,7 @@
 // Run with:  node app/test/tuneRecordings.test.mjs
 
 import assert from 'node:assert/strict';
+import { hasSoundIn } from '../src/js/mutedAudio.mjs';
 import { indexRecordingsByTune, sessionDetections } from '../src/js/tuneRecordings.mjs';
 
 let passed = 0;
@@ -39,6 +40,24 @@ test('a session this device cannot play offers nothing', () => {
         [{ id: 'gone', startedAt: 1, tunes: [tune('42', 30)] }, { id: 'here', startedAt: 2, tunes: [tune('42', 30)] }],
         id => id === 'here');
     assert.deepEqual(index.get('42').map(e => e.sessionId), ['here']);
+});
+
+test('a tune that was muted, or whose silence was removed, offers nothing', () => {
+    const piece = i => ({ index: i, startSeconds: i * 60, durationSeconds: 60 });
+    const span = (id, from, to) => tune(id, from, { audioAnchorSeconds: from, audioEndSeconds: to });
+    const session = { id: 's1', startedAt: 1, tunes: [
+        span('heard', 10, 50), span('muted', 130, 200), span('partly', 200, 290),
+        // Twice: the longer hearing is silent, so the shorter one is played.
+        span('twice', 130, 230), span('twice', 20, 55),
+    ] };
+    const mutedRanges = [{ from: 120, to: 240 }];
+    const muted = { segments: [0, 1, 2, 3, 4].map(piece), mutedRanges };
+    const removed = { segments: [0, 1, 4].map(piece), mutedRanges };
+    for (const manifest of [muted, removed]) {
+        const index = indexRecordingsByTune([session], () => true, (id, t) => hasSoundIn(manifest, t));
+        assert.deepEqual([...index.keys()].sort(), ['heard', 'partly', 'twice']);
+        assert.equal(index.get('twice')[0].detectionId, 'saved-4');
+    }
 });
 
 test('several sessions are listed newest first', () => {
