@@ -1131,6 +1131,17 @@ sessions, not on the clean clips.
 
 ## Recent changes
 
+### A muted recording cannot be missed (December 2026)
+
+2 h 23 min of a session's sound was lost to one tap on "Mute audio", shown only as
+small grey text. Muting still takes one tap, since it is for privacy, but:
+
+- It is a warning in the session bar, on every page, with *Record sound again*.
+- The player says which part was muted, and the hatching covers the lower half of
+  the timeline only, so the tunes heard meanwhile keep their colours.
+- **A tune without sound has no ▶**, and one partly muted plays from where the
+  sound is (`js/mutedAudio.mjs`, used by the list and the player).
+
 ### Imported recordings are stored as MP3 (December 2026)
 
 A piece from the middle of an M4A, WAV, FLAC or Ogg file cannot be decoded, so

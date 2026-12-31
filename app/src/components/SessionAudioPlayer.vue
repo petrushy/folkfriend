@@ -153,9 +153,9 @@
                     title="Not recorded — storage was full"
                 />
                 <!-- Drawn OVER the tune blocks: a muted stretch still has tunes
-                 detected in it (detection never stops), so the two overlap and
-                 the mute is the fact that has to win visually. Seeking into
-                 unexplained silence is indistinguishable from a bug. -->
+                 detected in it (detection never stops), so it covers the lower
+                 half only. Seeking into unexplained silence is
+                 indistinguishable from a bug, hence the note below too. -->
                 <div
                     v-for="(band, i) in mutedBands"
                     :key="`muted-${i}`"
@@ -195,6 +195,11 @@
             <v-alert v-if="manifest.stopped" type="warning" dense text class="mt-2 mb-0">
                 {{ manifest.stopped.message || 'Recording stopped before the end of the session.' }}
                 Audio covers the first {{ formatSecondsAsDuration(totalSeconds) }} of listening.
+            </v-alert>
+
+            <v-alert v-if="mutedSeconds >= 60" type="warning" dense text class="mt-2 mb-0">
+                Recording was muted {{ mutedLabel }}, so there is no sound there. Tunes were
+                still detected.
             </v-alert>
 
             <v-alert v-if="listening" type="info" dense text class="mt-2 mb-0">
@@ -399,6 +404,7 @@ import { formatSecondsAsDuration } from '@/js/sessionAnalysis.js';
 import {
     VOLUME_MIN, VOLUME_MAX, VOLUME_STEP, clampVolume, rmsOf, nextLevel, levelStageGain,
 } from '@/js/playbackLevel.mjs';
+import { firstSound } from '@/js/mutedAudio.mjs';
 import { sealedRecording, clipWindow, segmentAfter, clipCutoff, PREFETCH_RETRY_MS } from '@/js/clipWindow.mjs';
 import {
     playbackReadManifest as readManifest, buildClip, trackRanges, recordingParts, formatBytes, fileExtensionFor, playsWhole,
@@ -824,6 +830,14 @@ export default {
                 const to = range.to == null ? this.totalSeconds : range.to;
                 return total + Math.max(0, Math.min(to, this.totalSeconds) - range.from);
             }, 0);
+        },
+        mutedLabel() {
+            const ranges = ((this.manifest && this.manifest.mutedRanges) || [])
+                .map(({ from, to }) => ({ from, to: Math.min(to == null ? this.totalSeconds : to, this.totalSeconds) }))
+                .filter(({ from, to }) => to - from >= 1);
+            if (ranges.length > 3) return `${ranges.length} times, ${formatSecondsAsDuration(this.mutedSeconds)} in all`;
+            return ranges.map(({ from, to }) =>
+                `from ${formatSecondsAsDuration(from)} to ${formatSecondsAsDuration(to)}`).join(' and ');
         },
         // Read out by the slider, and what a screen reader announces after
         // each arrow press.
@@ -1306,6 +1320,12 @@ export default {
             return Math.max(0, detection.audioStartSeconds - FALLBACK_PREROLL_SECONDS);
         },
 
+        _soundFrom(detection, earliest = 0) {
+            return firstSound(Math.max(this._anchorFor(detection), earliest),
+                              Math.max(detection.audioStartSeconds, detection.audioEndSeconds || 0),
+                              this.manifest && this.manifest.mutedRanges);
+        },
+
         async playTune(detection) {
             if (typeof detection.audioStartSeconds !== 'number') return;
             // CLAMPED to the recorded stretch the tune is in.
@@ -1325,11 +1345,17 @@ export default {
                 this.error = 'That part of the session was not recorded.';
                 return;
             }
+            // Muted at first: from where the sound comes back.
+            const from = this._soundFrom(detection, range.from);
+            if (from === null) {
+                this.error = 'The recording was muted during this tune.';
+                return;
+            }
             // Looping, a ▶ on another row moves the loop to that tune. Set
             // before the seek, so playFrom() finds the target inside it rather
             // than guessing which of two overlapping spans was meant.
             if (this.loop) this.loop = this._loopFor(detection) || this.loop;
-            return this.playFrom(Math.max(this._anchorFor(detection), range.from));
+            return this.playFrom(from);
         },
 
         // Public: a favourite's ▶. Plays one tune of the current session with
@@ -2468,7 +2494,7 @@ export default {
         // Next / previous recognised tune. Previous restarts the current tune
         // when well into it, as in any music player.
         skipTune(direction) {
-            const spans = this.playableDetections.map(d => ({ detection: d, ...this.audioSpan(d) }));
+            const spans = this.playableDetections.filter(d => this._soundFrom(d) !== null).map(d => ({ detection: d, ...this.audioSpan(d) }));
             const target = adjacentTune(spans, this.currentSeconds, direction);
             if (!target) return;
             this._lastPositionAt = 0;
@@ -2941,24 +2967,11 @@ export default {
     background: rgba(90, 90, 90, 0.55);
 }
 
-/* Diagonal hatching rather than a flat block: it has to read as "nothing
-   here" over the coloured tune blocks underneath, at phone size. */
+/* Hatched, to read as "no sound", and over the lower half only, so the tunes
+   heard meanwhile can still be told apart. */
 .audioStripMuted {
     position: absolute;
-    top: 0;
-    bottom: 0;
-    background: repeating-linear-gradient(
-        45deg,
-        rgba(120, 120, 120, 0.95),
-        rgba(120, 120, 120, 0.95) 4px,
-        rgba(80, 80, 80, 0.95) 4px,
-        rgba(80, 80, 80, 0.95) 8px
-    );
-}
-
-.audioStripMuted {
-    position: absolute;
-    top: 0;
+    top: 50%;
     bottom: 0;
     background: repeating-linear-gradient(
         45deg,
