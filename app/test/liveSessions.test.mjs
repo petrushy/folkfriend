@@ -1077,6 +1077,44 @@ async function run() {
         results: [{ setting: { tune_id: 7, dataset: 'thesession' }, setting_id: 70, score: 0.9, display_name: 'Early tune' }],
     });
 
+    await test('one confident window updates both live lists, but Finish still filters a blip', async () => {
+        const { service, mic, backend, store } = await loadService();
+        // Drive one real cycle at a time without the initial five-second wait.
+        const cycle = service._runLoop.bind(service);
+        service._runLoop = async () => {};
+        service._sleepCancellable = async () => { service._generation++; };
+        await service.start(10, 5);
+        mic.__setPcm(441000);
+        play(service, 1, 0, 4);
+        service._liveMatches = service._windowMatches.map(m => ({ ...m }));
+        service._reclusterLive();
+
+        async function hear(id, rival, time) {
+            service.listenSeconds = service.elapsedSeconds = time;
+            backend.__respondWith({
+                contour: 'abcdefghijklmnopqrstuvwx',
+                results: [
+                    { setting: { tune_id: id }, setting_id: id * 10, score: 0.52, display_name: 'Winner' },
+                    { setting: { tune_id: 9 }, setting_id: 90, score: rival, display_name: 'Rival' },
+                ],
+            });
+            await cycle(service.options, true, service._generation);
+            assert.deepEqual(service.liveDetections.map(d => d.tuneId), service.detections.map(d => d.tuneId));
+        }
+
+        await hear(2, 0.45, 20);
+        assert.deepEqual(service.detections.map(d => d.tuneId), [1], 'ambiguous match waits');
+        await hear(2, 0.30, 22);
+        assert.deepEqual(service.detections.map(d => d.tuneId), [1, 2], 'clear match releases both');
+        service.rejectTune(2);
+        assert.deepEqual(service.liveDetections.map(d => d.tuneId), [1]);
+        assert.deepEqual(service.detections.map(d => d.tuneId), [1]);
+        await hear(3, 0.30, 24);
+        assert.deepEqual(service.detections.map(d => d.tuneId), [1, 3]);
+        await service.finish();
+        assert.deepEqual(store.__sessions[0].tunes.map(t => t.tuneId), [1]);
+    });
+
     await test('the first query runs before a whole window has been heard, and a fast device steps faster than configured', async () => {
         const { service, mic, backend } = await loadService();
         mic.__setPcm(4096);
