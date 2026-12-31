@@ -68,6 +68,16 @@ export const STRONG_SINGLE_DETECTION_SCORE = 0.7;
 // windows as well changed nothing. Re-measure on every new tagged session.
 export const CONFIRM_RELEASE_SCORE = 0.6;
 
+// The live view and ongoing session share this early release. Compare the raw
+// distinct-tune ranking, before rejection or bias can remove a close rival
+// or promote the runner-up. Contour units encode duration, not note count.
+export function canReleaseLiveTitle(results, acceptedId, contourLength) {
+    const [winner, rival] = results;
+    return contourLength >= 24 && winner?.setting?.tune_id === acceptedId &&
+        winner.score >= 0.50 && Number.isFinite(rival?.score) &&
+        winner.score - rival.score >= 0.12;
+}
+
 /**
  * Drops short-lived detections from the *past* part of the list.
  *
@@ -628,6 +638,13 @@ export function buildLiveDetections(windowMatches, options, { final = false, con
     // endSeconds is the last window's start plus a whole window.
     const span = tail.endSeconds - options.windowSeconds - tail.startSeconds;
     if (span >= confirmSpanSeconds || tail.bestScore >= CONFIRM_RELEASE_SCORE) return { detections: merged, heardTuneId };
+    // Keep an early title through weaker windows of this same run. Looking
+    // only at the contiguous tail avoids carrying confidence across a change.
+    for (let i = windowMatches.length - 1; i >= 0; i--) {
+        const match = windowMatches[i];
+        if (match.tuneId !== heardTuneId || match.startSeconds < tail.startSeconds) break;
+        if (match.releaseLiveTitle) return { detections: merged, heardTuneId };
+    }
     return { detections: merged.slice(0, -1), heardTuneId };
 }
 

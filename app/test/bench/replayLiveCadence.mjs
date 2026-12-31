@@ -19,7 +19,7 @@ const src = path.join(here, '..', '..', 'src', 'js');
 const { biasResultsTowardPrevious } = await import(path.join(src, 'biasResults.mjs'));
 const { isPartialWindow, partialWindowUsable, confirmSpanSeconds } = await import(path.join(src, 'liveCadence.mjs'));
 const SA = await loadSessionAnalysisModule();
-const { normaliseQueryResults, buildSessionDetections, buildLiveDetections, SESSION_ANALYSIS_DEFAULTS } = SA;
+const { normaliseQueryResults, canReleaseLiveTitle, buildSessionDetections, buildLiveDetections, SESSION_ANALYSIS_DEFAULTS } = SA;
 
 const SR = 44100;
 const WINDOW = 10;
@@ -52,7 +52,7 @@ function replay(session, { first, step }) {
                 const prev = BIAS_SCREEN ? (detections.length ? detections[detections.length - 1].tuneId : null) : heardTuneId;
                 const n = normaliseQueryResults(biasResultsTowardPrevious(results, prev, options.previousTuneBiasDelta), options);
                 if (n) {
-                    matches.push({ startSeconds: s, audioSeconds: null, ...n });
+                    matches.push({ startSeconds: s, audioSeconds: null, ...n, releaseLiveTitle: canReleaseLiveTitle(results, n.tuneId, w.contourLength) });
                     // Exactly as liveAnalysis._recluster: the step is known
                     // once the first analysis has been timed.
                     const confirm = IMPLEMENTED ? confirmSpanSeconds(options.stepSeconds, step) : 0;
