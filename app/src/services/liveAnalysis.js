@@ -4,7 +4,7 @@ import geoService from './geo.js';
 import store from './store.js';
 import sessionRecorder from './sessionRecorder.js';
 import {
-    normaliseQueryResults, buildLiveDetections, SESSION_ANALYSIS_DEFAULTS, windowMatchesFromTunes,
+    normaliseQueryResults, buildLiveDetections, canReleaseLiveTitle, SESSION_ANALYSIS_DEFAULTS, windowMatchesFromTunes,
 } from '@/js/sessionAnalysis.js';
 import { biasResultsTowardPrevious } from '@/js/biasResults.mjs';
 import { detectionFreshness } from '@/js/detectionFreshness.mjs';
@@ -1142,6 +1142,10 @@ class LiveAnalysisService {
                             displayName: normalized.displayName,
                             score: normalized.score,
                             alternatives: normalized.alternatives,
+                            // Decide once for both the live view and the ongoing session.
+                            releaseLiveTitle: canReleaseLiveTitle(
+                                response.results, normalized.tuneId, response.contour?.length,
+                            ),
                         };
 
                         // The live view's list hears everything.

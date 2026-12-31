@@ -146,7 +146,7 @@ function d(tuneId, startSeconds, endSeconds) {
 //
 // The one pipeline live listening and file analysis share.
 {
-    const { buildSessionDetections, buildLiveDetections, getAnalysisOptions, SESSION_ANALYSIS_DEFAULTS,
+    const { buildSessionDetections, buildLiveDetections, canReleaseLiveTitle, getAnalysisOptions, SESSION_ANALYSIS_DEFAULTS,
         STRONG_SINGLE_DETECTION_SCORE, CONFIRM_RELEASE_SCORE, closeRivalOf, CLOSE_RIVAL_GAP, CLOSE_RIVAL_SHARE } =
         await loadSessionAnalysisModule();
     const options = getAnalysisOptions(120); // 10s window, 5s step
@@ -267,6 +267,28 @@ function d(tuneId, startSeconds, endSeconds) {
     // though the screen still shows the old: the live loop biases toward the
     // heard tune, or the old tune is promoted again and the new one is never
     // released.
+    const ranked = (score, rival) => [
+        { setting: { tune_id: 2 }, score },
+        { setting: { tune_id: 3 }, score: rival },
+    ];
+    assert.equal(canReleaseLiveTitle(ranked(0.50, 0.38), 2, 24), true);
+    assert.equal(canReleaseLiveTitle(ranked(0.49, 0.20), 2, 30), false);
+    assert.equal(canReleaseLiveTitle(ranked(0.55, 0.44), 2, 30), false);
+    assert.equal(canReleaseLiveTitle(ranked(0.55, 0.30), 2, 23), false);
+    assert.equal(canReleaseLiveTitle(ranked(0.55, 0.30), 2, undefined), false);
+    assert.equal(canReleaseLiveTitle(ranked(0.55, 0.42), 3, 30), false,
+        'a promoted rival cannot borrow the raw winner’s lead');
+    assert.equal(canReleaseLiveTitle(ranked(0.55, 0.30).slice(0, 1), 2, 30), false,
+        'no runner-up means no measured lead');
+    const early = { ...m(2, 20, weakNew), releaseLiveTitle: true };
+    assert.deepEqual(run([early], 3), [1, 2]);
+    assert.deepEqual(run([early, m(2, 22, weakNew)], 3), [1, 2],
+        'a weaker follow-up does not retract the early title');
+    assert.deepEqual(run([early, m(3, 22, weakNew)], 3), [1],
+        'confidence does not transfer to the next tune');
+    assert.deepEqual(buildSessionDetections([...established, early], options, { final: true })
+        .map(x => x.tuneId), [1], 'early release cannot save a short blip');
+
     const held = buildLiveDetections([...established, m(2, 20, weakNew)], options, { confirmSpanSeconds: 3 });
     assert.deepEqual(held.detections.map(x => x.tuneId), [1]);
     assert.equal(held.heardTuneId, 2);
