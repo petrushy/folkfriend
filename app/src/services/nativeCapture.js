@@ -66,7 +66,8 @@ export class NativeCapture {
                 this._emit('level', data);
             }),
         ]);
-        return this.status();
+        // For the log on the phone: iOS can end the page without ending the app.
+        return this._adopt(await this.plugin.status({ pageLoaded: true }));
     }
 
     on(name, handler) { (this._handlers[name] = this._handlers[name] || []).push(handler); }
