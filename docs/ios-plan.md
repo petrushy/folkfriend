@@ -203,8 +203,13 @@ How to tell from the log why listening ended:
 | `iOS reports for … app ended: …` | iOS's own count of exits by reason, from MetricKit, with peak memory and bytes written. |
 
 The iOS reports arrive at a later launch, usually once a day, so open the app the
-day after a long session before reading the log. They cover the app's process,
-not WebKit's, which do the page's database writes.
+day after a long session before reading the log.
+
+⚠️ Do not rely on their numbers yet. The first one, for 2026-12-31, gave 2737 MB
+written and a peak memory of 24 MB, while the log shows about 110 MB in use. It is
+not known whether they include WebKit's processes, which do the page's database
+writes. The recorder and "Make smaller…" are not the cause: measured on a Mac, both
+write about as much as the audio takes.
 
 - The audio engine's Objective-C exceptions are caught (`FFCatching`). One is
   raised when the hardware changes format while it is opened, and it ended the app.
