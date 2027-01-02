@@ -99,6 +99,20 @@
                         </v-list-item-content>
                     </v-list-item>
                 </router-link>
+                <router-link to="/settings">
+                    <v-list-item @click="0">
+                        <v-list-item-action>
+                            <v-icon medium>
+                                {{ icons.cog }}
+                            </v-icon>
+                        </v-list-item-action>
+                        <v-list-item-content>
+                            <v-list-item-title class="navBarEntry">
+                                Settings
+                            </v-list-item-title>
+                        </v-list-item-content>
+                    </v-list-item>
+                </router-link>
                 <router-link to="/news" class="navNews">
                     <v-list-item @click="0">
                         <v-list-item-action>
@@ -110,20 +124,6 @@
                             <v-list-item-title class="navBarEntry">
                                 News
                                 <v-chip v-if="news.unseen.length" x-small color="primary" class="ml-2">New</v-chip>
-                            </v-list-item-title>
-                        </v-list-item-content>
-                    </v-list-item>
-                </router-link>
-                <router-link to="/settings">
-                    <v-list-item @click="0">
-                        <v-list-item-action>
-                            <v-icon medium>
-                                {{ icons.cog }}
-                            </v-icon>
-                        </v-list-item-action>
-                        <v-list-item-content>
-                            <v-list-item-title class="navBarEntry">
-                                Settings
                             </v-list-item-title>
                         </v-list-item-content>
                     </v-list-item>
