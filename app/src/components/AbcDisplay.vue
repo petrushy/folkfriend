@@ -96,7 +96,7 @@
                 </v-icon>
             </v-btn>
             <v-menu
-                v-if="hasChords"
+                v-if="hasChords || canClick"
                 :close-on-content-click="false"
                 offset-y
                 top
@@ -105,9 +105,9 @@
                     <v-btn
                         small
                         class="mx-1 px-2 abcControls"
-                        :color="muted ? 'primary' : ''"
-                        :title="muted ? `Muted: ${muted}` : 'Melody and chords'"
-                        aria-label="Melody and chords"
+                        :color="muted || clicking ? 'primary' : ''"
+                        title="What is played"
+                        aria-label="What is played"
                         v-bind="attrs"
                         v-on="on"
                     >
@@ -118,7 +118,7 @@
                 </template>
                 <v-card class="partsMenu px-4 py-3">
                     <v-switch
-                        v-for="part in ['melody', 'chords']"
+                        v-for="part in hasChords ? ['melody', 'chords'] : []"
                         :key="part"
                         :input-value="muted !== part"
                         :label="part === 'melody' ? 'Melody' : 'Chords'"
@@ -126,6 +126,15 @@
                         hide-details
                         class="mt-0 pt-0 my-2"
                         @change="toggleMuted(part)"
+                    />
+                    <v-switch
+                        v-if="canClick"
+                        :input-value="clicking"
+                        label="Metronome"
+                        dense
+                        hide-details
+                        class="mt-0 pt-0 my-2"
+                        @change="toggleClicking"
                     />
                 </v-card>
             </v-menu>
@@ -172,6 +181,8 @@ import store from '@/services/store.js';
 import ABCJS from 'abcjs';
 import eventBus from '@/eventBus';
 import { layoutOptionsFor } from '@/js/abcLayout.mjs';
+import { parseMeter } from '@/js/metronome.mjs';
+import { tuneClicks } from '@/js/tuneClicks.mjs';
 import { declarePlayback, prepareSynth, resumeContext, TuneLoop } from '@/js/tuneSynth.mjs';
 import micService from '@/services/mic.js';
 
@@ -262,6 +273,9 @@ export default {
             hasChords: false,
             // 'melody', 'chords' or null. Never both: that would be silence.
             muted: null,
+            // A metronome in the tune's own sound. Not the app's metronome.
+            clicking: false,
+            canClick: false,
             highlightedNoteEls: [],
             followBand: null,
 
@@ -453,10 +467,24 @@ export default {
                 ...layoutOptionsFor(this.abcText),
             })[0];
             this.hasChords = this._scoreHasChords();
+            this.canClick = !!parseMeter(this._clickMeter());
             // A redraw (transposing, the instrument) moves every line.
             if (this.followLine !== null && this.followLine !== undefined) {
                 this.$nextTick(() => this._placeFollowBand());
             }
+        },
+        _clickMeter() {
+            if (this.meter) return this.meter;
+            const { num, den } = this.abcVisual.getMeterFraction();
+            return `${num}/${den}`;
+        },
+        _clicks(millisecondsPerMeasure) {
+            if (!this.clicking) return [];
+            const timings = this._createPlaybackTimer(millisecondsPerMeasure).noteTimings || [];
+            const starts = timings.filter(t => t.measureStart).map(t => t.milliseconds / 1000);
+            const end = timings.length ? timings[timings.length - 1].milliseconds / 1000 : 0;
+            return tuneClicks(this._clickMeter(), starts, end,
+                              millisecondsPerMeasure / 1000 / this.abcVisual.getBarLength());
         },
         // abcjs plays the chords as one track more. Asked of abcjs, because
         // quoted text in a tune is as often a fingering or "Fine".
@@ -579,7 +607,13 @@ export default {
             // fires it with the NEXT upcoming event rather than the current
             // one, which causes the highlight to lead the audio by ~one note.
             // We drive the highlight ourselves from _syncPlaybackTimerToAudio.
-            return new ABCJS.TimingCallbacks(this.abcVisual, { qpm });
+            //
+            // ABCJS cuts qpm down to a whole number, and then its times run
+            // slower than the sound, more so the longer the tune. So: ask at a
+            // whole number, and scale.
+            const timer = new ABCJS.TimingCallbacks(this.abcVisual, { qpm: 60 });
+            for (const event of timer.noteTimings) event.milliseconds *= 60 / qpm;
+            return timer;
         },
         _findActiveNoteEvent(currentTimeMs) {
             const timings = this.playbackTimer && this.playbackTimer.noteTimings;
@@ -681,6 +715,7 @@ export default {
             const synth = await prepareSynth({
                 visualObj: this.abcVisual, audioContext, millisecondsPerMeasure,
                 options: { ...this._synthOptions(() => {}), fadeLength: 0 },
+                clicks: this._clicks(millisecondsPerMeasure),
             });
             const timer = this._createPlaybackTimer(millisecondsPerMeasure);
             let disposed = false;
@@ -792,6 +827,7 @@ export default {
                     visualObj: this.abcVisual,
                     audioContext,
                     millisecondsPerMeasure,
+                    clicks: this._clicks(millisecondsPerMeasure),
                     // onEnded must be nested under options.options — ABCJS reads it as
                     // params = options.options and then params.onEnded.
                     // soundFontUrl points to the locally bundled FluidR3_GM subset;
@@ -832,7 +868,11 @@ export default {
             this.muted = this.muted === part ? null : part;
             this._soundChanged();
         },
-        // The speed or the muting changed: what was prepared is out of date.
+        toggleClicking() {
+            this.clicking = !this.clicking;
+            this._soundChanged();
+        },
+        // The speed, the muting or the clicks changed: what was prepared is out of date.
         _soundChanged() {
             if (this.preparing) {
                 this.startPlaying();
@@ -854,6 +894,7 @@ export default {
                     visualObj: this.abcVisual,
                     audioContext: this.audioContext,
                     millisecondsPerMeasure: msPerMeasure,
+                    clicks: this._clicks(msPerMeasure),
                     options: this._synthOptions(() => this._handlePlaybackEnded()),
                 });
                 // Stopped, paused or changed again meanwhile. After a pause the

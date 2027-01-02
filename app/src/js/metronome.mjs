@@ -135,18 +135,21 @@ export function clickTimes(meter, bpm, bars, sampleRate = SAMPLE_RATE) {
 }
 
 // A short, woody tick: a fast onset to play to, gone within 40 ms.
-function renderClick(accent, sampleRate) {
-    const out = new Uint8Array(Math.round(0.04 * sampleRate));
+export function clickSound(accent, sampleRate) {
+    const out = new Float64Array(Math.round(0.04 * sampleRate));
     const frequency = accent ? 1600 : 1100;
     const peak = accent ? 0.75 : 0.45;
     for (let i = 0; i < out.length; i++) {
         const t = i / sampleRate;
         const onset = Math.min(1, t / 0.0005);
         const tail = Math.min(1, (out.length - 1 - i) / (0.005 * sampleRate));
-        const wave = peak * onset * tail * Math.exp(-t / 0.008) * Math.sin(2 * Math.PI * frequency * t);
-        out[i] = SILENCE + Math.round(wave * 127);
+        out[i] = peak * onset * tail * Math.exp(-t / 0.008) * Math.sin(2 * Math.PI * frequency * t);
     }
     return out;
+}
+
+function renderClick(accent, sampleRate) {
+    return Uint8Array.from(clickSound(accent, sampleRate), wave => SILENCE + Math.round(wave * 127));
 }
 
 // Whole bars, ready to be followed by more: at every tempo the last click, its

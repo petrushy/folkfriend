@@ -332,3 +332,15 @@ which would be silence. It belongs to the open score, like
 Loop, and a set plays each tune as its own switches say. A muted part keeps its
 length, so the switch happens in the middle of the tune (`_replaceSynth`, which
 the speed slider uses too). A change made during a pause is applied on the next ▶.
+
+**A metronome in the tune** (the same popup, off at first). Separate from the app's
+metronome, but with its meters and its click. `js/tuneClicks.mjs` places the clicks
+and mixes them into the tune's finished sound, so they cannot drift and a loop
+repeats them. They are counted from the score's bars (`measureStart` in abcjs's
+timings), because a pickup would put all of them off the beat. Short bars in a row
+count as one bar when they add up to one; otherwise they lead into the next full
+bar. A meter without a regular bar has no clicks, and no switch.
+
+**abcjs's `TimingCallbacks` takes only whole tempos** (`parseInt`), so at any other
+its times drift from the sound: the highlighted note lagged by the end of a tune.
+`_createPlaybackTimer` asks for 60 and scales the times.

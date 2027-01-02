@@ -9,6 +9,7 @@ import ABCJS from 'abcjs';
 // Not exported by abcjs. The same module instance its synth uses, as long as
 // both come from abcjs's source (its package.json "main" does).
 import soundsCache from 'abcjs/src/synth/sounds-cache.js';
+import { mixClicks } from './tuneClicks.mjs';
 
 const ATTEMPTS = 2;
 const RESUME_DEADLINE_MS = 3000;
@@ -58,6 +59,7 @@ function loadNotes({ visualObj, audioContext, options }) {
 }
 
 // Resolves to a synth that can be started, or throws a message for the user.
+// `options` are abcjs's, and `clicks`: the metronome's, from tuneClicks().
 export async function prepareSynth(options) {
     for (let attempt = 1; ; attempt++) {
         const synth = new ABCJS.synth.CreateSynth();
@@ -73,6 +75,7 @@ export async function prepareSynth(options) {
             throw new Error('Could not load the sounds for this tune. Tap play to try again.');
         }
         if (!synth.audioBuffers.length) throw new Error('This score has no playable notes.');
+        if (options.clicks && options.clicks.length) mixClicks(synth.audioBuffers[0], options.clicks);
         return synth;
     }
 }
