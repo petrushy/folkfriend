@@ -460,8 +460,14 @@ a change of speed does, and goes on from the same note when it is inside.
 - On a tune's page (`docked`) they are fixed to the bottom of the screen, so that a
   panel opening does not move the buttons under the finger. In a set, with several
   scores, they stick to the bottom while their score is there.
+- Docked, the element is **moved to the top of the app** (`_placeControls`). Petrus
+  saw no bar on a tune with many settings until a second was opened, while Chromium
+  and WebKitGTK showed it: fixed inside the expansion panels is not to be relied on.
+  Only the one open setting docks; a closed one keeps its (hidden) row.
 - They keep clear of the mini player through `--ff-mini-player` (App.vue).
 - Restart took over from Stop; while paused it does what Stop did.
+- With Speed or Sound open over a loop, Loop goes back to the loop's settings; the next
+  tap switches it off.
 - Bars can be tapped only while Loop is on, so a tap is never a surprise.
 
 **A recording of the tune** (`RecordingControls.vue`, `js/recordingLoop.mjs`) takes

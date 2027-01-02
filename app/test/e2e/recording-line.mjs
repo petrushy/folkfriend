@@ -252,6 +252,8 @@ try {
     await click('Speed'); await sleep(300); await shot('folkfriend-recording-row-speed.png');
     await click('Sound'); await sleep(300); await shot('folkfriend-recording-row-sound.png');
     await click('Loop');
+    assert.match(await rowText(), /Start here/, 'back to the loop, which goes on');
+    await click('Loop');
     assert.equal(await evaluate(`[...document.querySelectorAll('.playButtons button')].find(b => b.textContent.includes('Loop')).getAttribute('aria-pressed')`), 'false');
     await evaluate(`(() => { const r = document.querySelector('.recordingTrack input'); r.value = +r.max - 1.5; r.dispatchEvent(new Event('input')); })()`);
     await until(async () => !await sounding(), 'the end of the tune');

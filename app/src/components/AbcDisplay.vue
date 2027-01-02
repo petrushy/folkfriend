@@ -67,6 +67,7 @@
              Stays at the bottom of the screen while the score is on it, or always when docked. -->
         <div
             v-if="!hideControls"
+            ref="controls"
             class="playControls"
             :class="{ fullScreenControls: fullscreen, docked: docked && !fullscreen }"
             :style="docked && !fullscreen ? { left: `${$vuetify.application.left}px` } : null"
@@ -532,6 +533,7 @@ export default {
         passKey() {
             this._soundChanged();
         },
+        docked() { this._placeControls(); },
         otherSource() {
             this.stopPlaying();
             this._releasePlayScroll();
@@ -560,6 +562,7 @@ export default {
         };
         document.addEventListener('keydown', this._onKeyDown);
 
+        this._placeControls();
         this.drawScore();
         this.$emit('abcRendered');
 
@@ -574,6 +577,7 @@ export default {
         window.addEventListener('wheel', this._holdPlayScroll, { passive: true });
     },
     beforeDestroy() {
+        this._placeControls(false);
         this._clearFollowResize();
         clearTimeout(this._playHoldTimer);
         document.removeEventListener('keydown', this._onKeyDown);
@@ -590,6 +594,8 @@ export default {
     },
     methods: {
         toggleLoop() {
+            // Behind another panel it is asked for, not switched off.
+            if (this.looping && this.panel) { this.panel = null; return; }
             this.looping = !this.looping;
             this.panel = null;
             this.setMark(null);
@@ -1237,6 +1243,15 @@ export default {
         goFullScreen: function () {
             this.$emit('abcGoFullScreen');
             this.fullscreen = true;
+        },
+        // Docked, they are moved out of the list of settings to the top of the
+        // app: `position: fixed` inside it was not shown in every browser.
+        _placeControls(docked = this.docked) {
+            const controls = this.$refs.controls;
+            const app = docked && document.querySelector('[data-app]');
+            if (!controls || (app ? controls.parentNode === app : controls.parentNode === this.$el)) return;
+            if (app) app.appendChild(controls);
+            else this.$el.appendChild(controls);
         },
         toggleFullScreen() {
             if (this.fullscreen) this.exitFullScreen();

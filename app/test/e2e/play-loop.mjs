@@ -95,6 +95,7 @@ try {
         const settings = {}, aliases = {};
         for (let n = 1; n <= 150; n++) {
             aliases[n] = ['fixture tune ' + n];
+            if (n < 8) settings[2000 + n] = { tune_id: '4', meter: '6/8', mode: 'Dmajor', dance: 'jig', composer: '', origin: '', abc: '|:DFA dAF|DFA dAF:|', contour: 'qsqq' };
             settings[1000 + n] = { tune_id: String(n), meter: '6/8', mode: 'Dmajor', dance: 'jig', composer: '', origin: '',
                 abc: n === 3 ? '|ABA BAB|ABA BAB|' : n === 2 ? 'DFA dAF|'.repeat(16)
                     : 'F|:DFA dAF|DFA dAF|DFA dAF|DFA dAF:|\\nABA BAB|ABA BAB|ABA BAB|ABA BAB||\\ndBd BdB|dBd BdB|dBd BdB|dBd BdB|', contour: 'qsqqsvxxvxzCECzxvxzxvssqqsvv' };
@@ -239,6 +240,32 @@ try {
     }
     await shot('plain');
     console.log('✓ Without repeat signs the parts are a guess, or there are none');
+    await press('Loop'); await sleep(200);
+    await press('Speed'); await sleep(200);
+    assert.equal(await evaluate(`!!document.querySelector('.loopChoices')`), false);
+    await press('Loop'); await sleep(200);
+    assert.equal(await evaluate(`!!document.querySelector('.loopChoices') && ${button('Loop')}.getAttribute('aria-pressed')`), 'true');
+    await press('Loop'); await sleep(200);
+    assert.equal(await evaluate(`${button('Loop')}.getAttribute('aria-pressed')`), 'false');
+    console.log('✓ From Speed, Loop goes back to its settings, and switches off at the next tap');
+
+    // One of several settings open: the row is at the bottom of the screen and
+    // outside the list, which can hide what is fixed inside it.
+    await send('Page.navigate', { url: `${origin}/tune?tuneID=4&settingID=2005` });
+    await until(() => evaluate(`!!document.querySelector('.abcSheetMusic svg')`), 'one of several settings');
+    const rows = () => evaluate(`[...document.querySelectorAll('.playControls')].filter(e => e.offsetHeight).map(e => ({
+        inList: !!e.closest('.v-expansion-panels'), atBottom: Math.abs(e.getBoundingClientRect().bottom - innerHeight) < 1 }))`);
+    const head = n => evaluate(`document.querySelectorAll('.expansionPanel .v-expansion-panel-header')[${n}].click()`);
+    await sleep(500);
+    assert.deepEqual(await rows(), [{ inList: false, atBottom: true }]);
+    await head(7); await sleep(800);
+    assert.deepEqual((await rows()).map(r => r.inList), [true, true], 'two open: each its own, in place');
+    await head(7); await sleep(800);
+    assert.deepEqual(await rows(), [{ inList: false, atBottom: true }]);
+    await evaluate(`document.querySelector('#app').__vue__.$router.push('/settings').then(() => true)`);
+    await sleep(500);
+    assert.deepEqual(await rows(), [], 'it goes with the page');
+    console.log('✓ One of several settings: the row stays at the bottom, and leaves with the page');
     assert.deepEqual(errors, []);
 } finally {
     if (ws) ws.close();

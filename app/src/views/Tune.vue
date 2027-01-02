@@ -279,7 +279,7 @@
                                 :followReadout="followReadout"
                                 :soundAdjusted="scoreAdjusted(settingData)"
                                 :otherSource="!!recordingEntry"
-                                :docked="expandedIndex.length === 1"
+                                :docked="expandedIndex.length === 1 && expandedIndex[0] === i"
                                 @listen="toggleFollow(settingData)"
                                 :ref="`abcDisplay-${settingData.setting_id}`"
                                 @abcGoFullScreen="abcGoFullScreen" @abcExitFullScreen="abcExitFullScreen"

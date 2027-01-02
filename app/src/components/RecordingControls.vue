@@ -319,6 +319,8 @@ export default {
             if (this.here) this.player.playFrom(this.stretch.from + position, { autoplay: this.player.playing });
         },
         toggleLoop() {
+            // Behind another panel it is asked for, not switched off.
+            if (this.looping && this.panel) { this.panel = null; return; }
             this.panel = null;
             this.wantsLoop = !this.looping;
             if (!this.here) return;
