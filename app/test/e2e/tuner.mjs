@@ -170,6 +170,26 @@ try {
     assert.equal(await evaluate('window.__tone.context.state'), 'closed');
     console.log('✓ A string is played at its pure pitch, and then it listens again');
 
+    const choose = async (label, option) => {
+        const active = '.v-menu__content.menuable__content__active .v-list-item';
+        await evaluate(`[...document.querySelectorAll('.tuner .v-select')].find(s => s.textContent.includes(${JSON.stringify(label)})).querySelector('.v-input__slot').click()`);
+        await until(() => evaluate(`[...document.querySelectorAll('${active}')].some(i => i.textContent.trim() === ${JSON.stringify(option)})`), option);
+        await sleep(400);
+        await evaluate(`[...document.querySelectorAll('${active}')].find(i => i.textContent.trim() === ${JSON.stringify(option)}).click()`);
+        await sleep(400);
+    };
+    const choices = () => text('.tunerTemperament');
+    assert.match(await choices(), /Pure fifths/);
+    await shot('folkfriend-tuner-pure.png');
+    await choose('Instrument', 'Any instrument (all notes)');
+    assert.match(await choices(), /Equal temperament/, 'said for every instrument');
+    await shot('folkfriend-tuner-all.png');
+    await choose('Temperament', 'Just intonation');
+    assert.match(await choices(), /Key/);
+    assert.match(await text('[aria-label="Play F♯4"]'), /−16$/);
+    await shot('folkfriend-tuner-just.png');
+    console.log('✓ The temperament is always named, and can be chosen');
+
     assert.equal(await openMics() > 0, true);
     await click('a[href$="/"]');
     await until(async () => await openMics() === 0, 'the microphone to be closed');
