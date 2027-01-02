@@ -467,8 +467,8 @@ chords, or what it is called there. Looked up only when tapped.
 
 ### Introduction on the first launch (January 2027)
 
-`components/IntroDialog.vue`: six steps (find a tune, live view, favourites, tags,
-sessions, tune databases), shown once on a new device and again from Settings →
+`components/IntroDialog.vue`: eight steps (find a tune, live view, playback,
+favourites, tags, sessions, recordings, tune databases), shown once on a new device and again from Settings →
 Introduction. The texts are in `js/intro.mjs`.
 
 - **Only a device never used before gets it unasked.** `checkIntro`
@@ -484,6 +484,9 @@ Introduction. The texts are in `js/intro.mjs`.
   those moves.
 - A browser test with a fresh profile and no seeded data has the introduction on
   screen. Seed `userSettings`, or set `intro` to `seen`.
+
+- Recording one tune from the live view needs a running session
+  (`captureTune`), so that step starts from a session.
 
 Tests: `intro.test.mjs`, and `npm run test:intro` on the built app.
 

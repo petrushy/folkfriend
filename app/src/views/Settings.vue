@@ -37,7 +37,7 @@
             <h1 class="pb-3">
                 Introduction
             </h1>
-            <p>The main features in six short steps, as shown the first time the app is opened.</p>
+            <p>The main features in short steps, as shown the first time the app is opened.</p>
             <v-btn class="showIntro" @click="openIntro">Show the introduction</v-btn>
         </v-card>
 

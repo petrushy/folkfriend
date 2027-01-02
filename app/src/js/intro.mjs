@@ -12,6 +12,10 @@ export const INTRO_STEPS = Object.freeze([{
     title: 'Live view',
     text: 'Shows the score of the tune being played, and changes when the music moves on to another. Tap the clef at the top of any page.',
 }, {
+    id: 'playback',
+    title: 'Hear a tune',
+    text: 'Open a tune and press play under the score to hear it as MIDI. You can change the speed, transpose it, and turn down the melody to play along with the chords, if it has any.',
+}, {
     id: 'favourites',
     title: 'Favourites',
     text: 'Tap the star on a version of a tune to save it. Under Favourites in the menu you can filter your tunes by type and key.',
@@ -22,7 +26,11 @@ export const INTRO_STEPS = Object.freeze([{
 }, {
     id: 'sessions',
     title: 'Sessions',
-    text: 'Under Sessions in the menu, start a session and the app lists the tunes it recognises during the evening. You can plan the tunes beforehand, and record the sound.',
+    text: 'Under Sessions in the menu, start a session and the app lists the tunes it recognises during the evening. You can also plan the tunes beforehand.',
+}, {
+    id: 'recordings',
+    title: 'Recordings',
+    text: 'Turn on Record audio to keep the sound of a session. To keep only one tune, tap the record button in the live view during the session. Play it later from the tune or from Favourites.',
 }, {
     id: 'databases',
     title: 'Tune databases',

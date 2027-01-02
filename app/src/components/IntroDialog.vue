@@ -27,6 +27,21 @@
                             </svg>
                         </div>
 
+                        <div v-else-if="s.id === 'playback'" class="introSheet">
+                            <svg viewBox="0 0 240 40" class="introScore">
+                                <line v-for="n in 5" :key="n" x1="8" x2="232" :y1="6 + n * 5" :y2="6 + n * 5" class="introStave" />
+                                <g v-for="(note, i) in score[0].notes" :key="'n' + i" :class="{ introSounding: i === 4 }">
+                                    <ellipse :cx="22 + i * 18" :cy="6 + note" rx="3.4" ry="2.6" />
+                                    <line :x1="25 + i * 18" :x2="25 + i * 18" :y1="6 + note" :y2="note - 8" class="introStem" />
+                                </g>
+                            </svg>
+                            <div class="introBar">
+                                <span class="introRing"><v-icon color="primary">{{ icons.play }}</v-icon></span>
+                                <span class="introSpeed"><span /></span>
+                                <small>80%</small>
+                            </div>
+                        </div>
+
                         <div v-else-if="s.id === 'favourites'" class="introSheet">
                             <div v-for="(tune, i) in tunes" :key="tune.name" class="introRow">
                                 <span class="introTune">{{ tune.name }}<small>{{ tune.type }}</small></span>
@@ -52,6 +67,18 @@
                             <div v-for="(tune, i) in tunes" :key="tune.name" class="introRow">
                                 <span class="introTime">{{ ['20:04', '20:09', '20:15'][i] }}</span>
                                 <span class="introTune">{{ tune.name }}</span>
+                            </div>
+                        </div>
+
+                        <div v-else-if="s.id === 'recordings'" class="introSheet">
+                            <div class="introRow">
+                                <span class="introTune">{{ tunes[1].name }}<small>Live view</small></span>
+                                <span class="introRing"><v-icon color="red darken-2">{{ icons.record }}</v-icon></span>
+                            </div>
+                            <div class="introRow">
+                                <span class="introTune">{{ tunes[1].name }}<small>Favourites</small></span>
+                                <v-icon color="primary">{{ icons.play }}</v-icon>
+                                <v-icon color="amber darken-1">{{ icons.star }}</v-icon>
                             </div>
                         </div>
 
@@ -87,7 +114,7 @@
 <script>
 import {
     mdiCheckboxBlankOutline, mdiCheckboxMarked, mdiMenu, mdiMicrophone, mdiMusicClefTreble,
-    mdiStar, mdiStarOutline, mdiTagPlusOutline,
+    mdiPlay, mdiRecordCircleOutline, mdiStar, mdiStarOutline, mdiTagPlusOutline,
 } from '@mdi/js';
 import { INTRO_STEPS } from '@/js/intro.mjs';
 import { closeIntro, introState } from '@/services/intro.js';
@@ -114,6 +141,8 @@ export default {
             menu: mdiMenu,
             microphone: mdiMicrophone,
             clef: mdiMusicClefTreble,
+            play: mdiPlay,
+            record: mdiRecordCircleOutline,
             star: mdiStar,
             starOutline: mdiStarOutline,
             tagPlus: mdiTagPlusOutline,
@@ -226,6 +255,42 @@ export default {
 
 .introStave {
     opacity: 0.5;
+}
+
+.introSounding {
+    fill: var(--v-secondary-base);
+    stroke: var(--v-secondary-base);
+}
+
+.introSounding .introStem {
+    stroke: inherit;
+}
+
+/* A speed slider, set below full speed. */
+.introSpeed {
+    flex: 1;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--ff-border);
+}
+
+.introSpeed span {
+    display: block;
+    position: relative;
+    width: 40%;
+    height: 100%;
+    background: var(--v-primary-base);
+}
+
+.introSpeed span::after {
+    content: '';
+    position: absolute;
+    right: -6px;
+    top: -5px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: inherit;
 }
 
 .introPlayed {
