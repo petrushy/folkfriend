@@ -285,8 +285,9 @@ and the speed the score plays at.
 - The lock-screen card is left to a session recording that is playing. The
   recording player sets its title and buttons again on every play, since the
   metronome may have taken them.
-- The app crashes in the iOS 26.3 simulator while the WASM detector loads, with
-  or without the metronome; 18.5 works.
+- Do not test in the iOS 26.3 simulator (seen on macOS 27.3): its web process
+  crashes at random, even on a plain page with none of our code. 18.5 and 27.3
+  are fine.
 - The settings are this device's own (`localStorage` `'metronome'`).
 
 Tests: `metronome.test.mjs`, and `npm run test:metronome` on the built app,
