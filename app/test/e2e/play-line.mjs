@@ -1,5 +1,6 @@
 // A tune's page in the built app, playing its score: the line being played is
-// marked when the live view's line marking is on, beside the marked note.
+// marked beside the note while Follow is on, and Follow goes over from
+// listening to the user to the app's playing, with the microphone closed.
 // Run after building the app: npm run test:play-line
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -111,8 +112,8 @@ try {
         });
     })()`);
     await send('Page.navigate', { url: `${origin}/tune?tuneID=1&settingID=1001` });
-    const marker = '[aria-label="Mark the line being played"]';
-    await until(() => evaluate(`!!document.querySelector('${marker}') && !!document.querySelector('.abcSheetMusic svg')`), 'the score');
+    const follow = `[...document.querySelectorAll('.abcControls')].find(b => b.textContent.trim() === 'Follow')`;
+    await until(() => evaluate(`!!${follow} && !!document.querySelector('.abcSheetMusic svg')`), 'the score');
     await evaluate(`(() => {
         window.score = (function find(vm) { if (vm.$options.name === 'AbcDisplay') return vm;
             for (const c of vm.$children) { const hit = find(c); if (hit) return hit; } })(document.querySelector('#app').__vue__.$root);
@@ -122,9 +123,17 @@ try {
     })()`);
     const band = () => evaluate(`!!document.querySelector('.followBand')`);
     const note = () => evaluate(`!!document.querySelector('.abcjs-current-note')`);
-    const press = () => evaluate(`document.querySelector('${marker}').click()`);
+    const press = () => evaluate(`${follow}.click()`);
     const shot = async name => writeFileSync(path.join(tmpdir(), `folkfriend-play-line-${name}.png`),
         Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+
+    await evaluate(`(() => {
+        window.tracks = [];
+        const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (...a) => { const s = await real(...a); window.tracks.push(...s.getTracks()); return s; };
+    })()`);
+    const micOpen = () => evaluate(`window.tracks.some(t => t.readyState === 'live')`);
+    const lit = () => evaluate(`${follow}.getAttribute('aria-pressed') === 'true'`);
 
     await evaluate('score.playButton()');
     await until(note, 'the note to be marked');
@@ -173,10 +182,34 @@ try {
     console.log('✓ A scroll by hand or a pause holds the page, and playing on returns to the line');
 
     await press();
+    assert.equal(await micOpen(), false, 'Follow never listened while the app played');
     await until(async () => !(await band()), 'the line to be unmarked');
     assert.equal(await note(), true);
     await evaluate('score.stopPlaying()');
     console.log('✓ Turned off: only the note is marked');
+
+    // From the user to the app.
+    await press();
+    await until(micOpen, 'the microphone to open');
+    await until(async () => await lit() && await evaluate(`!!document.querySelector('.followReadout')`), 'listening to the user');
+    await evaluate('score.playButton()');
+    await until(async () => await note() && await band(), 'the app to be followed');
+    assert.deepEqual([await micOpen(), await lit(), await evaluate(`!!document.querySelector('.followReadout')`)], [false, true, false]);
+    await shot('handover');
+    await evaluate('score.stopPlaying()');
+    await sleep(1000);
+    assert.deepEqual([await micOpen(), await lit()], [false, false]);
+    console.log('✓ Play takes Follow over and closes the microphone; stopping does not open it again');
+
+    // Play pressed before the microphone has finished opening.
+    await evaluate(`${follow}.click(); score.playButton()`);
+    await until(async () => await note() && await band(), 'playing');
+    await sleep(1500);
+    assert.deepEqual([await micOpen(), await lit()], [false, true]);
+    await evaluate('score.stopPlaying()');
+    await sleep(300);
+    assert.equal(await lit(), false);
+    console.log('✓ The same when play comes while the microphone is opening');
     assert.deepEqual(errors, []);
 } finally {
     if (ws) ws.close();

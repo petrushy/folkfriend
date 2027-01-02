@@ -73,9 +73,15 @@ possible only from a recording or the microphone, which looked like two features
 
 - The line comes from the note event already being highlighted (`playLine`), so it
   needs no follower and is exact. `followLine` (practice follow, a set) wins over it.
-- The button is under the score, with a highlighter icon: on a tune's page the
-  crosshairs already mean "listen to me". `markLineChanged` tells every score on
-  the page, since `userSettings` is not reactive.
+- **One Follow button under a score, whoever plays** (Petrus: nobody uses both at
+  once). While the app plays or is paused it turns the marking on or off; otherwise
+  it listens to the user (practice follow, `listen` event to `Tune.vue`). Where a
+  page cannot listen, it is only the setting. `markLineChanged` tells every score,
+  since `userSettings` is not reactive.
+- **▶ takes Follow over from the microphone**, which is closed first, or the app
+  would hear itself and iOS could not get its `playback` audio session. The context
+  is still built and resumed inside the tap. The end of playback never opens the
+  microphone again. `PracticeFollow.stop()` waits for one that is still opening.
 - The page scrolls to the line only while playing, not when paused and not for 8 s
   after a touch or wheel (`scrollsToLine`).
 - **A set played whole always marks its line**, as before, whatever the setting.

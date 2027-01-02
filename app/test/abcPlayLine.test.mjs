@@ -39,6 +39,7 @@ for (const [from, to] of [
     ["from 'abcjs'", "from './empty.mjs'"],
     ["from '@/eventBus'", "from './bus.mjs'"],
     ["from '@/services/mic.js'", "from './empty.mjs'"],
+    ["from '@/services/practiceFollow.js'", "from './empty.mjs'"],
 ]) {
     assert.ok(source.includes(from), `expected ${from} in the SFC`);
     source = source.replace(from, to);
@@ -55,10 +56,10 @@ globalThis.window = { requestAnimationFrame: () => 1, cancelAnimationFrame() {} 
 
 function playing({ on = true, followLine = null } = {}) {
     store.userSettings = { liveAutoCenter: on };
-    const vm = { followLine, followAutoScroll: true, $refs: {} };
+    const vm = { followLine, followAutoScroll: true, canListen: true, listening: false, $refs: {}, listens: 0, $emit(name) { if (name === 'listen') vm.listens++; } };
     for (const [name, fn] of Object.entries(component.methods)) vm[name] = fn.bind(vm);
     Object.assign(vm, component.data.call(vm));
-    for (const name of ['markedLine', 'scrollsToLine']) {
+    for (const name of ['markedLine', 'scrollsToLine', 'appPlaying', 'followOn']) {
         Object.defineProperty(vm, name, { get: component.computed[name].bind(vm) });
     }
     Object.assign(vm, { paused: false, midiBuffer: {}, audioContext: {}, seconds: 0 });
@@ -89,9 +90,25 @@ await test('the button saves the live view\'s setting, and every score follows i
     const vm = playing({ on: false });
     const other = playing({ on: false });
     other.at(2.5);
-    vm.toggleMarkLine();
+    vm.toggleFollow();
+    assert.equal(vm.listens, 0, 'the microphone is not for the app\'s own playing');
     assert.equal(store.saved.liveAutoCenter, true);
     assert.equal(other.markedLine, 2);
+});
+
+await test('Follow listens to the user only while the app is not playing', () => {
+    const vm = playing();
+    vm.at(1.1);
+    vm.paused = true;
+    assert.equal(vm.followOn, true, 'paused is still the app\'s turn');
+    vm._stopPlaybackTimer();
+    assert.equal(vm.followOn, false, 'nobody is being followed');
+    vm.toggleFollow();
+    assert.equal(vm.listens, 1);
+    assert.equal(store.userSettings.liveAutoCenter, true, 'the setting is left alone');
+    vm.canListen = false;
+    vm.toggleFollow();
+    assert.deepEqual([vm.listens, store.userSettings.liveAutoCenter], [1, false]);
 });
 
 await test('a line the page asks for comes first, whatever the setting', () => {
