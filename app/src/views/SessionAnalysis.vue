@@ -702,19 +702,18 @@
                                              beside the checkbox, not under it. -->
                                     <div class="runHeader__text">
                                         <!-- A run already saved as a set is shown
-                                             with that set's name(s), not a number. -->
+                                             with that set's name(s) alone. -->
                                         <template v-if="run.savedAs.length">
-                                            <span class="runHeader__title">Set · {{ run.rows.length }} tunes</span>
-                                            <v-chip
+                                            <router-link
                                                 v-for="set in run.savedAs"
                                                 :key="set.id"
-                                                small
-                                                outlined
-                                                :title="'Saved as the set ' + set.name"
+                                                class="runHeader__name"
+                                                :title="'Open the set ' + set.name"
                                                 :to="{ name: 'sets', query: { setID: set.id } }"
-                                            >
-                                                {{ set.name }}
-                                            </v-chip>
+                                            >{{ set.name }}<v-icon
+                                                small
+                                                class="ml-1"
+                                            >{{ icons.openInNew }}</v-icon></router-link>
                                         </template>
                                         <span v-else class="runHeader__title">Set {{ run.number }} · {{ run.rows.length }} tunes</span>
                                         <!-- Hidden once saved: saving again would
@@ -734,17 +733,29 @@
                                         </v-btn>
                                         <template v-if="run.includes.length">
                                             <span class="caption text--secondary">Includes:</span>
-                                            <v-chip
+                                            <router-link
                                                 v-for="set in run.includes"
                                                 :key="set.id"
-                                                x-small
-                                                outlined
+                                                class="caption runHeader__included"
                                                 :to="{ name: 'sets', query: { setID: set.id } }"
-                                            >
-                                                {{ set.name }}
-                                            </v-chip>
+                                            >{{ set.name }}<v-icon
+                                                small
+                                                class="ml-1"
+                                            >{{ icons.openInNew }}</v-icon></router-link>
                                         </template>
                                     </div>
+                                    <v-btn
+                                        v-if="run.rows.some(hasAudioFor)"
+                                        icon
+                                        small
+                                        class="ml-auto"
+                                        :aria-label="isPlayingRun(run) ? 'Pause the set' : 'Listen to this set in the recording'"
+                                        :title="isPlayingRun(run) ? 'Pause the set' : 'Listen to this set in the recording'"
+                                        :color="isCurrentRun(run) ? 'primary' : undefined"
+                                        @click="playRun(run)"
+                                    >
+                                        <v-icon>{{ isPlayingRun(run) ? icons.pause : icons.play }}</v-icon>
+                                    </v-btn>
                                 </div>
                             </td>
                         </tr>
@@ -2431,6 +2442,19 @@ export default {
             else player.playTune(detection);
         },
 
+        // The ▶ on a set's heading, by the same rule: once the set is playing, or
+        // paused, it is that set's transport.
+        isCurrentRun(run) {
+            return !!this.playback.set && run.rows.some(this.isCurrentDetection);
+        },
+        isPlayingRun(run) { return this.playback.playing && this.isCurrentRun(run); },
+        playRun(run) {
+            const player = sessionPlayer();
+            if (!player) return;
+            if (this.isCurrentRun(run)) player.togglePlay();
+            else player.playSet(run.rows.map(row => row.id), { setID: run.savedAs.length ? run.savedAs[0].id : '' });
+        },
+
         // Hands the shared player what this page shows, and puts it on screen.
         //
         // The session is only ever SET here, never cleared on the way out: a
@@ -2840,13 +2864,26 @@ export default {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    flex: 1;
     gap: 4px 8px;
     min-width: 0;
 }
 
+/* A name each on its own line: names have dots and commas in them. */
+.runHeader__name {
+    flex: 1 0 100%;
+    padding: 4px 0;
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.runHeader__name, .runHeader__included { color: var(--ff-text) !important; }
+.runHeader__name { text-decoration: none; }
+
 .runHeader__title {
     font-size: 0.875rem;
-    font-weight: 600;
     white-space: nowrap;
 }
 

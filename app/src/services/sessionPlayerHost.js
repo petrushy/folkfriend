@@ -22,8 +22,8 @@ export const playerHost = Vue.observable({
     sessionName: '',
     detections: [],
     listening: false,
-    // What the player reports: { playing, detectionId, label, inTune, ended }.
-    playback: { playing: false, detectionId: null, label: '', inTune: false, ended: false, loading: false },
+    // What the player reports: { playing, detectionId, label, inTune, ended, loading, set }.
+    playback: { playing: false, detectionId: null, label: '', inTune: false, ended: false, loading: false, set: null },
     // The user has played this session's recording and not closed the player.
     // It is what makes the live view open on the recording while it is paused;
     // a player that is merely on screen does not. Set by App.vue.
@@ -74,7 +74,16 @@ export function parkPlayer() {
 // `onError` hears about a failure that surfaces after this resolves — a clip
 // that will not load, a Dropbox download that fails — since the player that
 // would say so is parked out of sight. It stops listening once sound starts.
-export async function playSessionTuneLooped({ sessionId, sessionName, detections, detectionId }, { onError } = {}) {
+export function playSessionTuneLooped({ detectionId, ...recording }, options) {
+    return playRecording(recording, player => player.playTuneLooped(detectionId), options);
+}
+
+// The same for a whole set. `how` is the player's playSet() options.
+export function playSessionSet({ detectionIds, how, ...recording }, options) {
+    return playRecording(recording, player => player.playSet(detectionIds, how), options);
+}
+
+async function playRecording({ sessionId, sessionName, detections }, play, { onError } = {}) {
     const player = instance;
     if (!player) return { ok: false, error: 'The player is not ready yet.' };
     // While the tap is still a user gesture: resumes a graph iOS suspended.
@@ -85,7 +94,7 @@ export async function playSessionTuneLooped({ sessionId, sessionName, detections
     playerHost.listening = false;
     // Lets App.vue pass the new props down, and the player start reloading.
     await Vue.nextTick();
-    const ok = await player.playTuneLooped(detectionId);
+    const ok = await play(player);
     if (!ok) return { ok: false, error: player.error || 'Could not play that recording.' };
     if (onError && !player.playing) {
         const stop = [];

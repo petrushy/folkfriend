@@ -111,6 +111,9 @@ the tune. Remove is an × icon now, to make room. Pure rules in
   a card on a phone, a side bar with gaps around it on a wide screen. Before,
   nothing told whether a heading belonged to the tunes above or below it, or
   that a lone tune after a set was outside it.
+- **The heading's ▶ plays the set in the recording** (`playSet`, see `docs/sets.md`)
+  and stops after its last tune. A set with a saved name shows only that name; one
+  without shows "Set 2 · 3 tunes" (Petrus, January 2027).
 - **The tune type on a row is looked up, not stored** (`loadTuneTypes`, worker
   `dancesFromTuneIDs`): from the index, else from a starred setting. Without either
   the row shows only its length.

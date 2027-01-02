@@ -1008,17 +1008,26 @@ export default {
             this.playLine = null;
             this._releasePlayScroll();
         },
+        // The tempo this tune has on its own, in quarter notes a minute.
+        ownPulse() {
+            const stated = this.abcVisual && /^Q:/m.test(this.abc);
+            return {
+                usual: this.defaultQpm,
+                stated: stated ? this.abcVisual.getBarLength() * 4 / this.abcVisual.millisecondsPerMeasure() * 60000 : null,
+            };
+        },
         // A playlist owns capture/playback coordination and one AudioContext.
         // This handle does not use the individual score's loop or tempo state.
-        async prepareSetPlayback(audioContext, tempoPercent) {
+        // `pulse` is in quarter notes a minute: one tempo for the set, js/setTempo.mjs.
+        async prepareSetPlayback(audioContext, { pulse, tempoPercent }, volumes = this.volumes) {
             if (!this.abcVisual) throw new Error('The score is not ready to play.');
-            const millisecondsPerMeasure = this._msPerMeasure() * this.tempoPercent / tempoPercent;
+            const millisecondsPerMeasure = this.abcVisual.getBarLength() * 4 / (pulse * tempoPercent / 100) * 60000;
             declarePlayback(micService.inUse);
             const synth = await prepareSynth({
                 visualObj: this.abcVisual, audioContext, millisecondsPerMeasure,
                 options: { ...this._synthOptions(() => {}), fadeLength: 0 },
                 clicks: this._clicks(millisecondsPerMeasure),
-                volumes: this.volumes,
+                volumes: { ...volumes },
                 hasChords: this.hasChords,
             });
             const timer = this._createPlaybackTimer(millisecondsPerMeasure);
@@ -1028,7 +1037,17 @@ export default {
             const silenceEnd = () => { synth.onEnded = () => {}; (synth.directSource || []).forEach(source => { source.onended = null; }); };
             const bindEnd = onEnded => { synth.onEnded = () => { synth.finished(); onEnded(); }; };
             return {
-                start: onEnded => { if (disposed) return; bindEnd(onEnded); lastEvent = null; synth.start(); },
+                // `place` is how far into the tune, 0 to 1.
+                start: (onEnded, place = 0) => {
+                    if (disposed) return;
+                    bindEnd(onEnded); lastEvent = null;
+                    if (place > 0) synth.seek(Math.min(place, 0.999) * synth.duration, 'seconds');
+                    synth.start();
+                },
+                place: () => {
+                    const seconds = synth.isRunning ? audioContext.currentTime - synth.startTimeSec : synth.pausedTimeSec || 0;
+                    return Math.min(1, Math.max(0, seconds / synth.duration));
+                },
                 pause: () => { silenceEnd(); synth.pause(); },
                 resume: onEnded => { bindEnd(onEnded); synth.resume(); },
                 progress: () => {

@@ -276,7 +276,7 @@ export default {
     },
     watch: {
         'player.currentSeconds'(at, before) {
-            if (this.here && this.player.playing && !this.player.loop && reachedEnd(before, at, this.stretch.to)) this.player.pause();
+            if (this.here && this.player.playing && !this.player.loop && !this.player.set && reachedEnd(before, at, this.stretch.to)) this.player.pause();
         },
         here: { immediate: true, handler(here) { this._claimPlayer(here); } },
         // One from another page has no stretch to seek in yet.
