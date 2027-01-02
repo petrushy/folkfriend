@@ -330,6 +330,9 @@ class MicService {
     // every change.
     get silentInput() { return this._silentInput; }
 
+    // Listening or recording, in the page or in the iPhone app's engine.
+    get inUse() { return !!this._mode; }
+
     _setSilentInput(value) {
         if (!value) this._silentSamples = 0;
         if (value === this._silentInput) return;

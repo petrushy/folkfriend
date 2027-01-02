@@ -319,3 +319,16 @@ metronome played. Those two use an `<audio>` element; tunes use Web Audio.
 - A failure was only logged, and the button still said ⏸. It is now shown under
   the score, and the button goes back to ▶. A tap while a tune is being
   prepared cancels it.
+
+**Looping** (`TuneLoop` in `js/tuneSynth.mjs`): the repeat used to start when the
+sound had ended, so after the last note's 0.2 s fade and after preparing the whole
+tune again. Now the same buffer is queued on the audio clock for the moment the
+last bar ends, always one time ahead. Do not go back to starting it from `onEnded`.
+
+**Muting the chords or the melody** (the speaker button under a score opens a
+popup with a switch for each; it is coloured while one is muted). Shown only when
+abcjs has a chord track for the tune: about 6,000 of 63,000 settings. Never both,
+which would be silence. It belongs to the open score, like
+Loop, and a set plays each tune as its own switches say. A muted part keeps its
+length, so the switch happens in the middle of the tune (`_replaceSynth`, which
+the speed slider uses too). A change made during a pause is applied on the next ▶.

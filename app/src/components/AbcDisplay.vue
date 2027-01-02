@@ -95,6 +95,40 @@
                     {{ fullscreen ? icons.fullscreenExit : icons.fullscreen }}
                 </v-icon>
             </v-btn>
+            <v-menu
+                v-if="hasChords"
+                :close-on-content-click="false"
+                offset-y
+                top
+            >
+                <template #activator="{ on, attrs }">
+                    <v-btn
+                        small
+                        class="mx-1 px-2 abcControls"
+                        :color="muted ? 'primary' : ''"
+                        :title="muted ? `Muted: ${muted}` : 'Melody and chords'"
+                        aria-label="Melody and chords"
+                        v-bind="attrs"
+                        v-on="on"
+                    >
+                        <v-icon small>
+                            {{ muted ? icons.soundOff : icons.soundOn }}
+                        </v-icon>
+                    </v-btn>
+                </template>
+                <v-card class="partsMenu px-4 py-3">
+                    <v-switch
+                        v-for="part in ['melody', 'chords']"
+                        :key="part"
+                        :input-value="muted !== part"
+                        :label="part === 'melody' ? 'Melody' : 'Chords'"
+                        dense
+                        hide-details
+                        class="mt-0 pt-0 my-2"
+                        @change="toggleMuted(part)"
+                    />
+                </v-card>
+            </v-menu>
             <slot name="controls" />
             <div class="ml-auto d-flex align-center tempoControl">
                 <v-btn
@@ -120,15 +154,26 @@
                 <span class="ml-1 tempoLabel">{{ tempoPercent }}%</span>
             </div>
         </div>
+        <v-alert
+            v-if="playError && !hideControls"
+            dense
+            text
+            type="error"
+            class="mx-2 my-2"
+        >
+            {{ playError }}
+        </v-alert>
     </v-card>
 </template>
 
 <script>
-import { mdiArrowExpand, mdiArrowCollapse, mdiPause, mdiPlay, mdiStop, mdiMetronome, mdiRepeat } from '@mdi/js';
+import { mdiArrowExpand, mdiArrowCollapse, mdiPause, mdiPlay, mdiStop, mdiMetronome, mdiRepeat, mdiVolumeHigh, mdiVolumeOff } from '@mdi/js';
 import store from '@/services/store.js';
 import ABCJS from 'abcjs';
 import eventBus from '@/eventBus';
 import { layoutOptionsFor } from '@/js/abcLayout.mjs';
+import { declarePlayback, prepareSynth, resumeContext, TuneLoop } from '@/js/tuneSynth.mjs';
+import micService from '@/services/mic.js';
 
 // How far ahead of the audio (in ms) the score highlight is shown. A small
 // lead makes the highlight feel like it anticipates the note rather than
@@ -207,9 +252,16 @@ export default {
             playbackSyncFrame: null,
             audioContext: null,
             paused: true,
+            // Between the tap on play and the first sound.
+            preparing: false,
+            playError: '',
             fullscreen: false,
             tempoPercent: 100,
             looping: false,
+            // Most tunes have no chord symbols, and then there is nothing to mute.
+            hasChords: false,
+            // 'melody', 'chords' or null. Never both: that would be silence.
+            muted: null,
             highlightedNoteEls: [],
             followBand: null,
 
@@ -221,6 +273,8 @@ export default {
                 play: mdiPlay,
                 stop: mdiStop,
                 repeat: mdiRepeat,
+                soundOn: mdiVolumeHigh,
+                soundOff: mdiVolumeOff,
             },
         };
     },
@@ -274,6 +328,11 @@ export default {
                 this._placeFollowBand();
                 this._revealFollowBand();
             });
+        },
+        looping(on) {
+            if (!this.midiBuffer || this.paused) return;
+            if (on) this._tuneLoop.queue();
+            else this._tuneLoop.cancel();
         },
         instrumentShift() {
             // Notation only; playback is unchanged so keep it going.
@@ -393,9 +452,20 @@ export default {
                 // source's own line breaks otherwise. See abcLayout.mjs.
                 ...layoutOptionsFor(this.abcText),
             })[0];
+            this.hasChords = this._scoreHasChords();
             // A redraw (transposing, the instrument) moves every line.
             if (this.followLine !== null && this.followLine !== undefined) {
                 this.$nextTick(() => this._placeFollowBand());
+            }
+        },
+        // abcjs plays the chords as one track more. Asked of abcjs, because
+        // quoted text in a tune is as often a fingering or "Fine".
+        _scoreHasChords() {
+            try {
+                const tracks = options => this.abcVisual.setUpAudio(options).tracks.length;
+                return tracks({}) > tracks({ chordsOff: true });
+            } catch (e) {
+                return false;
             }
         },
         // The score's played-out timeline, for the live view's auto-centre
@@ -452,6 +522,8 @@ export default {
                 // Net sounding pitch = written pitch + midiTranspose, so
                 // passing the same value as visualTranspose plays what is shown.
                 midiTranspose: this.transpose || 0,
+                chordsOff: this.muted === 'chords',
+                voicesOff: this.muted === 'melody',
             };
         },
         // PIN THE PULSE TO THE QUARTER NOTE.
@@ -534,7 +606,7 @@ export default {
             const latency = this.audioContext.outputLatency
                 || this.audioContext.baseLatency
                 || 0;
-            return Math.max(0, this.audioContext.currentTime - this.midiBuffer.startTimeSec - latency);
+            return this._tuneLoop.elapsed(latency);
         },
         _syncPlaybackTimerToAudio() {
             if (!this.playbackTimer || !this.midiBuffer || this.paused || !this.audioContext) {
@@ -605,14 +677,11 @@ export default {
         async prepareSetPlayback(audioContext, tempoPercent) {
             if (!this.abcVisual) throw new Error('The score is not ready to play.');
             const millisecondsPerMeasure = this._msPerMeasure() * this.tempoPercent / tempoPercent;
-            const synth = new ABCJS.synth.CreateSynth();
-            const initialized = await synth.init({
+            declarePlayback(micService.inUse);
+            const synth = await prepareSynth({
                 visualObj: this.abcVisual, audioContext, millisecondsPerMeasure,
                 options: { ...this._synthOptions(() => {}), fadeLength: 0 },
             });
-            if (initialized?.error?.length) throw new Error('Could not load the sounds for this tune.');
-            await synth.prime();
-            if (!synth.audioBuffers?.length) throw new Error('This score has no playable notes.');
             const timer = this._createPlaybackTimer(millisecondsPerMeasure);
             let disposed = false;
             let lastEvent = null;
@@ -643,7 +712,22 @@ export default {
                 },
             };
         },
+        // Starts or resumes `synth`, and queues its repeat.
+        _startSynth(synth) {
+            if (this.midiBuffer !== synth || !this._tuneLoop) {
+                this.midiBuffer = synth;
+                this._tuneLoop = new TuneLoop(synth, this.audioContext);
+            }
+            synth.start();
+            if (this.looping) this._tuneLoop.queue();
+        },
         _handlePlaybackEnded() {
+            // The next time round is already sounding.
+            if (this._tuneLoop && this._tuneLoop.advance()) {
+                if (this.looping) this._tuneLoop.queue();
+                return;
+            }
+            this._tuneLoop = null;
             this.midiBuffer = null;
             this._stopPlaybackTimer();
             if (this.looping) {
@@ -654,47 +738,59 @@ export default {
             this.$forceUpdate();
         },
         playButton: function() {
-            if (!this.midiBuffer) {
+            if (this.preparing) {
+                this.stopPlaying();
+            } else if (!this.midiBuffer) {
                 this.startPlaying();
             } else if(this.paused) {
                 this.paused = false;
+                // The speed or the muting changed during the pause.
+                if (this._synthStale) {
+                    this._replaceSynth();
+                    return;
+                }
                 // Restore onEnded that pause cleared so natural-end loop restart works.
                 this.midiBuffer.onEnded = () => this._handlePlaybackEnded();
                 this._resumePlaybackTimer();
-                this.midiBuffer.resume();
+                this._startSynth(this.midiBuffer);
             } else {
                 this.paused = true;
                 // ABCJS fires the source end-callback when pause() stops audio,
                 // and it calls onEnded() unconditionally — use a no-op (not null,
                 // which would throw) so loop mode doesn't restart on a pause.
                 this.midiBuffer.onEnded = () => {};
-                this.midiBuffer.pause();
+                if (this.midiBuffer.isRunning) this._tuneLoop.pause();
                 this._pausePlaybackTimer();
             }
         },
-        startPlaying: function () {
+        startPlaying: async function () {
+            // Also ends a start of our own that is still being prepared.
             eventBus.$emit('stopSynthPlayback');
-            this.paused = false;
+            const request = this._playRequest;
+            this.playError = '';
 
+            // BEFORE the context exists, so it is created in the right session.
+            declarePlayback(micService.inUse);
             if (!ABCJS.synth.supportsAudio()) {
-                console.error("ABCJS doesn't support audio synth");
+                this.playError = 'This browser does not support audio playback.';
                 return;
             }
-
-            window.AudioContext = window.AudioContext || window.webkitAudioContext;
+            this.paused = false;
+            this.preparing = true;
 
             // Reuse the AudioContext across plays — iOS does not allow multiple contexts
             if (!this.audioContext) {
-                this.audioContext = new window.AudioContext();
+                this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
             }
+            const audioContext = this.audioContext;
 
-            this.audioContext.resume().then(() => {
-                this.midiBuffer = new ABCJS.synth.CreateSynth();
+            try {
+                await resumeContext(audioContext);
+                if (request !== this._playRequest) return;
                 const millisecondsPerMeasure = this._msPerMeasure();
-
-                return this.midiBuffer.init({
+                const synth = await prepareSynth({
                     visualObj: this.abcVisual,
-                    audioContext: this.audioContext,
+                    audioContext,
                     millisecondsPerMeasure,
                     // onEnded must be nested under options.options — ABCJS reads it as
                     // params = options.options and then params.onEnded.
@@ -702,17 +798,25 @@ export default {
                     // soundFontVolumeMultiplier must be set explicitly because ABCJS
                     // only auto-applies 3.0 for the known remote CDN URL.
                     options: this._synthOptions(() => this._handlePlaybackEnded()),
-                }).then(() => {
-                    return this.midiBuffer.prime();
-                }).then(() => {
-                    return this.audioContext.resume();
-                }).then(() => {
-                    this._startPlaybackTimer(millisecondsPerMeasure);
-                    this.midiBuffer.start();
-                }).catch(error => {
-                    console.error('AudioContext error', error);
                 });
-            });
+                if (request !== this._playRequest) return;
+                await resumeContext(audioContext);
+                if (request !== this._playRequest) return;
+                this.preparing = false;
+                this._startSynth(synth);
+                this._startPlaybackTimer(millisecondsPerMeasure);
+            } catch (error) {
+                if (request !== this._playRequest) return;
+                console.error('Could not play the tune', error);
+                this.stopPlaying();
+                // A context that will not run is not worth keeping: the next
+                // tap builds a new one.
+                if (audioContext.state !== 'running' && this.audioContext === audioContext) {
+                    this.audioContext = null;
+                    audioContext.close().catch(() => {});
+                }
+                this.playError = error.message;
+            }
         },
         // The panel is in the app bar (MetronomeButton.vue).
         openMetronome() {
@@ -722,48 +826,63 @@ export default {
             if (this.settingID != null) {
                 store.setFavouriteTempo(this.settingID, this.tempoPercent);
             }
-            // If not playing, nothing to do — new tempo will be used on next play.
-            if (this.paused || !this.midiBuffer) return;
-
-            // Prime a NEW synth instance in the background while the current one
-            // keeps playing. When ready, get the current position, stop the old
-            // one, seek the new one to that position, and start it.
+            this._soundChanged();
+        },
+        toggleMuted(part) {
+            this.muted = this.muted === part ? null : part;
+            this._soundChanged();
+        },
+        // The speed or the muting changed: what was prepared is out of date.
+        _soundChanged() {
+            if (this.preparing) {
+                this.startPlaying();
+            } else if (this.midiBuffer) {
+                this._synthStale = true;
+                if (!this.paused) this._replaceSynth();
+            }
+        },
+        // Prepares a new synth while the current one keeps playing, then goes
+        // on with it from the same place in the music.
+        async _replaceSynth() {
+            const playRequest = this._playRequest;
+            const replaceRequest = this._replaceRequest = (this._replaceRequest || 0) + 1;
+            const current = () => playRequest === this._playRequest && replaceRequest === this._replaceRequest;
             const msPerMeasure = this._msPerMeasure();
-            const onEnded = () => this._handlePlaybackEnded();
-            const newBuffer = new ABCJS.synth.CreateSynth();
-            newBuffer.init({
-                visualObj: this.abcVisual,
-                audioContext: this.audioContext,
-                millisecondsPerMeasure: msPerMeasure,
-                options: this._synthOptions(onEnded),
-            }).then(() => {
-                return newBuffer.prime();
-            }).then(() => {
-                // pause() returns elapsed playback time in seconds at the OLD
-                // tempo. To preserve musical position after changing tempo, we
-                // convert that elapsed time to beats and seek the new synth by
-                // beats instead of raw seconds.
-                let positionBeats = 0;
-                if (this.midiBuffer) {
-                    // No-op rather than null: pause() triggers the old synth's
-                    // end-callback, which calls onEnded() unconditionally.
-                    this.midiBuffer.onEnded = () => {};
-                    const positionSeconds = this.midiBuffer.pause();
-                    const oldMsPerMeasure = this.midiBuffer.millisecondsPerMeasure;
-                    const oldBeatsPerMeasure = this.midiBuffer.beatsPerMeasure;
-                    if (positionSeconds && oldMsPerMeasure && oldBeatsPerMeasure) {
-                        positionBeats = positionSeconds * 1000 * oldBeatsPerMeasure / oldMsPerMeasure;
-                    }
-                }
-                this.midiBuffer = newBuffer;
-                if (positionBeats) newBuffer.seek(positionBeats, 'beats');
-                this._startPlaybackTimer(msPerMeasure, positionBeats, 'beats');
-                newBuffer.start();
-            }).catch(error => {
-                console.error('Tempo change error', error);
-            });
+            this.playError = '';
+            try {
+                const newBuffer = await prepareSynth({
+                    visualObj: this.abcVisual,
+                    audioContext: this.audioContext,
+                    millisecondsPerMeasure: msPerMeasure,
+                    options: this._synthOptions(() => this._handlePlaybackEnded()),
+                });
+                // Stopped, paused or changed again meanwhile. After a pause the
+                // next tap on play comes back here. The end of the tune leaves
+                // nothing to replace.
+                if (!current() || this.paused || !this.midiBuffer) return;
+                // No-op rather than null: stopping fires the old synth's
+                // end-callback, which calls onEnded() unconditionally.
+                const old = this.midiBuffer;
+                old.onEnded = () => {};
+                const seconds = (old.isRunning ? this._tuneLoop.pause() : old.pausedTimeSec) || 0;
+                // By beats, not seconds: the speed may be another one.
+                const beats = seconds * 1000 * old.beatsPerMeasure / old.millisecondsPerMeasure;
+                if (beats) newBuffer.seek(beats, 'beats');
+                this._synthStale = false;
+                this._tuneLoop = null;
+                this._startSynth(newBuffer);
+                this._startPlaybackTimer(msPerMeasure, beats, 'beats');
+            } catch (error) {
+                if (!current()) return;
+                console.error('Could not change the sound', error);
+                this.playError = error.message;
+                if (this.midiBuffer && !this.midiBuffer.isRunning) this.paused = true;
+            }
         },
         stopPlaying: function () {
+            this._playRequest = (this._playRequest || 0) + 1;
+            this.preparing = false;
+            this._synthStale = false;
             this.paused = true;
             this._stopPlaybackTimer();
             if (this.midiBuffer) {
@@ -774,6 +893,7 @@ export default {
                 this.midiBuffer.onEnded = () => {};
                 this.midiBuffer.stop();
                 this.midiBuffer = null;
+                this._tuneLoop = null;
             }
         },
         goFullScreen: function () {
