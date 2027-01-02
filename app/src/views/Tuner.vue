@@ -4,13 +4,37 @@
         <v-select
             :value="settings.instrument"
             :items="instruments"
-            aria-label="Instrument"
+            label="Instrument"
             dense
             outlined
             hide-details
-            class="tunerInstrument"
-            @change="change({ instrument: $event })"
+            class="tunerChoice"
+            @change="changeInstrument"
         />
+        <div class="tunerTemperament">
+            <v-select
+                :value="settings.temperament"
+                :items="temperaments"
+                label="Temperament"
+                dense
+                outlined
+                hide-details
+                class="tunerChoice"
+                @change="change({ temperament: $event })"
+            />
+            <v-select
+                v-if="temperament.keyed"
+                :value="settings.key"
+                :items="keys"
+                label="Key"
+                dense
+                outlined
+                hide-details
+                class="tunerChoice tunerKey"
+                @change="change({ key: $event })"
+            />
+        </div>
+        <p class="tunerAbout">{{ temperament.about }}</p>
 
         <div
             class="tunerDial"
@@ -52,9 +76,11 @@
                 :aria-label="`Play ${tone.name}${tone.octave}`"
                 @click="toggleTone(tone)"
             >
-                {{ tone.name }}<sub>{{ tone.octave }}</sub>
+                <span>{{ tone.name }}<sub>{{ tone.octave }}</sub></span>
+                <span v-if="!isEqual" class="tunerOffset">{{ signed(Math.round(tone.offset)) }}</span>
             </v-btn>
         </div>
+        <p v-if="!isEqual" class="tunerAbout mt-1">Small numbers: cents from equal temperament</p>
         <div v-if="toneError" class="error--text caption" role="alert">{{ toneError }}</div>
 
         <div class="tunerSettings">
@@ -67,17 +93,6 @@
                     <v-icon small>{{ icons.plus }}</v-icon>
                 </v-btn>
             </span>
-            <v-btn-toggle
-                v-if="isBowed"
-                :value="settings.pure"
-                mandatory
-                dense
-                color="primary"
-                @change="change({ pure: $event })"
-            >
-                <v-btn small :value="true">{{ settings.instrument === 'bass' ? 'Pure fourths' : 'Pure fifths' }}</v-btn>
-                <v-btn small :value="false">Equal</v-btn>
-            </v-btn-toggle>
         </div>
     </v-container>
 </template>
@@ -86,7 +101,10 @@
 import { mdiMinus, mdiPlus } from '@mdi/js';
 import eventBus from '@/eventBus.js';
 import MicSilenceNotice from '@/components/MicSilenceNotice.vue';
-import { A4_MAX, A4_MIN, INSTRUMENTS, cleanTunerSettings, display, instrumentById, targets } from '@/js/tuner.mjs';
+import {
+    A4_MAX, A4_MIN, INSTRUMENTS, KEYS, TEMPERAMENTS, cleanTunerSettings, display, instrumentById, targets, temperamentById,
+    usualTemperament,
+} from '@/js/tuner.mjs';
 import { createTunerListener, loadTunerSettings, saveTunerSettings, startTone, stopTone } from '@/services/tuner.js';
 
 // How quickly the needle glides to a new reading. Only looks: the damping that
@@ -107,6 +125,8 @@ export default {
         playing: null,
         toneError: '',
         instruments: INSTRUMENTS.map(({ id, name }) => ({ value: id, text: name })),
+        temperaments: TEMPERAMENTS.map(({ id, name }) => ({ value: id, text: name })),
+        keys: KEYS.map(({ value, name }) => ({ value, text: name })),
         marks: [-40, -30, -20, -10, 0, 10, 20, 30, 40],
         a4Min: A4_MIN,
         a4Max: A4_MAX,
@@ -114,7 +134,8 @@ export default {
     }),
     computed: {
         isChromatic() { return !instrumentById(this.settings.instrument).strings.length; },
-        isBowed() { return !!instrumentById(this.settings.instrument).bowed; },
+        temperament() { return temperamentById(this.settings.temperament); },
+        isEqual() { return this.settings.temperament === 'equal'; },
         tones() { return targets(this.settings); },
         lit() { return !!this.shown && !this.playing; },
         advice() {
@@ -132,7 +153,7 @@ export default {
             if (!this.shown) return this.status === 'failed' ? this.error : '\u00a0';
             const { cents, heard } = this.shown;
             if (Math.abs(cents) > 50) return `Hearing ${heard.name}${heard.octave}`;
-            return `${cents > 0 ? '+' : cents < 0 ? '−' : ''}${Math.abs(cents)} cents`;
+            return `${this.signed(cents)} cents`;
         },
     },
     created() {
@@ -160,6 +181,7 @@ export default {
         if (this._wakeLock) this._wakeLock.release().catch(() => {});
     },
     methods: {
+        signed(cents) { return `${cents > 0 ? '+' : cents < 0 ? '−' : ''}${Math.abs(cents)}`; },
         listen() { return this._listener.start(); },
         onPitch(tracked) {
             // A microphone that stops delivering must not leave a note on show.
@@ -197,6 +219,8 @@ export default {
             this._last = this._key = null;
             this.shown = null;
         },
+        // Each instrument starts in the temperament it is usually tuned in.
+        changeInstrument(instrument) { this.change({ instrument, temperament: usualTemperament(instrument) }); },
         change(part) {
             this.settings = cleanTunerSettings({ ...this.settings, ...part });
             saveTunerSettings(this.settings);
@@ -247,8 +271,27 @@ export default {
     max-width: min(480px, 90vw);
     text-align: center;
 }
-.tunerInstrument {
+.tunerChoice {
     text-align: left;
+}
+.tunerTemperament {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+}
+.tunerKey {
+    flex: 0 0 88px;
+}
+.tunerAbout {
+    margin: 6px 0 0;
+    font-size: 0.85rem;
+    color: var(--ff-text-muted, rgba(0, 0, 0, 0.6));
+}
+.tunerOffset {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: normal;
+    opacity: 0.8;
 }
 .tunerDial {
     --tunerGreen: #2e7d32;
@@ -346,6 +389,10 @@ export default {
     padding: 0;
     font-size: 1.1rem;
     text-transform: none;
+}
+.tunerTone >>> .v-btn__content {
+    flex-direction: column;
+    line-height: 1.2;
 }
 .tunerSettings {
     display: flex;

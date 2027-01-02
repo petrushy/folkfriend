@@ -6,8 +6,8 @@ export const A4_DEFAULT = 440;
 export const A4_MIN = 415;
 export const A4_MAX = 466;
 
-// Strings as MIDI notes, low to high. `bowed` ones can be tuned in pure fifths
-// (the bass: pure fourths), as players do by ear; frets are equal tempered.
+// Strings as MIDI notes, low to high. `bowed` ones start in pure fifths (the
+// bass: pure fourths), as players tune by ear; the others in equal temperament.
 export const INSTRUMENTS = [
     { id: 'chromatic', name: 'Any instrument (all notes)', strings: [] },
     { id: 'violin', name: 'Violin / fiddle', strings: [55, 62, 69, 76], bowed: true },
@@ -33,36 +33,82 @@ export function noteName(midi) {
 
 export const instrumentById = id => INSTRUMENTS.find(i => i.id === id) || INSTRUMENTS[0];
 
+// A chain of equal fifths, E♭ to G♯, each `fifth` cents wide: the cents of
+// every note above C, C first.
+function chainOfFifths(fifth) {
+    const cents = [];
+    for (let n = -3; n <= 8; n++) cents[((7 * n) % 12 + 12) % 12] = ((n * fifth) % 1200 + 1200) % 1200;
+    return cents;
+}
+
+const ratioCents = ratio => 1200 * Math.log2(ratio);
+const PURE_FIFTH = ratioCents(3 / 2);
+
+// `scale` is the cents of the twelve notes above C, or above the chosen key for
+// a `keyed` one. Whatever the temperament, A stays at the pitch that was set.
+export const TEMPERAMENTS = [
+    {
+        id: 'equal', name: 'Equal temperament',
+        about: 'Every semitone is the same size, as on a piano, accordion or fretted instrument.',
+        scale: Array.from({ length: 12 }, (_, i) => 100 * i),
+    },
+    {
+        id: 'pure', name: 'Pure fifths (violin family)',
+        about: 'Every fifth and fourth between strings is exact, as fiddlers tune by ear. Also called Pythagorean.',
+        scale: chainOfFifths(PURE_FIFTH),
+    },
+    {
+        id: 'just', name: 'Just intonation', keyed: true,
+        about: 'Thirds and fifths ring pure against the keynote, as over a drone. Only right in the chosen key.',
+        scale: [1, 16 / 15, 9 / 8, 6 / 5, 5 / 4, 4 / 3, 45 / 32, 3 / 2, 8 / 5, 5 / 3, 9 / 5, 15 / 8].map(ratioCents),
+    },
+    {
+        id: 'meantone', name: 'Meantone (quarter comma)',
+        about: 'Pure major thirds and slightly narrow fifths, for keys with few sharps or flats. Used on early instruments.',
+        scale: chainOfFifths(ratioCents(5) / 4),
+    },
+];
+
+export const temperamentById = id => TEMPERAMENTS.find(t => t.id === id) || TEMPERAMENTS[0];
+export const usualTemperament = instrument => (instrumentById(instrument).bowed ? 'pure' : 'equal');
+
+// Keynotes for just intonation, D being the commonest at a session.
+export const KEYS = NAMES.map((name, value) => ({ name, value }));
+const DEFAULT_KEY = 2;
+
 export function cleanTunerSettings(saved) {
-    const { instrument, pure, a4 } = saved || {};
+    const { instrument, temperament, key, a4 } = saved || {};
     const hz = Math.round(Number(a4));
+    const { id } = instrumentById(instrument);
     return {
-        instrument: instrumentById(instrument).id,
-        pure: pure !== false,
+        instrument: id,
+        temperament: TEMPERAMENTS.some(t => t.id === temperament) ? temperament : usualTemperament(id),
+        key: Number.isInteger(key) && key >= 0 && key < 12 ? key : DEFAULT_KEY,
         a4: hz >= A4_MIN && hz <= A4_MAX ? hz : A4_DEFAULT,
     };
 }
 
-// Equal temperament, from A.
-export const equalFrequency = (midi, a4) => a4 * 2 ** ((midi - 69) / 12);
-
-// The note reached from A in pure fifths (3:2) and octaves. Going down gives
-// every string of the violin family, and its high E is one fifth up.
-export function pureFrequency(midi, a4) {
-    for (const fifths of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6]) {
-        const octaves = (midi - 69 - 7 * fifths) / 12;
-        if (Number.isInteger(octaves)) return a4 * 1.5 ** fifths * 2 ** octaves;
-    }
-    return equalFrequency(midi, a4);
+// How far a note is from equal temperament, in cents, A being the same in both.
+export function offsetFromEqual(midi, { temperament, key }) {
+    const { scale, keyed } = temperamentById(temperament);
+    const root = keyed ? key : 0;
+    const off = note => {
+        const step = ((note - root) % 12 + 12) % 12;
+        return scale[step] - 100 * step;
+    };
+    return off(midi) - off(69);
 }
 
-// [{ midi, name, octave, frequency }]: the strings, or the tones of a
+function target(midi, settings) {
+    const offset = offsetFromEqual(midi, settings);
+    return { midi, ...noteName(midi), offset, frequency: settings.a4 * 2 ** ((100 * (midi - 69) + offset) / 1200) };
+}
+
+// [{ midi, name, octave, offset, frequency }]: the strings, or the tones of a
 // chromatic octave.
-export function targets({ instrument, pure, a4 }) {
-    const { strings, bowed } = instrumentById(instrument);
-    const tune = bowed && pure ? pureFrequency : equalFrequency;
-    return (strings.length ? strings : CHROMATIC_TONES)
-        .map(midi => ({ midi, ...noteName(midi), frequency: tune(midi, a4) }));
+export function targets(settings) {
+    const { strings } = instrumentById(settings.instrument);
+    return (strings.length ? strings : CHROMATIC_TONES).map(midi => target(midi, settings));
 }
 
 export const centsBetween = (frequency, reference) => 1200 * Math.log2(frequency / reference);
@@ -75,15 +121,11 @@ const TARGET_HOLD_CENTS = 15;
 // nearest note. `previous` is the last answer.
 export function nearestTarget(settings, frequency, previous = null) {
     const { strings } = instrumentById(settings.instrument);
-    let choices;
-    if (strings.length) {
-        choices = targets(settings);
-    } else {
-        const midi = Math.round(69 + centsBetween(frequency, settings.a4) / 100);
-        choices = [midi, previous && previous.midi].filter(Number.isInteger)
-            .map(m => ({ midi: m, ...noteName(m), frequency: equalFrequency(m, settings.a4) }));
-    }
-    const off = target => Math.abs(centsBetween(frequency, target.frequency));
+    const midi = Math.round(69 + centsBetween(frequency, settings.a4) / 100);
+    const choices = strings.length ? targets(settings)
+        // A note can be up to 20 cents from where equal temperament has it.
+        : [midi - 1, midi, midi + 1].map(m => target(m, settings));
+    const off = choice => Math.abs(centsBetween(frequency, choice.frequency));
     const best = choices.reduce((a, b) => (off(b) < off(a) ? b : a));
     const held = previous && choices.find(c => c.midi === previous.midi);
     return held && off(held) < off(best) + TARGET_HOLD_CENTS ? held : best;

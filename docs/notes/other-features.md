@@ -315,8 +315,15 @@ folk instruments (`INSTRUMENTS` in `js/tuner.mjs`).
   own hysteresis. Change these only with the wandering-bow and turning-peg tests.
 - **Two strings bowed together** repeat at a note an octave below the lower one.
   `_isDoubleStop` recognises that by its missing overtones and shows nothing.
-- **Pure fifths** (from A, 3:2) is the default for bowed instruments, equal
-  temperament the choice beside it. Frets are always equal.
+- **The temperament is always named**, with a line saying what it does, and
+  every string shows its cents from equal. It was first shown for bowed
+  instruments only, and nobody could tell what "Any instrument" used.
+- **Temperaments** (`TEMPERAMENTS`): equal, pure fifths, just intonation in a
+  key, quarter-comma meantone. Textbook ratios; the just scale's less settled
+  notes are 45/32 (tritone) and 9/5 (minor seventh). Choosing an instrument sets
+  its usual one: pure fifths if bowed, else equal.
+- **A never moves**: the set pitch is A's in every temperament and key, and the
+  other notes are placed around it. Chains of fifths run from E♭ to G♯.
 - **The microphone is shared** (`js/tunerListener.mjs`): one that is open is read
   along with and left open, so it works in the middle of a session. If its owner
   closes it, the tuner opens its own. A search recording is waited for.

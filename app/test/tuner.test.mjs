@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict';
 import { PitchDetector } from '../src/js/pitchDetector.mjs';
 import {
-    PitchTracker, HOLD_SECONDS, INSTRUMENTS, centsBetween, cleanTunerSettings, display, nearestTarget, targets, toneOvertones,
+    PitchTracker, HOLD_SECONDS, INSTRUMENTS, TEMPERAMENTS, centsBetween, cleanTunerSettings, display, nearestTarget, offsetFromEqual,
+    targets, toneOvertones,
 } from '../src/js/tuner.mjs';
 import { TunerListener } from '../src/js/tunerListener.mjs';
 
@@ -106,7 +107,7 @@ await test('pure fifths and equal temperament', () => {
     const hz = settings => targets(cleanTunerSettings(settings)).map(t => t.frequency);
     const close = (a, b) => a.forEach((v, i) => near(v, b[i], 0.01));
     close(hz({ instrument: 'violin' }), [195.56, 293.33, 440, 660]);
-    close(hz({ instrument: 'violin', pure: false }), [196.00, 293.66, 440, 659.26]);
+    close(hz({ instrument: 'violin', temperament: 'equal' }), [196.00, 293.66, 440, 659.26]);
     close(hz({ instrument: 'viola' }), [130.37, 195.56, 293.33, 440]);
     close(hz({ instrument: 'cello' }), [65.19, 97.78, 146.67, 220]);
     close(hz({ instrument: 'bass' }), [41.25, 55, 73.33, 97.78]);
@@ -114,9 +115,41 @@ await test('pure fifths and equal temperament', () => {
     close(hz({ instrument: 'violin', a4: 442 }), [196.44, 294.67, 442, 663]);
 });
 
+await test('every temperament keeps A, and has the intervals it promises', () => {
+    for (const { id } of TEMPERAMENTS) for (let key = 0; key < 12; key++) {
+        assert.equal(offsetFromEqual(69, { temperament: id, key }), 0, id);
+    }
+    const ratio = (low, high, temperament, key = 2) => {
+        const hz = midi => 2 ** ((100 * midi + offsetFromEqual(midi, { temperament, key })) / 1200);
+        return hz(high) / hz(low);
+    };
+    near(ratio(55, 62, 'pure'), 3 / 2, 1e-9); // G D
+    near(ratio(63, 70, 'pure'), 3 / 2, 1e-9); // E♭ B♭: the break is at G♯ E♭
+    near(ratio(62, 66, 'just', 2), 5 / 4, 1e-9); // D F♯ in D
+    near(ratio(62, 69, 'just', 2), 3 / 2, 1e-9);
+    near(ratio(67, 71, 'just', 7), 5 / 4, 1e-9); // G B in G
+    near(ratio(60, 64, 'meantone'), 5 / 4, 1e-9); // C E
+    near(ratio(60, 67, 'meantone'), 5 ** 0.25, 1e-9);
+});
+
+await test('"all notes" is judged by the temperament too', () => {
+    // F♯ in just D is 16 cents below the piano's.
+    const just = cleanTunerSettings({ temperament: 'just' });
+    const piano = 440 * 2 ** (-3 / 12);
+    near(display(just, { frequency: piano, sounding: true }).exactCents, 15.6, 0.1);
+    near(display(cleanTunerSettings({}), { frequency: piano, sounding: true }).exactCents, 0, 0.001);
+});
+
+await test('each instrument starts in its usual temperament, and keeps a chosen one', () => {
+    assert.equal(cleanTunerSettings({ instrument: 'violin' }).temperament, 'pure');
+    assert.equal(cleanTunerSettings({ instrument: 'guitar' }).temperament, 'equal');
+    assert.equal(cleanTunerSettings({ instrument: 'chromatic' }).temperament, 'equal');
+    assert.equal(cleanTunerSettings({ instrument: 'violin', temperament: 'equal' }).temperament, 'equal');
+});
+
 await test('damaged settings fall back', () => {
-    assert.deepEqual(cleanTunerSettings({ instrument: 'kazoo', a4: 'x' }), { instrument: 'chromatic', pure: true, a4: 440 });
-    assert.deepEqual(cleanTunerSettings(null), { instrument: 'chromatic', pure: true, a4: 440 });
+    assert.deepEqual(cleanTunerSettings({ instrument: 'kazoo', temperament: 'odd', key: 12, a4: 'x' }), { instrument: 'chromatic', temperament: 'equal', key: 2, a4: 440 });
+    assert.deepEqual(cleanTunerSettings(null), { instrument: 'chromatic', temperament: 'equal', key: 2, a4: 440 });
 });
 
 await test('the nearest string or note, and no flicker half way', () => {
