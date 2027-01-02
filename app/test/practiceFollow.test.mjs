@@ -92,6 +92,27 @@ await test('stopping closes the microphone it opened and publishes nothing more'
     assert.equal(h.follow.state().active, false);
 });
 
+await test('stopping while the microphone is still opening closes it', async () => {
+    const h = harness();
+    let opened;
+    const open = h.mic.startContinuous;
+    h.mic.startContinuous = () => new Promise(resolve => { opened = () => resolve(open()); });
+    const starting = h.follow.start(42);
+    await h.advance(0);
+    const stopping = h.follow.stop();
+    opened();
+    await Promise.all([starting, stopping]);
+    assert.deepEqual([h.calls.start, h.calls.stop, h.mic.isListening()], [1, 1, false]);
+});
+
+await test('stopping straight after starting never opens it', async () => {
+    const h = harness();
+    const starting = h.follow.start(42);
+    assert.equal(h.follow.active, true);
+    await Promise.all([starting, h.follow.stop()]);
+    assert.deepEqual([h.calls.start, h.follow.active], [0, false]);
+});
+
 await test('while a session is listening, its windows are used and nothing is transcribed twice', async () => {
     const h = harness({ sessionListening: true });
     await h.follow.start(7);

@@ -273,6 +273,11 @@
                                 :title="name" :settingID="settingData.setting_id"
                                 :followLine="followSettingId === settingData.setting_id ? followLine : null"
                                 :followAutoScroll="!followHeld"
+                                :canListen="!!settingData.contour"
+                                :listening="followSettingId === settingData.setting_id"
+                                :listenStarting="followStarting && followSettingId === settingData.setting_id"
+                                :followReadout="followReadout"
+                                @listen="toggleFollow(settingData)"
                                 :ref="`abcDisplay-${settingData.setting_id}`"
                                 @abcGoFullScreen="abcGoFullScreen" @abcExitFullScreen="abcExitFullScreen">
                         <!-- Session recording ▶ — only when a saved session recorded this tune -->
@@ -320,22 +325,6 @@
                                 <v-icon small color="primary" class="mr-1">{{ recordingPlaying ? icons.pause : icons.play }}</v-icon>
                                 <span class="recordingBtnLabel">{{ recordingPlaying ? 'Pause' : 'Recording' }}</span>
                             </v-btn>
-                            <!-- Practice follow: listen and mark the line being played -->
-                            <v-btn
-                                v-if="settingData.contour"
-                                small
-                                class="mx-1 px-2 abcControls"
-                                :color="followSettingId === settingData.setting_id ? 'primary' : ''"
-                                :aria-pressed="followSettingId === settingData.setting_id ? 'true' : 'false'"
-                                :title="followSettingId === settingData.setting_id ? 'Stop following' : 'Follow me: listen while you play and keep the line you are on in view'"
-                                :loading="followStarting && followSettingId === settingData.setting_id"
-                                @click.stop="toggleFollow(settingData)"
-                            >
-                                <v-icon small class="mr-1">{{ icons.follow }}</v-icon>
-                                <span class="recordingBtnLabel">Follow</span>
-                            </v-btn>
-                            <span v-if="followSettingId === settingData.setting_id"
-                                  class="followReadout" aria-live="polite">{{ followReadout || 'Listening…' }}</span>
                         </template>
                     </AbcDisplay>
                 </v-expansion-panel-content>
@@ -398,7 +387,6 @@ import {
     mdiTagPlusOutline,
     mdiPlay,
     mdiPause,
-    mdiCrosshairsGps,
     mdiPencilOutline,
     mdiPlaylistMusic,
     mdiPlaylistPlus,
@@ -536,7 +524,6 @@ export default {
                 cog: mdiCog,
                 play: mdiPlay,
                 pause: mdiPause,
-                follow: mdiCrosshairsGps,
                 pencil: mdiPencilOutline,
             },
         };
@@ -835,6 +822,8 @@ export default {
                 this.followStarting = false;
             }
             if (this.followSettingId !== settingData.setting_id) return;
+            // Stopped while the microphone was opening.
+            if (practiceFollow.settingId !== settingData.setting_id) { this._clearFollow(); return; }
             // Re-projected every second between windows, as in the live view.
             this._followTimer = setInterval(() => this._updateFollow(), 1000);
             this._onFollowManualScroll = () => {
@@ -1269,13 +1258,6 @@ export default {
 </script>
 
 <style scoped>
-.followReadout {
-    font-size: 0.75rem;
-    color: rgba(0, 0, 0, 0.6);
-    margin: 0 4px;
-    white-space: nowrap;
-}
-
 .recordingBtnLabel {
     text-transform: none;
     letter-spacing: normal;

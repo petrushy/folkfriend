@@ -11,8 +11,8 @@
             :class="{ FullScreenAbcDisplay: fullscreen }"
             class="abcSheetMusic"
         >
-            <!-- Practice follow: the staff line being played. A span, so the
-                 full-screen rule for child divs (min-height) cannot reach it. -->
+            <!-- The staff line being played, by the app or by the user
+                 (practice follow). A span, so the full-screen rule for child divs (min-height) cannot reach it. -->
             <span
                 v-if="followBand"
                 class="followBand"
@@ -138,6 +138,30 @@
                 </v-card>
             </v-menu>
             <slot name="controls" />
+            <!-- One Follow, whoever plays: the app's own playback while there
+                 is any, otherwise the user, through the microphone. -->
+            <v-btn
+                small
+                class="mx-1 px-2 abcControls"
+                :color="followOn ? 'primary' : ''"
+                :aria-pressed="String(followOn)"
+                :title="followTitle"
+                :loading="listenStarting"
+                @click.stop="toggleFollow"
+            >
+                <v-icon
+                    small
+                    class="mr-1"
+                >
+                    {{ icons.follow }}
+                </v-icon>
+                <span class="followLabel">Follow</span>
+            </v-btn>
+            <span
+                v-if="listening"
+                class="followReadout"
+                aria-live="polite"
+            >{{ followReadout || 'Listening…' }}</span>
             <div class="ml-auto d-flex align-center tempoControl">
                 <v-btn
                     icon
@@ -175,7 +199,7 @@
 </template>
 
 <script>
-import { mdiArrowExpand, mdiArrowCollapse, mdiPause, mdiPlay, mdiStop, mdiMetronome, mdiRepeat, mdiTuneVertical } from '@mdi/js';
+import { mdiArrowExpand, mdiArrowCollapse, mdiCrosshairsGps, mdiPause, mdiPlay, mdiStop, mdiMetronome, mdiRepeat, mdiTuneVertical } from '@mdi/js';
 import store from '@/services/store.js';
 import ABCJS from 'abcjs';
 import eventBus from '@/eventBus';
@@ -184,11 +208,16 @@ import { parseMeter } from '@/js/metronome.mjs';
 import { tuneClicks } from '@/js/tuneClicks.mjs';
 import { declarePlayback, prepareSynth, resumeContext, TuneLoop } from '@/js/tuneSynth.mjs';
 import micService from '@/services/mic.js';
+import practiceFollow from '@/services/practiceFollow.js';
 
 // How far ahead of the audio (in ms) the score highlight is shown. A small
 // lead makes the highlight feel like it anticipates the note rather than
 // reacting to it, which is easier to follow when reading along.
 const HIGHLIGHT_LEAD_MS = 100;
+
+// How long a touch or scroll holds the auto-scroll of a playing score, as in the
+// live view; the band keeps moving meanwhile.
+const MANUAL_SCROLL_HOLD_MS = 8000;
 
 const FULL_VOLUMES = Object.freeze({ melody: 100, chords: 100, metronome: 0 });
 
@@ -248,6 +277,13 @@ export default {
             required: false,
             default: null,
         },
+        // Whether the page can follow the user's own playing (practice follow),
+        // and how that is going. Follow then emits `listen` while the app is
+        // not playing this score.
+        canListen: { type: Boolean, default: false },
+        listening: { type: Boolean, default: false },
+        listenStarting: { type: Boolean, default: false },
+        followReadout: { type: String, default: '' },
         // Scroll the marked line to the middle of the screen when it moves.
         // Off while the user is scrolling by hand.
         followAutoScroll: {
@@ -279,10 +315,15 @@ export default {
             partNames: { melody: 'Melody', chords: 'Chords', metronome: 'Metronome' },
             highlightedNoteEls: [],
             followBand: null,
+            // The line this score's own playback is on, and whether to mark it.
+            playLine: null,
+            markLine: !!(store.userSettings && store.userSettings.liveAutoCenter),
+            playScrollHeld: false,
 
             icons: {
                 fullscreen: mdiArrowExpand,
                 fullscreenExit: mdiArrowCollapse,
+                follow: mdiCrosshairsGps,
                 metronome: mdiMetronome,
                 pause: mdiPause,
                 play: mdiPlay,
@@ -317,6 +358,30 @@ export default {
         showAbcText: function () {
             return store.userSettings.showAbcText;
         },
+        // Playing or paused. Not read from midiBuffer, which is not reactive.
+        appPlaying() {
+            return !this.paused || this.playLine !== null;
+        },
+        followOn() {
+            return this.canListen && !this.appPlaying ? this.listening : this.markLine;
+        },
+        followTitle() {
+            if (this.followOn) return 'Stop following';
+            return this.canListen && !this.appPlaying
+                ? 'Follow me: listen while you play and keep the line you are on in view'
+                : 'Mark the line the app is playing and keep it in view';
+        },
+        // The line to mark. One the page asks for comes first.
+        markedLine() {
+            if (this.followLine !== null && this.followLine !== undefined) return this.followLine;
+            return this.markLine ? this.playLine : null;
+        },
+        // Paused, the page is the user's: they may be reading elsewhere on it.
+        scrollsToLine() {
+            if (!this.followAutoScroll) return false;
+            if (this.followLine !== null && this.followLine !== undefined) return true;
+            return !this.paused && !this.playScrollHeld;
+        },
         parts() {
             return ['melody', ...(this.hasChords ? ['chords'] : []), ...(this.canClick ? ['metronome'] : [])];
         },
@@ -335,11 +400,11 @@ export default {
         },
     },
     watch: {
-        followLine(line, previous) {
+        markedLine(line, previous) {
             this._placeFollowBand();
             if (line !== null && line !== previous) this._revealFollowBand();
         },
-        followAutoScroll(on) {
+        scrollsToLine(on) {
             if (on) this._revealFollowBand();
         },
         fullscreen() {
@@ -386,11 +451,19 @@ export default {
             delete this.midiBuffer;
         };
         eventBus.$on('stopSynthPlayback', this._onStopSynthPlayback);
+        eventBus.$on('markLineChanged', this._readMarkLine);
+        // On the window: the page is as often scrolled from beside the score.
+        window.addEventListener('touchstart', this._holdPlayScroll, { passive: true });
+        window.addEventListener('wheel', this._holdPlayScroll, { passive: true });
     },
     beforeDestroy() {
         this._clearFollowResize();
+        clearTimeout(this._playHoldTimer);
         document.removeEventListener('keydown', this._onKeyDown);
         eventBus.$off('stopSynthPlayback', this._onStopSynthPlayback);
+        eventBus.$off('markLineChanged', this._readMarkLine);
+        window.removeEventListener('touchstart', this._holdPlayScroll);
+        window.removeEventListener('wheel', this._holdPlayScroll);
         this.stopPlaying();
         this._clearHighlightedNotes();
         if (this.audioContext) {
@@ -399,12 +472,37 @@ export default {
         }
     },
     methods: {
-        // Positions the band over `followLine`, relative to the sheet, which is
+        _readMarkLine() {
+            this.markLine = !!(store.userSettings && store.userSettings.liveAutoCenter);
+        },
+        toggleFollow() {
+            if (this.canListen && !this.appPlaying) this.$emit('listen');
+            else this._setMarkLine(!this.markLine);
+        },
+        // The live view's crosshairs are the same setting.
+        _setMarkLine(on) {
+            store.userSettings.liveAutoCenter = on;
+            store.updateUserSettings(store.userSettings);
+            // Turning it on is the moment to be taken there.
+            this._releasePlayScroll();
+            eventBus.$emit('markLineChanged');
+        },
+        _holdPlayScroll() {
+            if (this.playLine === null || this.paused) return;
+            this.playScrollHeld = true;
+            clearTimeout(this._playHoldTimer);
+            this._playHoldTimer = setTimeout(() => this._releasePlayScroll(), MANUAL_SCROLL_HOLD_MS);
+        },
+        _releasePlayScroll() {
+            clearTimeout(this._playHoldTimer);
+            this.playScrollHeld = false;
+        },
+        // Positions the band over `markedLine`, relative to the sheet, which is
         // also the scroller in full screen (hence its scrollTop).
         _placeFollowBand() {
-            const line = this.followLine;
+            const line = this.markedLine;
             const sheet = this.$refs.sheet;
-            const rect = line === null || line === undefined ? null : this.lineClientRect(line);
+            const rect = line === null ? null : this.lineClientRect(line);
             if (!rect || !sheet) {
                 this.followBand = null;
                 this._syncFollowResize();
@@ -418,7 +516,7 @@ export default {
             this._syncFollowResize();
         },
         _revealFollowBand() {
-            if (!this.followAutoScroll) return;
+            if (!this.scrollsToLine) return;
             this.$nextTick(() => {
                 const anchor = this.$refs.followAnchor;
                 if (anchor && typeof anchor.scrollIntoView === 'function') {
@@ -437,7 +535,7 @@ export default {
             this._followResizeFrame = null;
         },
         _syncFollowResize() {
-            const want = this.followLine !== null && this.followLine !== undefined;
+            const want = this.markedLine !== null;
             if (want && !this._onFollowResize) {
                 this._onFollowResize = () => {
                     if (this._followResizeFrame) cancelAnimationFrame(this._followResizeFrame);
@@ -475,7 +573,7 @@ export default {
             this.hasChords = this._scoreHasChords();
             this.canClick = !!parseMeter(this._clickMeter());
             // A redraw (transposing, the instrument) moves every line.
-            if (this.followLine !== null && this.followLine !== undefined) {
+            if (this.markedLine !== null) {
                 this.$nextTick(() => this._placeFollowBand());
             }
         },
@@ -658,6 +756,8 @@ export default {
                 if (activeEvent !== this._activeHighlightEvent) {
                     this._activeHighlightEvent = activeEvent;
                     this._highlightTimingEvent(activeEvent);
+                    // Changes once a line, so it may be reactive.
+                    if (activeEvent && typeof activeEvent.line === 'number') this.playLine = activeEvent.line;
                 }
             }
 
@@ -709,6 +809,8 @@ export default {
             }
             this._activeHighlightEvent = null;
             this._clearHighlightedNotes();
+            this.playLine = null;
+            this._releasePlayScroll();
         },
         // A playlist owns capture/playback coordination and one AudioContext.
         // This handle does not use the individual score's loop or tempo state.
@@ -826,7 +928,18 @@ export default {
             const audioContext = this.audioContext;
 
             try {
-                await resumeContext(audioContext);
+                // Called before any wait: iOS wants it inside the tap.
+                const resumed = resumeContext(audioContext);
+                resumed.catch(() => {}); // reported below
+                if (practiceFollow.active) {
+                    // Follow goes over from the user to the app, which the
+                    // microphone must not hear. Nothing opens it again.
+                    this._setMarkLine(true);
+                    await practiceFollow.stop();
+                    if (request !== this._playRequest) return;
+                    declarePlayback(micService.inUse);
+                }
+                await resumed;
                 if (request !== this._playRequest) return;
                 const millisecondsPerMeasure = this._msPerMeasure();
                 const synth = await prepareSynth({
@@ -1033,6 +1146,19 @@ export default {
     backdrop-filter: blur(6px);
     z-index: 11;
     border-top: 1px solid var(--ff-border, rgba(0, 0, 0, 0.08));
+}
+
+.followReadout {
+    font-size: 0.75rem;
+    color: var(--ff-text);
+    opacity: 0.7;
+    margin: 0 4px;
+    white-space: nowrap;
+}
+
+.followLabel {
+    text-transform: none;
+    letter-spacing: normal;
 }
 
 .exitFullScreenBtn {
