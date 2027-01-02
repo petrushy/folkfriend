@@ -20,7 +20,6 @@
 </template>
 
 <script>
-import eventBus from '@/eventBus.js';
 import { NEWS } from '@/js/news.mjs';
 import { markNewsSeen, newsState } from '@/services/news.js';
 
@@ -32,7 +31,6 @@ export default {
         newIds: newsState.unseen.map(p => p.id),
     }),
     created() {
-        eventBus.$emit('parentViewActivated');
         markNewsSeen();
     },
 };

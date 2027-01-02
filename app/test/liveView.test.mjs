@@ -142,6 +142,7 @@ await rewrite(path.join(srcDir, 'components', 'LiveViewHost.vue'), [
     ["from '@/components/LiveScoreFollow.vue'", "from './fake-component.mjs'"],
     ["from '@/services/liveView.js'", "from './liveView.mjs'"],
     ["from '@/services/sessionPlayerHost.js'", "from './fake-player-host.mjs'"],
+    ["import { navigation } from '@/router/index.js';", "const navigation = globalThis.__navigation;"],
     ["from '@/js/recordingFollow.mjs'", `from '${path.join(srcDir, 'js', 'recordingFollow.mjs')}'`],
     // Real: the host must build the same rows the Session Tools table does.
     ["from '@/js/sessionAnalysis.js'", `from '${path.join(sessionAnalysisTmpDir, 'sessionAnalysis.mjs')}'`],
@@ -238,11 +239,16 @@ await test('opening clears an earlier error', async () => {
 
 console.log('\nLiveViewHost — the one overlay');
 
+const navigation = globalThis.__navigation = { popping: false, isPopping() { return this.popping; } };
+
 async function mountHost() {
     for (const k of Object.keys(bus.__handlers)) delete bus.__handlers[k];
     const component = (await import(`${path.join(tmpDir, 'host.mjs')}?v=${Math.random()}`)).default;
     const vm = { $route: { name: 'search' }, pushed: [] };
-    vm.$router = { push: (to) => { vm.pushed.push(to); return Promise.resolve(); } };
+    vm.$router = {
+        push: (to) => { vm.pushed.push(to); return Promise.resolve(); },
+        beforeEach: (guard) => { vm.guard = guard; return () => { vm.guard = null; }; },
+    };
     Object.assign(vm, component.data.call(vm));
     for (const [name, fn] of Object.entries(component.methods)) vm[name] = fn.bind(vm);
     for (const [name, fn] of Object.entries(component.computed)) {
@@ -253,6 +259,18 @@ async function mountHost() {
 }
 
 const DETECTION = { id: 'd1', tuneId: 7, settingId: 70, title: 'The Kesh', startSeconds: 12, bestScore: 0.8, alternatives: [] };
+
+await test('Back closes an open view instead of changing the page under it', async () => {
+    reset();
+    const { vm } = await mountHost();
+    const go = popping => { let answer; navigation.popping = popping; vm.guard({}, {}, a => { answer = a; }); return answer; };
+    assert.equal(go(true), undefined, 'closed: Back goes back');
+    await view.openLiveView();
+    assert.equal(go(false), undefined, 'a link still leads on');
+    assert.equal(view.liveView.open, true);
+    assert.equal(go(true), false);
+    assert.equal(view.liveView.open, false);
+});
 
 await test('updates become rows with selectable options, as in the tune table', async () => {
     reset();

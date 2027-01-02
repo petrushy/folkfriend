@@ -239,7 +239,6 @@ export default {
         },
     },
     created: function () {
-        eventBus.$emit('parentViewActivated');
 
         this._onIndexLoaded = () => { this.indexLoaded = true; };
         this._onIndexError = (msg) => { this.indexError = msg; };
@@ -397,7 +396,6 @@ export default {
             ffBackend.runNameQuery(this.textQuery).then((results) => {
                 store.state.lastResults = results;
                 this.$router.push({ name: 'results' });
-                eventBus.$emit('childViewActivated');
             });
         },
         placeholderMethod() {

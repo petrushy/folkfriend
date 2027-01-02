@@ -75,6 +75,10 @@ not cheerful, and without explaining what everyone knows. Several changes on one
 - Never drive an animation through reactive data.
 - Use the theme's `var(--ff-*)` colours, not literal white or grey.
 
+**Navigation**
+- Back and the menu follow one rule, in `js/navigation.mjs`. Never call
+  `router.back()` for a Back button: it can leave the app.
+
 **Audio**
 - Tune offsets are on the recording's own clock (`audioSeconds`), not
   `elapsedSeconds`. Recordings can have holes, so work with ranges.
@@ -127,7 +131,7 @@ not cheerful, and without explaining what everyone knows. Several changes on one
 | Dropbox | `dropbox.md` |
 | Places and the map | `places.md` |
 | AI background notes | `ai-notes.md` |
-| Favourites page, set partners, looping and the play controls, metronome, tuner, themes, install page, older features | `other-features.md` |
+| Favourites page, set partners, looping and the play controls, metronome, tuner, themes, install page, back and the menu, older features | `other-features.md` |
 | The iPhone app | `ios-app.md`, and `docs/ios-plan.md` |
 
 Designs, not history: `docs/system-architecture.md`, `docs/session-audio.md`,

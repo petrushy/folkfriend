@@ -1571,7 +1571,6 @@ export default {
         }
         this.refreshPastSessions();
         this._initialise();
-        eventBus.$emit('parentViewActivated');
     },
     mounted() {
         this._placePlayer();

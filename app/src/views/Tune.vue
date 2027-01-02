@@ -282,8 +282,7 @@
                                 :docked="expandedIndex[0] === i"
                                 @listen="toggleFollow(settingData)"
                                 :ref="`abcDisplay-${settingData.setting_id}`"
-                                @abcGoFullScreen="abcGoFullScreen" @abcExitFullScreen="abcExitFullScreen"
-                                @abcRendered="scrollIntoView">
+                                @abcGoFullScreen="abcGoFullScreen" @abcExitFullScreen="abcExitFullScreen">
                         <!-- Only when a saved session recorded this tune -->
                         <template v-if="recordingEntries.length" #sources>
                             <div class="sourceSwitch" role="group" aria-label="What to play">
@@ -373,6 +372,7 @@ import TunePlaceDialog from '@/components/TunePlaceDialog.vue';
 import AbcDisplay from '@/components/AbcDisplay';
 import ffBackend from '@/services/backend.js';
 import eventBus from '@/eventBus';
+import { navigation } from '@/router';
 
 import {
     mdiOpenInNew,
@@ -391,6 +391,8 @@ import practiceFollow from '@/services/practiceFollow.js';
 import { ScoreFollower } from '@/js/scoreFollower.mjs';
 import { transposeContour } from '@/js/scorePosition.mjs';
 
+// How long the opened version is held at the top while the page fills in.
+const REVEAL_HOLD_MS = 2000;
 // How long a touch or scroll of the page holds the practice follow's
 // auto-scroll, as in the live view; the band keeps moving meanwhile.
 const FOLLOW_MANUAL_HOLD_MS = 8000;
@@ -598,7 +600,7 @@ export default {
         // One setting open at a time: the row of controls at the bottom of the
         // screen belongs to it. What closes falls silent, as nothing would
         // show which setting is heard. A recording is the tune's, and goes on.
-        expandedIndex(open) {
+        expandedIndex(open, before) {
             if (open.length > 1) { this.expandedIndex = [open[open.length - 1]]; return; }
             (this.settings || []).forEach((setting, i) => {
                 if (i === open[0]) return;
@@ -610,11 +612,10 @@ export default {
                 }
             });
             clearTimeout(this._openedTimer);
-            if (open.length) this._openedTimer = setTimeout(() => this._showOpened(open[0]), 350);
+            if (open.length && before.length) this._openedTimer = setTimeout(() => this._showOpened(open[0]), 350);
         },
     },
     created: async function () {
-        eventBus.$emit('childViewActivated');
         this.loadTuneSets();
         eventBus.$on('tuneSetsChanged', this.loadTuneSets);
 
@@ -703,6 +704,7 @@ export default {
                 this.expandedIndex = [favouritedIndex >= 0 ? favouritedIndex : 0];
             }
             this._preferChords();
+            this.$nextTick(() => this._revealOpened());
         } catch (e) {
             console.error('Failed to load tune', e);
             this.loadError = 'Could not load tune. Please go back and try again.';
@@ -731,6 +733,7 @@ export default {
     },
     beforeDestroy: function () {
         clearTimeout(this._openedTimer);
+        if (this._stopReveal) this._stopReveal();
         // Practising this tune ends with the page.
         if (this.followSettingId !== null) {
             this._clearFollow();
@@ -1171,16 +1174,42 @@ export default {
         // A taller one closing above moves the one just opened off the top.
         _showOpened(index) {
             const panel = this.$refs.expansionPanels && this.$refs.expansionPanels.$children[index];
-            if (panel && panel.$el.getBoundingClientRect().top < 60) panel.$el.scrollIntoView();
+            const hidden = panel ? this._coveredTop() - panel.$el.getBoundingClientRect().top : 0;
+            if (hidden > 0) window.scrollBy(0, -hidden);
         },
-        scrollIntoView: function () {
-            // If it's a couple of tunes down then help the user by scrolling
-            //  the setting into view.
-            let expandedIndex = this.expandedIndex[0];
-            if (expandedIndex && expandedIndex >= 3) {
-                let panels = this.$refs.expansionPanels;
-                panels.$children[expandedIndex].$el.scrollIntoView();
-            }
+        // What stays on top of the page: the app bar, and the session bar while
+        // there is a session.
+        _coveredTop() {
+            return ['.v-app-bar', '.session-status-bar']
+                .map(selector => document.querySelector(selector))
+                .reduce((sum, el) => sum + (el ? el.offsetHeight : 0), 0);
+        },
+        // Opens the page with the version asked for at the top of the screen.
+        // The first version is there already, under the tune's name.
+        //
+        // The names, places and scores above it arrive one by one and push it
+        // down, so it is held in place for a moment, until the user touches
+        // the page. Returning to the page restores its own scroll instead.
+        _revealOpened() {
+            const index = this.expandedIndex[0];
+            if (!index || this._destroyed || navigation.wasReturnedTo()) return;
+            const align = () => {
+                const panel = this.$refs.expansionPanels && this.$refs.expansionPanels.$children[index];
+                if (!panel) return;
+                window.scrollTo(0, window.scrollY + panel.$el.getBoundingClientRect().top - this._coveredTop());
+            };
+            const touches = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+            const observer = new ResizeObserver(align);
+            const timer = setTimeout(() => this._stopReveal(), REVEAL_HOLD_MS);
+            this._stopReveal = () => {
+                clearTimeout(timer);
+                observer.disconnect();
+                touches.forEach(t => window.removeEventListener(t, this._stopReveal));
+                this._stopReveal = null;
+            };
+            touches.forEach(t => window.addEventListener(t, this._stopReveal, { passive: true }));
+            observer.observe(this.$el);
+            align();
         },
         toggleFavourite: function (settingData) {
             const sid = settingData.setting_id;
@@ -1326,10 +1355,6 @@ export default {
 
 h1 {
     font-size: x-large;
-}
-
-.expansionPanel {
-    scroll-margin-top: 60px;
 }
 
 .sourceChip {

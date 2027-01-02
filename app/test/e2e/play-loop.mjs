@@ -268,7 +268,7 @@ try {
     assert.deepEqual(await open(), [7]);
     assert.deepEqual(await rows(), [{ inList: false, atBottom: true }]);
     assert.equal(await evaluate(`window.score.paused`), true, 'a closed setting is silent');
-    assert.ok(await evaluate(`document.querySelectorAll('.expansionPanel')[7].getBoundingClientRect().top >= 0`));
+    assert.ok(await evaluate(`document.querySelectorAll('.expansionPanel')[7].getBoundingClientRect().top >= 50`));
     await head(7); await sleep(800);
     assert.deepEqual(await rows(), [], 'none open, nothing to control');
     await evaluate(`document.querySelector('#app').__vue__.$router.push('/settings').then(() => true)`);
