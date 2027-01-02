@@ -1,11 +1,12 @@
 import audioService from './audio.js';
 import ffBackend from './backend.js';
+import store from './store.js';
 import {
     buildSessionDetections,
     getAnalysisOptions,
     normaliseQueryResults,
 } from '@/js/sessionAnalysis.js';
-import { biasResultsTowardPrevious } from '@/js/biasResults.mjs';
+import { biasResultsTowardPrevious, biasResultsTowardSource } from '@/js/biasResults.mjs';
 import eventBus from '@/eventBus.js';
 
 class FileSessionAnalysisService {
@@ -120,12 +121,13 @@ class FileSessionAnalysisService {
                 const response = await ffBackend.transcribeAndQueryPCMSignal(segment, sampleRate);
                 if (response.error || !response.contour || response.contour.length < options.minContourLength) continue;
 
-                // Same bias toward the tune just detected as live listening.
+                // Same biases, toward the preferred source and the tune just detected as live listening.
                 const previousTuneId = this.detections.length > 0
                     ? this.detections[this.detections.length - 1].tuneId
                     : null;
                 const biasedResults = biasResultsTowardPrevious(
-                    response.results || [],
+                    biasResultsTowardSource(
+                        response.results || [], store.userSettings?.preferredDataset, options.minTopScore),
                     previousTuneId,
                     options.previousTuneBiasDelta,
                 );

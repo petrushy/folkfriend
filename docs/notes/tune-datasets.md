@@ -312,6 +312,25 @@ for it — and `tuneSourceUrl` returns `''` rather than guessing a folkwiki page
 asks "does this tune have a thesession.org page", and the fallback answers that
 correctly for every source.
 
+### Preferred source (January 2027)
+
+Settings → Offline Tune Database → Preferred source
+(`userSettings.preferredDataset`, `''` for none; `js/biasResults.mjs`). Results
+are ordered as if that source scored `SOURCE_BIAS` (0.05) more. **That number is
+not measured on recordings**: it was set below `CLOSE_RIVAL_GAP` (0.08).
+
+- Scores are never changed, only the order. Thresholds and the display use them.
+- A result under `minTopScore` gets no help, or it could take first place from a
+  match that counts and turn a found tune into none.
+- It runs before the previous-tune bias, so the tune being played still wins.
+- It is applied where results are used, not in the worker: `canReleaseLiveTitle`
+  must see the raw ranking.
+- A name search has no scores, so the source only decides among equal names.
+  Its results carry no `setting_id`; the worker labels them by tune id.
+- The iPhone app's page follows it, since it runs the same JavaScript. The Lock
+  Screen title (`TuneConfirmer.swift`) does not, and neither does importing a
+  native take, which only ever searched thesession.
+
 ### The service worker guard that this broke
 
 `maximumFileSizeToCacheInBytes: 20 MB` used to double as the guard keeping the

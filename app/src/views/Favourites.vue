@@ -112,14 +112,16 @@
             </div>
         </div>
 
-        <!-- Filter bar: tune type, key and tags on one row, to keep it short.
+        <!-- Filter bar: tune type, key, source, chords and tags on one row, to keep it short.
              Types and keys are picked from a menu rather than laid out as
              chips — with Swedish tunes in the mix there can be dozens of types,
              and every key besides — so only the ACTIVE ones sit in the bar,
-             each as a chip closed to remove it. Tags stay as toggle chips. -->
+             each as a chip closed to remove it. Tags stay as toggle chips.
+             Each menu sits in its own element: Vuetify moves the activator out
+             beside the menu, and chips coming and going then shuffled the bar. -->
         <div
             v-if="typeFilterOptions.length > 0 || keyFilterOptions.length > 0 || tagChips.length > 0
-                || activeTypes.length > 0 || activeKeys.length > 0"
+                || showSourceFilter || chordsCount > 0 || hasActiveChips"
             class="tag-filter-bar mb-3"
         >
             <div
@@ -139,6 +141,17 @@
                     {{ typeLabelFor(type) }}
                 </v-chip>
                 <v-chip
+                    v-for="source in activeSources"
+                    :key="'source-' + source"
+                    small
+                    color="primary"
+                    close
+                    :close-icon="icons.close"
+                    @click:close="toggleActiveSource(source)"
+                >
+                    {{ sourceLabelFor(source) }}
+                </v-chip>
+                <v-chip
                     v-for="key in activeKeys"
                     :key="'key-' + key"
                     small
@@ -149,94 +162,151 @@
                 >
                     {{ keyLabelFor(key) }}
                 </v-chip>
-                <v-menu
-                    v-if="typeFilterOptions.length > 0"
-                    v-model="typeMenu"
-                    :close-on-content-click="false"
-                    offset-y
-                    max-height="360"
-                    min-width="180"
-                >
-                    <template #activator="{ on }">
-                        <v-chip
-                            small
-                            outlined
-                            v-on="on"
-                        >
-                            <v-icon
-                                x-small
-                                left
+                <div v-if="typeFilterOptions.length > 0">
+                    <v-menu
+                        v-model="typeMenu"
+                        :close-on-content-click="false"
+                        offset-y
+                        max-height="360"
+                        min-width="180"
+                    >
+                        <template #activator="{ on }">
+                            <v-chip
+                                small
+                                outlined
+                                v-on="on"
                             >
-                                {{ icons.plus }}
-                            </v-icon>
-                            Type
-                        </v-chip>
-                    </template>
-                    <v-list dense>
-                        <v-list-item
-                            v-for="option in typeFilterOptions"
-                            :key="option.value"
-                            @click="toggleActiveType(option.value)"
-                        >
-                            <v-list-item-action class="my-0 mr-3">
                                 <v-icon
-                                    small
-                                    :color="activeTypes.includes(option.value) ? 'primary' : undefined"
+                                    x-small
+                                    left
                                 >
-                                    {{ activeTypes.includes(option.value) ? icons.checkboxOn : icons.checkboxOff }}
+                                    {{ icons.plus }}
                                 </v-icon>
-                            </v-list-item-action>
-                            <v-list-item-title>{{ option.label }}</v-list-item-title>
-                            <v-list-item-action-text class="ml-3">
-                                {{ option.count }}
-                            </v-list-item-action-text>
-                        </v-list-item>
-                    </v-list>
-                </v-menu>
-                <v-menu
-                    v-if="keyFilterOptions.length > 0"
-                    v-model="keyMenu"
-                    :close-on-content-click="false"
-                    offset-y
-                    max-height="360"
-                    min-width="180"
-                >
-                    <template #activator="{ on }">
-                        <v-chip
-                            small
-                            outlined
-                            v-on="on"
-                        >
-                            <v-icon
-                                x-small
-                                left
+                                Type
+                            </v-chip>
+                        </template>
+                        <v-list dense>
+                            <v-list-item
+                                v-for="option in typeFilterOptions"
+                                :key="option.value"
+                                @click="toggleActiveType(option.value)"
                             >
-                                {{ icons.plus }}
-                            </v-icon>
-                            Key
-                        </v-chip>
-                    </template>
-                    <v-list dense>
-                        <v-list-item
-                            v-for="option in keyFilterOptions"
-                            :key="option.value"
-                            @click="toggleActiveKey(option.value)"
-                        >
-                            <v-list-item-action class="my-0 mr-3">
+                                <v-list-item-action class="my-0 mr-3">
+                                    <v-icon
+                                        small
+                                        :color="activeTypes.includes(option.value) ? 'primary' : undefined"
+                                    >
+                                        {{ activeTypes.includes(option.value) ? icons.checkboxOn : icons.checkboxOff }}
+                                    </v-icon>
+                                </v-list-item-action>
+                                <v-list-item-title>{{ option.label }}</v-list-item-title>
+                                <v-list-item-action-text class="ml-3">
+                                    {{ option.count }}
+                                </v-list-item-action-text>
+                            </v-list-item>
+                        </v-list>
+                    </v-menu>
+                </div>
+                <div v-if="keyFilterOptions.length > 0">
+                    <v-menu
+                        v-model="keyMenu"
+                        :close-on-content-click="false"
+                        offset-y
+                        max-height="360"
+                        min-width="180"
+                    >
+                        <template #activator="{ on }">
+                            <v-chip
+                                small
+                                outlined
+                                v-on="on"
+                            >
                                 <v-icon
-                                    small
-                                    :color="activeKeys.includes(option.value) ? 'primary' : undefined"
+                                    x-small
+                                    left
                                 >
-                                    {{ activeKeys.includes(option.value) ? icons.checkboxOn : icons.checkboxOff }}
+                                    {{ icons.plus }}
                                 </v-icon>
-                            </v-list-item-action>
-                            <v-list-item-title>{{ option.label }}</v-list-item-title>
-                            <v-list-item-action-text class="ml-3">
-                                {{ option.count }}
-                            </v-list-item-action-text>
-                        </v-list-item>
-                    </v-list>
-                </v-menu>
+                                Key
+                            </v-chip>
+                        </template>
+                        <v-list dense>
+                            <v-list-item
+                                v-for="option in keyFilterOptions"
+                                :key="option.value"
+                                @click="toggleActiveKey(option.value)"
+                            >
+                                <v-list-item-action class="my-0 mr-3">
+                                    <v-icon
+                                        small
+                                        :color="activeKeys.includes(option.value) ? 'primary' : undefined"
+                                    >
+                                        {{ activeKeys.includes(option.value) ? icons.checkboxOn : icons.checkboxOff }}
+                                    </v-icon>
+                                </v-list-item-action>
+                                <v-list-item-title>{{ option.label }}</v-list-item-title>
+                                <v-list-item-action-text class="ml-3">
+                                    {{ option.count }}
+                                </v-list-item-action-text>
+                            </v-list-item>
+                        </v-list>
+                    </v-menu>
+                </div>
+                <div v-if="showSourceFilter">
+                    <v-menu
+                        v-model="sourceMenu"
+                        :close-on-content-click="false"
+                        offset-y
+                        max-height="360"
+                        min-width="180"
+                    >
+                        <template #activator="{ on }">
+                            <v-chip
+                                small
+                                outlined
+                                v-on="on"
+                            >
+                                <v-icon
+                                    x-small
+                                    left
+                                >
+                                    {{ icons.plus }}
+                                </v-icon>
+                                Source
+                            </v-chip>
+                        </template>
+                        <v-list dense>
+                            <v-list-item
+                                v-for="option in sourceFilterOptions"
+                                :key="option.value"
+                                @click="toggleActiveSource(option.value)"
+                            >
+                                <v-list-item-action class="my-0 mr-3">
+                                    <v-icon
+                                        small
+                                        :color="activeSources.includes(option.value) ? 'primary' : undefined"
+                                    >
+                                        {{ activeSources.includes(option.value) ? icons.checkboxOn : icons.checkboxOff }}
+                                    </v-icon>
+                                </v-list-item-action>
+                                <v-list-item-title>{{ option.label }}</v-list-item-title>
+                                <v-list-item-action-text class="ml-3">
+                                    {{ option.count }}
+                                </v-list-item-action-text>
+                            </v-list-item>
+                        </v-list>
+                    </v-menu>
+                </div>
+                <v-chip
+                    v-if="chordsCount > 0 || chordsOnly"
+                    small
+                    :color="chordsOnly ? 'primary' : undefined"
+                    :outlined="!chordsOnly"
+                    :aria-pressed="chordsOnly ? 'true' : 'false'"
+                    @click="chordsOnly = !chordsOnly"
+                >
+                    Has chords <span class="pl-1 caption">{{ chordsCount }}</span>
+                </v-chip>
                 <v-chip
                     v-for="tag in tagChips"
                     :key="tag"
@@ -249,7 +319,7 @@
                     {{ tag }}
                 </v-chip>
                 <v-btn
-                    v-if="activeTypes.length > 0 || activeKeys.length > 0 || activeTags.length > 0"
+                    v-if="hasActiveChips"
                     x-small
                     text
                     @click="clearFilterChips"
@@ -386,6 +456,7 @@
                     :selected="selectedIDs.has(row.settingID)"
                     :sets="row.sets"
                     :tags="row.tags"
+                    :has-chords="row.hasChords"
                     :all-tags="tagVocabulary"
                     :setting="row.setting"
                     :tune-i-d="row.tuneID"
@@ -455,6 +526,7 @@
                             :selected="selectedIDs.has(row.settingID)"
                             :sets="row.sets"
                             :tags="row.tags"
+                            :has-chords="row.hasChords"
                             :all-tags="tagVocabulary"
                             :tune-i-d="row.tuneID"
                             :source-url="row.sourceUrl"
@@ -516,6 +588,7 @@
                             :selected="selectedIDs.has(row.settingID)"
                             :sets="row.sets"
                             :tags="row.tags"
+                            :has-chords="row.hasChords"
                             :all-tags="tagVocabulary"
                             :tune-i-d="row.tuneID"
                             :source-url="row.sourceUrl"
@@ -580,6 +653,7 @@
                             :selected="selectedIDs.has(row.settingID)"
                             :sets="row.sets"
                             :tags="row.tags"
+                            :has-chords="row.hasChords"
                             :all-tags="tagVocabulary"
                             :tune-i-d="row.tuneID"
                             :source-url="row.sourceUrl"
@@ -794,8 +868,10 @@ import store from '@/services/store';
 import { indexSetsBySetting } from '@/js/setMembership.mjs';
 import FavouriteRow from '@/components/FavouriteRow';
 import utils from '@/js/utils';
-import { settingSourceUrl } from '@/js/source.mjs';
-import { typeOptions, keyOptions, keyLabel, typeLabel, matchesFacets, scopedOptions, shuffleKey } from '@/js/favouriteFacets.mjs';
+import { settingSourceUrl, datasetDisplayName } from '@/js/source.mjs';
+import {
+    typeOptions, keyOptions, sourceOptions, keyLabel, typeLabel, tuneHasChords, matchesFacets, scopedOptions, shuffleKey,
+} from '@/js/favouriteFacets.mjs';
 import { windowRows, windowGroups, INITIAL_ROW_BUDGET, ROW_BUDGET_STEP } from '@/js/rowWindow.mjs';
 import router from '@/router/index.js';
 import { hasSoundIn } from '@/js/mutedAudio.mjs';
@@ -835,8 +911,11 @@ export default {
             activePlaceIDs: Array.isArray(persisted.activePlaceIDs) ? persisted.activePlaceIDs : [],
             activeTypes: Array.isArray(persisted.activeTypes) ? persisted.activeTypes : [],
             activeKeys: Array.isArray(persisted.activeKeys) ? persisted.activeKeys : [],
+            activeSources: Array.isArray(persisted.activeSources) ? persisted.activeSources : [],
+            chordsOnly: persisted.chordsOnly === true,
             typeMenu: false,
             keyMenu: false,
+            sourceMenu: false,
             // Sightings and places, loaded once and refreshed on the event —
             // filtering must not hit IndexedDB per row.
             sightings: [],
@@ -919,7 +998,7 @@ export default {
             return this.icons.groupTag;
         },
         filteredItems() {
-            const filtered = this._filterItems(this.activeTypes, this.activeKeys);
+            const filtered = this._filterItems();
             const sorted = [...filtered];
             switch (this.sortBy) {
             case 'random':
@@ -990,10 +1069,25 @@ export default {
         },
         // Counted over the current view (all filters but the facet's own).
         typeFilterOptions() {
-            return scopedOptions(this._filterItems([], this.activeKeys), typeOptions, this.activeTypes, this.favouriteItems);
+            return scopedOptions(this._filterItems({ types: [] }), typeOptions, this.activeTypes, this.favouriteItems);
         },
         keyFilterOptions() {
-            return scopedOptions(this._filterItems(this.activeTypes, []), keyOptions, this.activeKeys, this.favouriteItems);
+            return scopedOptions(this._filterItems({ keys: [] }), keyOptions, this.activeKeys, this.favouriteItems);
+        },
+        sourceFilterOptions() {
+            return scopedOptions(this._filterItems({ sources: [] }), sourceOptions, this.activeSources, this.favouriteItems);
+        },
+        // With every favourite from one source there is nothing to choose.
+        showSourceFilter() {
+            return this.activeSources.length > 0 || sourceOptions(this.favouriteItems).length > 1;
+        },
+        // How many of the current view have chords, whether or not the filter is on.
+        chordsCount() {
+            return this._filterItems({ chordsOnly: false }).filter(tuneHasChords).length;
+        },
+        hasActiveChips() {
+            return this.activeTypes.length > 0 || this.activeKeys.length > 0
+                || this.activeSources.length > 0 || this.chordsOnly || this.activeTags.length > 0;
         },
         // Tags on the favourites in the current view: the filter chips and
         // tag grouping, which describe what is on screen.
@@ -1141,6 +1235,8 @@ export default {
         activePlaceIDs: { handler() { this._persistFilterState(); this._resetRowBudget(); }, deep: true },
         activeTypes: { handler() { this._persistFilterState(); this._resetRowBudget(); }, deep: true },
         activeKeys: { handler() { this._persistFilterState(); this._resetRowBudget(); }, deep: true },
+        activeSources: { handler() { this._persistFilterState(); this._resetRowBudget(); }, deep: true },
+        chordsOnly() { this._persistFilterState(); this._resetRowBudget(); },
         nameFilter() { this._persistFilterState(); this._resetRowBudget(); },
         groupBy() { this._persistFilterState(); this._resetRowBudget(); },
         sortBy(value) {
@@ -1243,6 +1339,8 @@ export default {
                     activePlaceIDs: this.activePlaceIDs,
                     activeTypes: this.activeTypes,
                     activeKeys: this.activeKeys,
+                    activeSources: this.activeSources,
+                    chordsOnly: this.chordsOnly,
                     nameFilter: this.nameFilter,
                     groupBy: this.groupBy,
                     sortBy: this.sortBy,
@@ -1263,6 +1361,7 @@ export default {
                 timestamp: item.timestamp,
                 sets: this.setMemberships[String(item.result.settingID)] || [],
                 tags: item.tags || [],
+                hasChords: tuneHasChords(item),
                 setting: item.result.setting || null,
                 // Lifted out of `setting` so the tag-grouped list — which does
                 // not bind `setting` (it has no ABC preview) — can still offer
@@ -1284,12 +1383,15 @@ export default {
                 const tagSet = new Set();
                 items.forEach(i => (i.tags || []).forEach(t => tagSet.add(t)));
                 this.activeTags = this.activeTags.filter(t => tagSet.has(t));
-                // Same for a type or key whose last favourite was removed —
+                // Same for a type, key or source whose last favourite was removed —
                 // it would filter the list with no chip left to clear it.
                 const types = new Set(typeOptions(items).map(o => o.value));
                 const keys = new Set(keyOptions(items).map(o => o.value));
                 if (this.activeTypes.some(t => !types.has(t))) this.activeTypes = this.activeTypes.filter(t => types.has(t));
                 if (this.activeKeys.some(k => !keys.has(k))) this.activeKeys = this.activeKeys.filter(k => keys.has(k));
+                const sources = new Set(sourceOptions(items).map(o => o.value));
+                if (this.activeSources.some(s => !sources.has(s))) this.activeSources = this.activeSources.filter(s => sources.has(s));
+                if (this.chordsOnly && !items.some(tuneHasChords)) this.chordsOnly = false;
             });
         },
         cycleGroupBy() {
@@ -1439,15 +1541,18 @@ export default {
             if (i >= 0) this.activePlaceIDs.splice(i, 1);
             else this.activePlaceIDs.push(placeID);
         },
-        // Every filter except the type/key selections, which the caller
-        // supplies: the facet menus count with their OWN facet left out.
-        _filterItems(activeTypes, activeKeys) {
+        // Every filter that is on. The facet menus count with their OWN facet
+        // left out, so the caller can replace any of the facet selections.
+        _filterItems({
+            types = this.activeTypes, keys = this.activeKeys,
+            sources = this.activeSources, chordsOnly = this.chordsOnly,
+        } = {}) {
             const needle = (this.nameFilter || '').trim().toLowerCase();
             return this.favouriteItems.filter(item => {
                 if (this.activeTags.length > 0 && !this.activeTags.every(t => (item.tags || []).includes(t))) return false;
-                // OR within type and within key (a setting has only one of
+                // OR within type, key and source (a setting has only one of
                 // each), AND between them — see favouriteFacets.mjs.
-                if (!matchesFacets(item, activeTypes, activeKeys)) return false;
+                if (!matchesFacets(item, types, keys, sources, chordsOnly)) return false;
                 // OR across places, unlike tags which are AND. Selecting two
                 // places means "heard at either" — the useful reading, since a
                 // tune heard at *both* of two named pubs is a rare thing to ask
@@ -1484,6 +1589,14 @@ export default {
             if (i >= 0) this.activeKeys.splice(i, 1);
             else this.activeKeys.push(key);
         },
+        toggleActiveSource(source) {
+            const i = this.activeSources.indexOf(source);
+            if (i >= 0) this.activeSources.splice(i, 1);
+            else this.activeSources.push(source);
+        },
+        sourceLabelFor(source) {
+            return datasetDisplayName(source);
+        },
         keyLabelFor(key) {
             return keyLabel(key);
         },
@@ -1495,6 +1608,8 @@ export default {
         clearFilterChips() {
             this.activeTypes = [];
             this.activeKeys = [];
+            this.activeSources = [];
+            this.chordsOnly = false;
             this.activeTags = [];
         },
         typeLabelFor(type) {

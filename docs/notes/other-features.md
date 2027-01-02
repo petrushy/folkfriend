@@ -257,6 +257,21 @@ Users can star individual settings to save them to a persistent Favourites list.
 
 **Type convention:** `setting_id` / `settingID` is consistently an integer throughout. Prop types in `ResultRow`, `FavouriteRow`, and `Tune.vue` are all `Number`.
 
+### Favourites: Source and Has chords (January 2027)
+
+Two more filters beside Type and Key (`js/favouriteFacets.mjs`). Source is OR
+within itself and AND with the rest, and is offered only when the favourites
+come from more than one source. An old favourite with no `dataset` label is
+placed by its tune id (`datasetForTuneID`).
+
+"Has chords" and the chord symbol on a row both use `hasChords` from
+`js/chordVersion.mjs`, as the Tune page does, so the three never disagree. It
+looks at the starred setting only, not at other versions of the tune.
+
+Each filter menu is wrapped in its own `<div>`. Vuetify puts a `v-menu`'s
+activator beside the menu rather than inside it, so chips added and removed in
+the same flex row left the bar in a shuffled order.
+
 ### Metronome (January 2027)
 
 The metronome icon in the app bar (`MetronomeButton.vue`) opens a small panel:

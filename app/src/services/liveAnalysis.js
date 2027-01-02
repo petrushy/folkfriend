@@ -6,7 +6,7 @@ import sessionRecorder from './sessionRecorder.js';
 import {
     normaliseQueryResults, buildLiveDetections, canReleaseLiveTitle, SESSION_ANALYSIS_DEFAULTS, windowMatchesFromTunes,
 } from '@/js/sessionAnalysis.js';
-import { biasResultsTowardPrevious } from '@/js/biasResults.mjs';
+import { biasResultsTowardPrevious, biasResultsTowardSource } from '@/js/biasResults.mjs';
 import { detectionFreshness } from '@/js/detectionFreshness.mjs';
 import { MUSIC_EVIDENCE_MIN_SCORE } from '@/js/audioKeep.mjs';
 import { beginCapture, captureVerdict, captureEndMessage, MAX_CAPTURE_SECONDS } from '@/js/tuneCapture.mjs';
@@ -1367,8 +1367,11 @@ class LiveAnalysisService {
     _matchFrom(response, results, atMs, options) {
         const candidates = this._withoutRejectedTunes(results, atMs);
         if (!candidates.length) return null;
+        // The preferred source first, so the tune already heard still wins.
+        const ranked = biasResultsTowardSource(
+            candidates, store.userSettings?.preferredDataset, options.minTopScore);
         const normalized = normaliseQueryResults(biasResultsTowardPrevious(
-            candidates, this._biasTargetTuneId(), options.previousTuneBiasDelta), options);
+            ranked, this._biasTargetTuneId(), options.previousTuneBiasDelta), options);
         return normalized && {
             // Wall clock, for the gaps between sets: see startedAtMs in
             // sessionAnalysis.js.

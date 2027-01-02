@@ -1,6 +1,7 @@
-// Tune-type and key filters for the Favourites list.
+// Tune-type, key, source and chord filters for the Favourites list.
 //
-// Both come straight off the stored setting (`dance`, `mode`), so a favourite
+// All come straight off the stored setting (`dance`, `mode`, `dataset`,
+// `abc`), so a favourite
 // carries them even when the tune index is not loaded. Pure, so the rules can
 // be tested without a Vue runtime.
 //
@@ -9,6 +10,9 @@
 // has exactly ONE type and ONE key, so AND within either would filter to
 // nothing the moment a second chip is chosen — "Reel" + "Jig" means "reels or
 // jigs". Across the two it is AND again: "Jig" + "D major" is D major jigs.
+
+import { datasetDisplayName, datasetForTuneID } from './source.mjs';
+import { hasChords } from './chordVersion.mjs';
 
 const TONIC_ORDER = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
 const MODE_ORDER = ['major', 'minor', 'dorian', 'mixolydian', 'lydian', 'phrygian', 'locrian', 'aeolian', 'ionian'];
@@ -23,6 +27,20 @@ export function tuneKeyOf(item) {
     const setting = item && item.result && item.result.setting;
     const mode = setting && typeof setting.mode === 'string' ? setting.mode.trim() : '';
     return mode || null;
+}
+
+// The dataset the tune came from. Favourites saved before tunes were labelled
+// are placed by their tune id; one with neither has no source to filter on.
+export function tuneSourceOf(item) {
+    const setting = item && item.result && item.result.setting;
+    if (!setting || (!setting.dataset && !setting.tune_id)) return null;
+    return datasetForTuneID(setting.tune_id, setting.dataset);
+}
+
+// The same test as the chord symbol on the Tune page.
+export function tuneHasChords(item) {
+    const setting = item && item.result && item.result.setting;
+    return hasChords(setting && setting.abc);
 }
 
 // 'Dmajor' -> { tonic: 'D', mode: 'major' }; 'F#minor' -> { tonic: 'F#', ... }.
@@ -87,10 +105,16 @@ export function keyOptions(items) {
     return facetOptions(items, tuneKeyOf, { label: keyLabel, compare: compareKeys });
 }
 
+export function sourceOptions(items) {
+    return facetOptions(items, tuneSourceOf, { label: id => datasetDisplayName(id) });
+}
+
 // OR within a facet, AND across facets; an empty selection does not filter.
-export function matchesFacets(item, activeTypes, activeKeys) {
+export function matchesFacets(item, activeTypes, activeKeys, activeSources, chordsOnly = false) {
     if (activeTypes && activeTypes.length > 0 && !activeTypes.includes(tuneTypeOf(item))) return false;
     if (activeKeys && activeKeys.length > 0 && !activeKeys.includes(tuneKeyOf(item))) return false;
+    if (activeSources && activeSources.length > 0 && !activeSources.includes(tuneSourceOf(item))) return false;
+    if (chordsOnly && !tuneHasChords(item)) return false;
     return true;
 }
 
