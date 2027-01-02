@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -94,7 +94,7 @@ jobs:
   testflight:
     needs: build
     if: github.ref == 'refs/heads/master' && vars.APPLE_TEAM_ID != ''
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     environment: testflight
     steps:

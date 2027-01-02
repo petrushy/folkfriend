@@ -16,7 +16,7 @@ xcodebuild -project App/App.xcodeproj -scheme App -configuration Debug \
 DEVICE="$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 found = [(runtime, d["udid"]) for runtime, devices in json.load(sys.stdin)["devices"].items()
-         if ".iOS-" in runtime for d in devices if d["name"].startswith("iPhone")]
+         if ".iOS-" in runtime for d in devices if d["name"].startswith("iPhone 1")]
 key = lambda f: [int(n) for n in f[0].split(".iOS-")[1].split("-")]
 print(max(found, key=key)[1])')"
 xcrun simctl bootstatus "$DEVICE" -b > /dev/null
