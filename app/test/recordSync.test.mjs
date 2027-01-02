@@ -473,6 +473,21 @@ async function run() {
         assert.equal(sync.getFavouritesSyncState().serverSeen, true);
     });
 
+    await test('favourites the account already held are confirmed after a relaunch', async () => {
+        // The cache answers first with our write in it, and the server's answer
+        // then changes no document: docChanges() is empty.
+        const { sync, firestore } = await loadSync({ storage: { favouritesUnsynced: JSON.stringify([
+            ['1', { updatedAt: 5, deleted: false }], ['2', { updatedAt: 6, deleted: true }], ['3', { updatedAt: 9, deleted: false }]]) } });
+        sync.subscribeFavourites('u1', { applyRemote: async () => {}, seed: async () => {} });
+        const docs = [favDoc('1', 5), { id: '2', updatedAt: 6, deleted: true }, favDoc('3', 8)];
+        await listenerFor(firestore, favPath).onNext(snapshot(docs, { fromCache: true }));
+        await settle();
+        assert.equal(sync.getFavouritesSyncState().pending, 3, 'the cache confirms nothing');
+        await listenerFor(firestore, favPath).onNext(snapshot(docs, { changes: [] }));
+        await settle();
+        assert.deepEqual([...sync.pendingFavourites().keys()], ['3'], 'only the one the account holds an older copy of');
+    });
+
     await test('a dead listener is reported as not connected', async () => {
         const { sync, firestore } = await loadSync();
         sync.subscribeFavourites('u1', { applyRemote: async () => {}, seed: async () => {} });

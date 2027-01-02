@@ -231,10 +231,18 @@ export function subscribeFavourites(uid, { applyRemote, seed, retry }) {
             if (!data || data.id == null) continue;
             remoteByID.set(String(data.id), data);
             changed.push(data);
-            // Only the server's own copy confirms anything: a cached or
-            // latency-compensated document is this device's write echoed back.
-            const local = change.doc.metadata && change.doc.metadata.hasPendingWrites;
-            if (fromServer && !local && confirmFavourite(data.id, data.updatedAt)) confirmed = true;
+        }
+        // Read from the whole snapshot, not from what changed in it: once the
+        // cache already holds our write, the server's answer changes only
+        // metadata, and docChanges() leaves that out. After a relaunch nothing
+        // else would ever confirm it, and the count stayed for ever.
+        if (fromServer && favSync.pending.size) {
+            for (const d of snap.docs) {
+                // Only the server's own copy confirms anything: a document with
+                // pending writes is this device's write echoed back.
+                if (!favSync.pending.has(String(d.id)) || (d.metadata && d.metadata.hasPendingWrites)) continue;
+                if (confirmFavourite(d.id, (d.data() || {}).updatedAt)) confirmed = true;
+            }
         }
         if (fromServer) noteServerContact();
         if (fromServer && (!favSync.serverSeen || confirmed)) {

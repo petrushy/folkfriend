@@ -336,7 +336,7 @@
             <div v-if="currentUser">
                 <v-row
                     align="center"
-                    class="px-2 mb-2"
+                    class="px-2 flex-nowrap mb-2"
                 >
                     <v-icon
                         left
@@ -350,7 +350,7 @@
                      what the account has actually confirmed. -->
                 <v-row
                     align="center"
-                    class="px-2 mb-3 favouritesSyncStatus"
+                    class="px-2 flex-nowrap mb-3 favouritesSyncStatus"
                     :class="`favouritesSync-${favouritesSync.level}`"
                 >
                     <v-icon
@@ -377,7 +377,7 @@
                      this exists to show. -->
                 <v-row
                     align="center"
-                    class="px-2 mb-3 recordsSyncStatus"
+                    class="px-2 flex-nowrap mb-3 recordsSyncStatus"
                     :class="`recordsSync-${recordsSync.level}`"
                 >
                     <v-icon
