@@ -223,7 +223,7 @@ try {
     const saved = (await evaluate(readSets)).find(set => set.name === 'Set evening · set 2');
     assert.deepEqual(saved.entries.map(e => String(e.result.settingID)), ['9003', '9004']);
     assert.equal(saved.notes, 'From the session Set evening.');
-    await until(() => evaluate(`!!document.querySelector('.runHeader [title="Saved as the set Set evening · set 2"]')`),
+    await until(() => evaluate(`!!document.querySelector('.runHeader [title="Open the set Set evening · set 2"]')`),
         'saved set in run header');
     // Tick across the two sets, in reverse, and the button counts them.
     await evaluate(`(() => { const rows = [...document.querySelectorAll('tbody tr:not(.runHeader)')];

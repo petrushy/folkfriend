@@ -477,7 +477,7 @@ try {
         const cue = await evaluate(`(async () => {
             const vm = window.findVM('SetScoreView'); const tracks = window.followTracks.length;
             vm.selectEntry(0); await vm.$nextTick();
-            [...document.querySelectorAll('.set-follow-bar button')].find(b => /next tune/i.test(b.innerText)).click();
+            document.querySelector('.setControls [aria-label="Next tune"]').click();
             return vm.running && vm.activeIndex === 1 && window.followTracks.length === tracks;
         })()`);
         check('Next tune cues another entry without reopening the microphone', cue);
@@ -494,7 +494,7 @@ try {
             vm.selectEntry(0);
             await vm.stopFollow(); await vm.$nextTick();
             const capture = vm._finishedCapture; const log = capture && capture.log();
-            const button = [...document.querySelectorAll('.set-follow-bar button')].some(b => /share diagnosis/i.test(b.textContent));
+            const button = [...document.querySelectorAll('.set-score-view button')].some(b => /share diagnosis/i.test(b.textContent));
             const types = log ? [...new Set(log.events.map(e => e.type))] : [];
             const result = { summary: vm.captureSummary, button, types, seconds: log && log.audioSeconds, rate: log && log.sampleRate,
                 samples: capture ? capture.pcm().length : 0, entries: log && log.set.entries.length, remembered: localStorage.getItem('setFollowCapture') };
@@ -533,7 +533,7 @@ try {
             const prepare = display.prepareSetPlayback.bind(display);
             display.prepareSetPlayback = async (...args) => {
                 const handle = await prepare(...args); const start = handle.start;
-                handle.start = ended => { window.midiStarts.push(index); start(() => { window.midiEnds.push(index); ended(); }); };
+                handle.start = (ended, place) => { window.midiStarts.push(index); start(() => { window.midiEnds.push(index); ended(); }, place); };
                 return handle;
             };
         }
@@ -551,7 +551,7 @@ try {
     check('native synth plays complete tunes the configured number of times in order',
         !midi.error && midi.starts.join(',') === '0,0,0,1,1' && midi.ends.join(',') === midi.starts.join(',') && midi.reps.join(',') === '3,2', JSON.stringify(midi));
     check('written ABC repeats are included in each complete playback', midi.durations.length === 5 && Math.abs(midi.durations[0] - 2 * midi.durations[3]) < 0.04);
-    await evaluate(`(async () => { const vm = window.findVM('SetScoreView'); vm.midiTempo = 25; await vm.playSet(); })()`);
+    await evaluate(`(async () => { const vm = window.findVM('SetScoreView'); vm.midiTempo = 25; if (!vm.markLine) { await vm.playSet(); vm.toggleFollow(); } })()`);
     await waitFor(`!!document.querySelector('.set-score-active .followBand') && !!document.querySelector('.set-score-active .abcjs-current-note')`, 10000, 'MIDI score position');
     check('synthesized set playback marks the current note and staff row', true);
     const midiPause = await evaluate(`(() => {
