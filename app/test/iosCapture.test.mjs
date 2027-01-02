@@ -46,7 +46,7 @@ class Phone {
         });
         for (const name of ['status', 'start', 'stop', 'retry', 'beginSession', 'endSession', 'startRecording',
             'stopRecording', 'setMuted', 'windows', 'journal', 'segments', 'releaseSegment', 'storedSessions',
-            'forget', 'rejectTune']) {
+            'forget', 'rejectTune', 'preferTunes']) {
             const fn = this[`_${name}`].bind(this);
             this[name] = async args => {
                 await Promise.resolve();
@@ -125,6 +125,7 @@ class Phone {
         if (audio || !(this.files[sessionId] || []).length) delete this.files[sessionId];
     }
     _rejectTune() {}
+    _preferTunes() {}
 
     // Closes the file being written.
     cut() {
@@ -702,6 +703,20 @@ await test('practising and the live view share the microphone until the last one
     assert.equal(phone.running, true);
     await native.stop('monitor');
     assert.equal(phone.running, false);
+});
+
+await test('the preferred source reaches the phone, again after a reload, and only when it changed', async () => {
+    reset();
+    const source = { tuneIDsOf: async dataset => ({ folkwiki: '7,8', thesession: '1,2' }[dataset] || '') };
+    const sent = () => phone.calls.filter(c => c[0] === 'preferTunes').map(c => c[1].ids);
+    let { native } = await load();
+    await native.syncPreferred(source, 'folkwiki');
+    await native.syncPreferred(source, 'folkwiki');
+    assert.deepEqual(sent(), ['7,8']);
+    // The phone remembers it while the page is reloaded.
+    ({ native } = await load());
+    await native.syncPreferred(source, '');
+    assert.deepEqual(sent(), ['7,8', '']);
 });
 
 await rm(tmpDir, { recursive: true, force: true });

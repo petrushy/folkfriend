@@ -32,6 +32,12 @@ changing shared code:
   10 s after an edit. Whatever is newer is read back from the engine's journal.
 - **Deleting audio gives no space back to the phone**: WebKit's database file
   keeps its size and reuses the room.
+- **The title on the Lock Screen is chosen in Swift** (`TuneConfirmer.swift`), since
+  the page may be asleep. A rule in `liveAnalysis._matchFrom` that changes which
+  tune wins needs its counterpart there. The preferred source has one: the page
+  sends the ids of that source's tunes (`syncPreferred`).
+- CI builds the app and tries it in a simulator (`.github/workflows/ios.yml`,
+  "Builds from CI" in `docs/ios-plan.md`).
 - The install page is hidden there (`installPrompt.js`, `native`).
 - A mute is also shown on the Lock Screen and written to the engine's log.
 - Google and Dropbox sign in through the system's login page

@@ -128,6 +128,7 @@ final class SessionCapture: @unchecked Sendable {
     private var journal: FileHandle?
     private var journalCount = 0
     private var confirmer = TuneConfirmer()
+    private var preferredTunes: Set<String> = []
     private var activity: AnyObject?
     private var activityStarting = false
     private var listeningSince = Date()
@@ -247,6 +248,7 @@ final class SessionCapture: @unchecked Sendable {
             self.stepSeconds = max(2, stepSeconds)
             windows = []
             confirmer = TuneConfirmer()
+            confirmer.preferred = preferredTunes
             listeningSince = Date()
             lastTuneAt = Date()
             nextQuery = frames + max(0, Int(5 * Self.rate) - mono.count)
@@ -681,6 +683,12 @@ final class SessionCapture: @unchecked Sendable {
         guard let data = try? Data(contentsOf: Self.journalURL(Self.folder(for: id))) else { return [] }
         return data.split(separator: 0x0A).compactMap { try? JSONDecoder().decode(Window.self, from: Data($0)) }
             .filter { ($0.n ?? 0) > n }
+    }
+
+    // The tunes of the source chosen in Settings, for the Lock Screen's title.
+    func prefer(_ tuneIDs: [String]) {
+        preferredTunes = Set(tuneIDs)
+        confirmer.preferred = preferredTunes
     }
 
     func reject(_ tuneID: String) {

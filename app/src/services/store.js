@@ -446,6 +446,7 @@ class Store {
 
         // Usable immediately and synchronously by the entire application.
         this.userSettings = userSettings;
+        eventBus.$emit('userSettingsChanged');
 
         // Save for later so that when we reload the settings page / restart
         //  app, the settings are maintained.

@@ -40,6 +40,13 @@ export function startIosCapture() {
         if (!store.state.indexLoaded || store.state.indexStatus !== 'ready') return;
         native.syncIndex(ffBackend).catch(e => console.warn('Could not hand over the tune index:', e && e.message));
     };
-    eventBus.$on('indexStatusChanged', sync);
+    const prefer = () => {
+        if (store.state.indexStatus !== 'ready') return;
+        native.syncPreferred(ffBackend, store.userSettings.preferredDataset)
+            .catch(e => console.warn('Could not hand over the preferred source:', e && e.message));
+    };
+    eventBus.$on('indexStatusChanged', () => { sync(); prefer(); });
+    eventBus.$on('userSettingsChanged', prefer);
     sync();
+    prefer();
 }

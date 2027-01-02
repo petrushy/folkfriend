@@ -1,0 +1,131 @@
+name: iPhone app
+
+# Builds the iPhone app, tries it in a simulator and, from master, sends it to
+# TestFlight. Apart from deploy.yml, so it never holds up the web app.
+# Setting up TestFlight: docs/ios-plan.md, "Builds from CI".
+on:
+  push:
+    branches: [master]
+    paths: ['app/**', 'rust/**', '.github/workflows/ios.yml']
+  pull_request:
+    branches: [master]
+    paths: ['app/**', 'rust/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown, aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Install wasm-pack
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o /tmp/wasm-pack.tar.gz \
+            https://github.com/rustwasm/wasm-pack/releases/download/v0.13.1/wasm-pack-v0.13.1-aarch64-apple-darwin.tar.gz
+          tar -xzf /tmp/wasm-pack.tar.gz -C /tmp
+          cp /tmp/wasm-pack-v0.13.1-aarch64-apple-darwin/wasm-pack ~/.cargo/bin/
+
+      - name: Build the web half and the detector
+        working-directory: app
+        env:
+          VUE_APP_DROPBOX_APP_KEY: ${{ vars.VUE_APP_DROPBOX_APP_KEY }}
+        run: |
+          npm ci
+          bash download_soundfont.sh
+          npm run build:ios
+
+      # The Release build is the one people get, without the Debug-only code.
+      # Unsigned: it is signed when it is exported, in the job below.
+      - name: Build for the iPhone
+        working-directory: app/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/FolkFriend.xcarchive" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO \
+            archive > "$RUNNER_TEMP/archive.log" 2>&1 \
+            || { grep 'error:' "$RUNNER_TEMP/archive.log" | sort -u; tail -30 "$RUNNER_TEMP/archive.log"; exit 1; }
+          app="$RUNNER_TEMP/FolkFriend.xcarchive/Products/Applications/App.app"
+          test "$(ls "$app"/public/soundfont/acoustic_grand_piano-mp3/*.mp3 | wc -l)" -eq 88
+          ls "$app"/public/*.wasm "$app"/PrivacyInfo.xcprivacy "$app"/PlugIns/TuneActivity.appex > /dev/null
+          tar -czf "$RUNNER_TEMP/FolkFriend.xcarchive.tar.gz" -C "$RUNNER_TEMP" FolkFriend.xcarchive
+
+      - name: Try it in a simulator
+        run: bash app/ios/test/run-simulator.sh "$RUNNER_TEMP/simulator"
+
+      - name: Keep what the simulator showed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator
+          path: |
+            ${{ runner.temp }}/simulator/*.png
+            ${{ runner.temp }}/simulator/*.log
+            ${{ runner.temp }}/simulator/result.json
+
+      - name: Keep the build
+        if: github.ref == 'refs/heads/master'
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive
+          path: ${{ runner.temp }}/FolkFriend.xcarchive.tar.gz
+          retention-days: 3
+
+  # The key can do anything in the Apple account. It belongs to the `testflight`
+  # environment, which only master may use, and no code of the repository or of
+  # a package runs in this job.
+  testflight:
+    needs: build
+    if: github.ref == 'refs/heads/master' && vars.APPLE_TEAM_ID != ''
+    runs-on: macos-26
+    timeout-minutes: 30
+    environment: testflight
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive
+          path: ${{ runner.temp }}
+      - name: Sign and send to TestFlight
+        env:
+          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+        run: |
+          cd "$RUNNER_TEMP"
+          tar -xzf FolkFriend.xcarchive.tar.gz
+          umask 077
+          printf '%s' "$KEY" > key.p8
+          trap 'rm -f "$RUNNER_TEMP/key.p8"' EXIT
+          cat > options.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>testFlightInternalTestingOnly</key><true/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath FolkFriend.xcarchive -exportPath export \
+            -exportOptionsPlist options.plist -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/key.p8" -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID"

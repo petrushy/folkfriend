@@ -519,6 +519,12 @@ class FFBackend {
         });
     }
 
+    async tuneIDsOf(dataset) {
+        return new Promise((resolve, reject) => {
+            this.folkfriendWorker.tuneIDsOf(dataset, Comlink.proxy(resolve)).catch(reject);
+        });
+    }
+
     async attachTuneData(results) {
         return new Promise((resolve, reject) => {
             this.folkfriendWorker.attachTuneData(results, Comlink.proxy(resolve)).catch(reject);
