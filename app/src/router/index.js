@@ -6,6 +6,7 @@ import Notes from '@/views/Notes.vue';
 import Results from '@/views/Results.vue';
 import SessionAnalysis from '@/views/SessionAnalysis.vue';
 import Tune from '@/views/Tune.vue';
+import Tuner from '@/views/Tuner.vue';
 import Settings from '@/views/Settings.vue';
 import History from '@/views/History.vue';
 import Favourites from '@/views/Favourites.vue';
@@ -58,6 +59,10 @@ const routes = [{
     path: '/places',
     name: 'places',
     component: Places
+}, {
+    path: '/tuner',
+    name: 'tuner',
+    component: Tuner
 }, {
     path: '/settings',
     name: 'settings',

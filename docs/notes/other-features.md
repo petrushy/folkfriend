@@ -295,6 +295,65 @@ and the speed the score plays at.
 Tests: `metronome.test.mjs`, and `npm run test:metronome` on the built app,
 which records what Chrome really plays and measures the clicks.
 
+### Tuner (January 2027)
+
+A page in the menu (`views/Tuner.vue`): a dial that listens, and a button per
+string that plays its note. Chromatic, the violin family, and some fretted
+folk instruments (`INSTRUMENTS` in `js/tuner.mjs`).
+
+- **Measuring** (`js/pitchDetector.mjs`): McLeod's normalised autocorrelation
+  finds the period, then the same match is looked up as many periods away as
+  still agree, which divides the error. Synthetic notes with overtones: under
+  0.1 cent off at 20 dB signal to noise from a cello's C up, about 1 cent on a
+  bass's low E. ⚠️ Not measured with a real instrument.
+- **Not the Rust pitch tracker**: its bins are a third of a semitone. And not in
+  Rust at all: a reading takes 1.2 ms in JavaScript (desktop), while the WASM
+  worker can be busy with a search for seconds, which would freeze the needle.
+- **Calm** (`PitchTracker`): another note must be read three times running, then
+  a median of five and the 1 euro filter, which damps a resting pitch heavily
+  and a moving one lightly. The number, the string and "In tune" each have their
+  own hysteresis. Change these only with the wandering-bow and turning-peg tests.
+- **Two strings bowed together** repeat at a note an octave below the lower one.
+  `_isDoubleStop` recognises that by its missing overtones and shows nothing.
+- **Pure fifths** (from A, 3:2) is the default for bowed instruments, equal
+  temperament the choice beside it. Frets are always equal.
+- **The microphone is shared** (`js/tunerListener.mjs`): one that is open is read
+  along with and left open, so it works in the middle of a session. If its owner
+  closes it, the tuner opens its own. A search recording is waited for.
+- While a tone plays, the tuner does not listen: it would hear only that.
+- The iPhone engine used to send its audio four times a second, too slow for a
+  needle; it now sends every buffer (`SessionCapture.swift`). It also forgets its
+  listeners when it closes, so the tuner attaches again at every opening.
+  ⚠️ Compiled, not yet tried on a device.
+- The settings are this device's own (`localStorage` `'tuner'`).
+
+Tests: `tuner.test.mjs`, and `npm run test:tuner` on the built app.
+
+**References** (what each part rests on):
+
+- Finding the note: Philip McLeod and Geoff Wyvill, "A Smarter Way to Find
+  Pitch", Proc. International Computer Music Conference, Barcelona 2005,
+  pp. 138-141. Listed with its PDF at
+  <https://www.cs.otago.ac.nz/graphics/Geoff/tartini/papers.html>. We use its
+  normalised autocorrelation and its "first peak close enough to the highest"
+  rule. Our threshold is 0.93 of the highest peak.
+- Background on the same method: Philip McLeod's PhD thesis, University of
+  Otago, 2008,
+  <https://www.cs.otago.ac.nz/graphics/Geoff/tartini/papers/Philip_McLeod_PhD.pdf>.
+- Calming the needle: Géry Casiez, Nicolas Roussel and Daniel Vogel, "1€ Filter:
+  A Simple Speed-based Low-pass Filter for Noisy Input in Interactive Systems",
+  CHI 2012, pp. 2527-2530, <https://doi.org/10.1145/2207676.2208639>; explained at
+  <https://cristal.univ-lille.fr/~casiez/1euro>.
+- Looked at, not used: YIN, the other well-known method
+  (<https://github.com/sevagh/pitch-detection> compares the two and finds them
+  close), and a strobe display from phase differences
+  (<https://github.com/dsego/strobe-tuner>).
+- **Ours, with no paper behind them**: measuring the period many periods away,
+  the double-stop test, the three-in-a-row rule, and every threshold. They were
+  set on synthetic notes, so the tests are what supports them.
+
+No code was copied from any of these.
+
 ### Tune playback without sound (January 2027)
 
 On an iPad no tune made a sound, though ▶ changed to ⏸, while recordings and the

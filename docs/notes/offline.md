@@ -407,7 +407,8 @@ Not IndexedDB, but worth listing alongside — localStorage keys: `'userSettings
 `'favouritesLocalUpdatedAt'`, `'anthropicApiKey'` (deliberately outside
 `userSettings` so it stays out of exported backups), `'aiSummaryUsage'` and
 `'aiSummariesClearedAt'` (the local, never-synced watermark that stops a stale
-device resurrecting cleared notes), and `'metronome'` (its tempo and meter).
+device resurrecting cleared notes), `'metronome'` (its tempo and meter) and
+`'tuner'` (instrument, temperament, A).
 
 ### Offline guard in Settings (April 2026) — superseded July 2026
 

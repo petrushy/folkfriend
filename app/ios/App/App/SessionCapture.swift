@@ -568,12 +568,13 @@ final class SessionCapture: @unchecked Sendable {
         }
         record(buffer)
         if frames >= nextQuery, kept, !analysing { analyse() }
-        if let waiting = streaming, waiting.count >= Int(Self.rate / 4) { emitStream() }
+        // Every buffer, about twelve a second: the tuner's needle follows it.
+        if streaming != nil { emitStream() }
         if frames - lastLevelFrame >= Int(Self.rate / 4) { emitLevel() }
     }
 
     // The microphone, mono, for a page that wants the audio itself: a search
-    // recording, or the set view's diagnostic run.
+    // recording, the tuner, or the set view's diagnostic run.
     func stream(_ on: Bool) {
         if on { streaming = streaming ?? [] } else { emitStream(); streaming = nil }
     }

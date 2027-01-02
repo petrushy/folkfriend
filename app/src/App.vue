@@ -85,6 +85,20 @@
                         </v-list-item-content>
                     </v-list-item>
                 </router-link>
+                <router-link to="/tuner">
+                    <v-list-item @click="0">
+                        <v-list-item-action>
+                            <v-icon medium>
+                                {{ icons.gauge }}
+                            </v-icon>
+                        </v-list-item-action>
+                        <v-list-item-content>
+                            <v-list-item-title class="navBarEntry">
+                                Tuner
+                            </v-list-item-title>
+                        </v-list-item-content>
+                    </v-list-item>
+                </router-link>
                 <router-link to="/settings">
                     <v-list-item @click="0">
                         <v-list-item-action>
@@ -304,6 +318,7 @@ import {
     mdiClose,
     mdiDownload,
     mdiFormatListBulleted,
+    mdiGauge,
     mdiHelpCircleOutline,
     mdiHistory,
     mdiHeart,
@@ -367,6 +382,7 @@ export default {
             close: mdiClose,
             download: mdiDownload,
             formatListBulleted: mdiFormatListBulleted,
+            gauge: mdiGauge,
             heart: mdiHeart,
             help: mdiHelpCircleOutline,
             history: mdiHistory,
