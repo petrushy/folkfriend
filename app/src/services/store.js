@@ -45,6 +45,9 @@ const USER_SETTING_DEFAULTS = {
     // Show a very similar version of the tune that has chords, when the matched
     // one has none (js/chordVersion.mjs).
     preferChords: false,
+    // The tune database that wins a near tie in a search, or '' for none
+    // (js/biasResults.mjs).
+    preferredDataset: '',
     microphoneChoice: null,
     recordingTimeLimitSecs: 10,
     autoGainControl: false, // let the OS auto-boost quiet mic input at capture
