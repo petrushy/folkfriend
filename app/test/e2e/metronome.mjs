@@ -45,6 +45,14 @@ async function evaluate(expression) {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
 }
+// Runs a function in the page, its arguments passed as data, not as code.
+async function inPage(functionDeclaration, ...args) {
+    const { result } = await send('Runtime.evaluate', { expression: 'document' });
+    const r = await send('Runtime.callFunctionOn', { objectId: result.objectId, functionDeclaration,
+        arguments: args.map(value => ({ value })), returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+}
 async function until(fn, label, timeout = 15000) {
     const end = Date.now() + timeout;
     while (Date.now() < end) { if (await fn()) return; await sleep(100); }
@@ -98,8 +106,11 @@ try {
         });
     })()`);
     await send('Page.navigate', { url: `${origin}/tune?tuneID=1&settingID=1001` });
-    const click = selector => evaluate(`(e => { if (!e) throw new Error('missing: ' + ${JSON.stringify(selector)}); e.click(); })(document.querySelector(${JSON.stringify(selector)}))`);
-    const exists = selector => evaluate(`!!document.querySelector(${JSON.stringify(selector)})`);
+    const click = selector => inPage(`function (selector) {
+        const e = this.querySelector(selector);
+        if (!e) throw new Error('missing: ' + selector);
+        e.click(); }`, selector);
+    const exists = selector => inPage('function (selector) { return !!this.querySelector(selector); }', selector);
     const panel = () => evaluate(`(document.querySelector('.menuable__content__active .metronomePanel')?.textContent || '').replace(/\\s+/g, ' ')`);
     const fromScore = '[aria-label="Metronome at this tune\'s beat and speed"]';
     await until(() => exists(fromScore), 'the score');
@@ -171,8 +182,10 @@ try {
     assert.match(await evaluate(`localStorage.getItem('metronome')`), /^\{"meter":"6\/8","bpm":125,/);
     console.log('✓ A new tempo is played, and remembered');
 
-    const type = (label, value) => evaluate(`(async () => { const rest = () => new Promise(r => setTimeout(r, 50)); const i = [...document.querySelectorAll('.metronomePanel .v-text-field')].find(f => f.textContent.includes(${JSON.stringify(label)})).querySelector('input');
-        i.focus(); await rest(); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input')); await rest(); i.blur(); await rest(); })()`);
+    const type = (label, value) => inPage(`async function (label, value) {
+        const rest = () => new Promise(r => setTimeout(r, 50));
+        const i = [...this.querySelectorAll('.metronomePanel .v-text-field')].find(f => f.textContent.includes(label)).querySelector('input');
+        i.focus(); await rest(); i.value = value; i.dispatchEvent(new Event('input')); await rest(); i.blur(); await rest(); }`, label, value);
     await click('.metronomePanel .v-input--switch input');
     await until(async () => (await panel()).includes('Every (bars)'), 'the speed-up fields');
     await type('Faster by', '9999');
