@@ -14,6 +14,7 @@ export const NEWS = Object.freeze([{
     title: 'Play-along, tuner and metronome',
     items: [
         { name: 'Play-along', text: 'When the app plays a tune as MIDI and the tune has chords, you can turn down the melody and practise it over the chords.' },
+        { name: 'Line marking', text: 'When the app plays a tune as MIDI, it can mark the line as well as the note, as in the live view. Turn it on with the highlighter button under the score.' },
         { name: 'Tuner', to: '/tuner', text: 'In the menu. Equal temperament, pure fifths, just intonation or quarter-comma meantone.' },
         { name: 'Metronome', text: 'Tap its icon at the top of any page. It knows the meters in the tune databases, and can speed up by itself while you practise.' },
     ],
