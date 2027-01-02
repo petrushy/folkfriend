@@ -68,18 +68,53 @@ await step('News opens from the menu', async () => {
 });
 
 let tune = null;
-await step('A recorded session lists the tune that is played', async () => {
+let sessionID = null;
+await step('A recorded session lists the two tunes that are played', async () => {
     await go('/session-analysis');
     await press('button', 'New session');
     const audio = await until(() => all('.v-dialog--active input[role=switch]')[0], 'the audio switch');
     if (audio.getAttribute('aria-checked') !== 'true') audio.click();
     await sleep(500);
     await press('.v-dialog--active button', 'Start capturing now');
-    tune = await until(() => (component('SessionAnalysisView') || { activeDetections: [] }).activeDetections[0], 'a tune', 60);
+    const view = () => component('SessionAnalysisView');
+    tune = await until(() => view() && view().activeDetections[0], 'a tune', 60);
+    await until(() => view().activeDetections.length > 1, 'the second tune', 90);
     await sleep(15000);
+    sessionID = view().audioSessionId;
+    const titles = view().activeDetections.map(d => d.title).join(', ');
     await press('button[aria-label^="Close this session"]');
     await sleep(5000);
-    return tune.title;
+    return titles;
+});
+
+await step('The set plays from the recording, and goes on to its next tune', async () => {
+    await go({ name: 'session-analysis', query: { session: sessionID } });
+    await press(label('Listen to this set in the recording'), '', 30);
+    const player = component('SessionAudioPlayer');
+    await until(() => player.playing && player.currentSeconds > 0, 'the recording', 30);
+    const second = player.detections[1];
+    const change = player.audioSpan(second).from;
+    await player.playFrom(change - 3, { autoplay: true });
+    await until(() => player.currentSeconds > change + 3, 'the next tune', 20);
+    const playing = player.playing;
+    if (playing) await press(label('Pause the set'));
+    if (!playing) throw new Error(player.error || 'it stopped at the next tune');
+    return `went on past ${change.toFixed(1)} s`;
+});
+
+await step('The set is saved and plays as MIDI, one tune after the other', async () => {
+    await press('.runHeader button', 'Save as set');
+    await press('.v-dialog--active button', 'Add to set');
+    await sleep(1000);
+    await go('/sets');
+    await press('.set-row button[title="Play set"]');
+    const view = await until(() => component('SetScoreView'), 'the scores');
+    await until(() => view.error || view.midiStatus === 'playing', 'the sound', 60);
+    if (view.error) throw new Error(view.error);
+    await press(label('Next tune'));
+    await until(() => view.error || (view.midiStatus === 'playing' && view.midiIndex === 1), 'the second tune', 40);
+    await press(label('Pause set'));
+    if (view.error) throw new Error(view.error);
 });
 
 const button = name => all('.playButtons button').find(b => shown(b) && has(name)(b));

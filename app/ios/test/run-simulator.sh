@@ -21,14 +21,17 @@ key = lambda f: [int(n) for n in f[0].split(".iOS-")[1].split("-")]
 print(max(found, key=key)[1])')"
 xcrun simctl bootstatus "$DEVICE" -b > /dev/null
 
-# A tune, over and over, as the microphone.
-python3 - ../../rust/wavs/the_golden_keyboard.wav "$OUT/music.wav" <<'PY'
+# Two reels, 48 seconds of each in turn, as the microphone.
+python3 - "$OUT/music.wav" ../../rust/wavs/the_golden_keyboard.wav ../../rust/wavs/farewell_to_ireland.wav <<'PY'
 import sys, wave
-with wave.open(sys.argv[1]) as tune, wave.open(sys.argv[2], 'wb') as out:
-    out.setparams(tune.getparams())
-    sound = tune.readframes(tune.getnframes())
-    for _ in range(60):
-        out.writeframes(sound)
+with wave.open(sys.argv[1], 'wb') as out:
+    for turn in range(12):
+        with wave.open(sys.argv[2 + turn % 2]) as tune:
+            if turn == 0:
+                out.setparams(tune.getparams())
+            sound = tune.readframes(tune.getnframes())
+        for _ in range(6):
+            out.writeframes(sound)
 PY
 
 xcrun simctl uninstall "$DEVICE" "$APP_ID" || true
