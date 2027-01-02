@@ -113,6 +113,21 @@
                         </v-list-item-content>
                     </v-list-item>
                 </router-link>
+                <router-link to="/news" class="navNews">
+                    <v-list-item @click="0">
+                        <v-list-item-action>
+                            <v-icon medium>
+                                {{ icons.news }}
+                            </v-icon>
+                        </v-list-item-action>
+                        <v-list-item-content>
+                            <v-list-item-title class="navBarEntry">
+                                News
+                                <v-chip v-if="news.unseen.length" x-small color="primary" class="ml-2">New</v-chip>
+                            </v-list-item-title>
+                        </v-list-item-content>
+                    </v-list-item>
+                </router-link>
                 <router-link to="/help">
                     <v-list-item @click="0">
                         <v-list-item-action>
@@ -165,13 +180,22 @@
             :color="$vuetify.theme.dark ? undefined : 'white'"
             elevate-on-scroll
         >
-            <v-icon
+            <!-- The dot: there is a News post this device has not seen. -->
+            <v-badge
                 v-if="hamburgerState === hamburgerStates.hamburger"
-                color="primary"
-                @click.stop="drawer = !drawer"
+                :value="news.unseen.length > 0"
+                dot
+                overlap
+                color="secondary"
             >
-                {{ icons.menu }}
-            </v-icon>
+                <v-icon
+                    color="primary"
+                    :aria-label="news.unseen.length ? 'Menu, with news' : 'Menu'"
+                    @click.stop="drawer = !drawer"
+                >
+                    {{ icons.menu }}
+                </v-icon>
+            </v-badge>
             <v-icon
                 v-else-if="hamburgerState === hamburgerStates.back"
                 color="primary"
@@ -328,6 +352,7 @@ import {
     mdiMicrophone,
     mdiMusicClefTreble,
     mdiMusicNote,
+    mdiNewspaperVariantOutline,
     mdiPause,
     mdiPlay,
     mdiStar,
@@ -343,6 +368,7 @@ import SessionStatusBar from '@/components/SessionStatusBar.vue';
 import liveAnalysisService from '@/services/liveAnalysis.js';
 import LiveViewHost from '@/components/LiveViewHost.vue';
 import { liveView, openLiveView } from '@/services/liveView.js';
+import { newsState } from '@/services/news.js';
 import { installState } from '@/services/installPrompt.js';
 import MetronomeButton from '@/components/MetronomeButton.vue';
 import SessionAudioPlayer from '@/components/SessionAudioPlayer.vue';
@@ -371,6 +397,7 @@ export default {
         playerHost,
         liveView,
         installState,
+        news: newsState,
         // The mini player appears once something has played, and stays
         // (paused or not) until closed, so a pause is never a dead end.
         miniPlayerOpen: false,
@@ -391,6 +418,7 @@ export default {
             menu: mdiMenu,
             microphone: mdiMicrophone,
             musicNote: mdiMusicNote,
+            news: mdiNewspaperVariantOutline,
             pause: mdiPause,
             play: mdiPlay,
             star: mdiStar,
