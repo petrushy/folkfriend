@@ -13,6 +13,7 @@ export const NEWS = Object.freeze([{
     date: '2027-01-02',
     title: 'Play-along, tuner and metronome',
     items: [
+        { name: 'Other libraries', text: 'On a tune\'s page, find it in the other tune databases you use, by name and by melody in any key. Search results now show which database each tune is from.' },
         { name: 'Play-along', text: 'When the app plays a tune as MIDI and the tune has chords, you can turn down the melody and practise it over the chords.' },
         { name: 'Tuner', to: '/tuner', text: 'In the menu. Equal temperament, pure fifths, just intonation or quarter-comma meantone.' },
         { name: 'Metronome', text: 'Tap its icon at the top of any page. It knows the meters in the tune databases, and can speed up by itself while you practise.' },

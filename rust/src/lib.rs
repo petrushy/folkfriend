@@ -120,6 +120,17 @@ impl FolkFriend {
     ) -> Result<Vec<String>, query::QueryError> {
         self.query_engine.aliases_from_tune_id(tune_id)
     }
+
+    pub fn similar_tunes(
+        &self,
+        contour: &str,
+        candidates: &[index::schema::TuneID],
+        min_score: f32,
+        limit: usize,
+    ) -> Result<Vec<query::similar::SimilarTune>, query::QueryError> {
+        self.query_engine
+            .similar_tunes(contour, candidates, min_score, limit)
+    }
 }
 
 // Define a WASM-safe version of this FolkFriend class. The key point is that
@@ -276,6 +287,25 @@ impl FolkFriendWASM {
                 "error": "Aliases from tune ID query error".to_string()
             })
             .to_string()
+        }
+    }
+
+    /// `candidates` is a JSON array of tune ids. See query/similar.rs.
+    pub fn similar_tunes(
+        &self,
+        contour: &str,
+        candidates: &str,
+        min_score: f32,
+        limit: usize,
+    ) -> String {
+        let candidates: Vec<index::schema::TuneID> =
+            serde_json::from_str(candidates).unwrap_or_default();
+        match self.ff.similar_tunes(contour, &candidates, min_score, limit) {
+            Ok(similar) => json!(similar).to_string(),
+            Err(_) => json!({
+                "error": "Similar tunes query error".to_string()
+            })
+            .to_string(),
         }
     }
 }

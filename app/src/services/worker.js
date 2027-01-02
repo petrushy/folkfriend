@@ -18,6 +18,12 @@ import {
     isDefinitelyOffline,
     NetworkUnavailableError,
 } from '@/services/tuneIndexNetwork';
+import {
+    combineMatches,
+    MAX_MATCHES,
+    NameMatcher,
+    SIMILAR_MELODY,
+} from '@/js/otherLibraries.mjs';
 
 // Index lifecycle. Every one of these is terminal-or-progressing — there is no
 // state the app can get stuck in silently, which was the old design's flaw:
@@ -1744,6 +1750,60 @@ class FolkFriendWASMWrapper {
             });
         }
         cb(partners);
+    }
+
+    // The tune on screen in the OTHER loaded datasets, by melody and by name
+    // (js/otherLibraries.mjs). `dataset` is the tune's own, `contour` and
+    // `names` are passed in because a favourite can be on screen while its own
+    // dataset is not loaded. Answers { searched, matches }: `searched` is the
+    // datasets looked in, so that an empty list can say where it looked.
+    async otherLibraryMatches({ dataset, contour, names }, cb) {
+        await this.loadedWASM;
+        if (!(await this._indexIsUsable())) { cb({ searched: [], matches: [] }); return; }
+        const wasm = this.folkfriendWASM;
+        const datasetByTune = this.datasetByTune;
+        const candidates = Object.keys(datasetByTune)
+            .filter(tuneID => datasetByTune[tuneID] !== dataset);
+        const searched = [...new Set(candidates.map(tuneID => datasetByTune[tuneID]))].sort();
+        if (!candidates.length) { cb({ searched, matches: [] }); return; }
+
+        const parseArray = text => {
+            const parsed = JSON.parse(text);
+            return Array.isArray(parsed) ? parsed : [];
+        };
+        const matcher = new NameMatcher(names);
+        if (!matcher.empty) {
+            for (const tuneID of candidates) {
+                matcher.add(tuneID, parseArray(await wasm.aliases_from_tune_id(tuneID)));
+            }
+        }
+        const nameIDs = matcher.tuneIDs();
+        const similar = async (ids, minScore) => parseArray(
+            await wasm.similar_tunes(contour || '', JSON.stringify(ids), minScore, MAX_MATCHES));
+        const combined = combineMatches({
+            melody: await similar(candidates, SIMILAR_MELODY),
+            named: nameIDs.length ? await similar(nameIDs, 0) : [],
+            nameIDs,
+        });
+
+        const matches = [];
+        for (const match of combined) {
+            const settings = parseArray(await wasm.settings_from_tune_id(match.tuneID));
+            const aliases = parseArray(await wasm.aliases_from_tune_id(match.tuneID));
+            const entry = settings.find(([id]) => String(id) === match.settingID) || settings[0];
+            if (!entry || !aliases.length) continue;
+            const [settingID, setting] = entry;
+            matches.push({
+                ...match,
+                settingID: String(settingID),
+                name: aliases[0],
+                dataset: datasetByTune[match.tuneID],
+                dance: setting.dance,
+                mode: setting.mode,
+                abc: this.abcStringBySetting[settingID] || '',
+            });
+        }
+        cb({ searched, matches });
     }
 
     async aliasesFromTuneID(tuneID, cb) {
