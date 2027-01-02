@@ -1703,6 +1703,19 @@ class FolkFriendWASMWrapper {
         cb(settingsIncludingAbc);
     }
 
+    // Tune id -> its type (reel, jig, polska…), for those of `tuneIDs` that
+    // have one. Empty when the index is unavailable.
+    async tuneTypes(tuneIDs, cb) {
+        await this.loadedWASM;
+        const types = {};
+        if (await this._indexIsUsable()) {
+            for (const id of tuneIDs) {
+                if (this.danceByTune[id]) types[id] = this.danceByTune[id];
+            }
+        }
+        cb(types);
+    }
+
     // The tunes most often played in a set with `tuneID`, from thesession.org
     // member sets and recording tracks (see the data repo's
     // thesession_sets.py). Each partner is resolved against the LOADED index

@@ -107,6 +107,13 @@ notes ("From the session …") prefilled. Rows show the sets that already hold
 the tune. Remove is an × icon now, to make room. Pure rules in
 `js/sessionSets.mjs`.
 
+- **A set is drawn as one frame** (January 2027): each run is its own `<tbody>`,
+  a card on a phone, a side bar with gaps around it on a wide screen. Before,
+  nothing told whether a heading belonged to the tunes above or below it, or
+  that a lone tune after a set was outside it.
+- **The tune type on a row is looked up, not stored** (`loadTuneTypes`, worker
+  `tuneTypes`): from the index, else from a starred setting. Without either
+  the row shows only its length.
 - **A row names a TUNE, not a setting.** Its setting is whichever scored best in
   that window — near arbitrary for a tune with dozens — so the dialog takes a
   `tunes` batch, resolves each via `settingsForSetTune`, picks **a starred

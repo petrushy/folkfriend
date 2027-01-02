@@ -247,7 +247,13 @@ export default service;
 `;
 
 const FAKE_BACKEND = `
-export default { async settingsFromTuneID() { return []; } };
+export const __types = {};
+export default {
+    async settingsFromTuneID() { return []; },
+    async tuneTypes(ids) {
+        return Object.fromEntries(ids.filter(id => __types[id]).map(id => [id, __types[id]]));
+    },
+};
 `;
 
 const FAKE_MDI = `
@@ -411,6 +417,7 @@ export function sessionConflictMessage() { return __state.conflict; }
         // Making sets: the run and selection rules are pure, and the point of
         // the cases below is that the view uses them, so they are real too.
         ["from '@/js/mutedAudio.mjs'", `from '${path.join(srcDir, 'js', 'mutedAudio.mjs')}'`],
+        ["from '@/js/favouriteFacets.mjs'", `from '${path.join(srcDir, 'js', 'favouriteFacets.mjs')}'`],
         ["from '@/js/sessionSets.mjs'", `from '${path.join(srcDir, 'js', 'sessionSets.mjs')}'`],
         ["from '@/js/setMembership.mjs'", `from '${path.join(srcDir, 'js', 'setMembership.mjs')}'`],
     ];
@@ -1734,6 +1741,29 @@ await test('a run is named by a set only when it played every tune of that set',
     assert.deepEqual(second.includes, []);
     assert.equal(first.number, null, 'a saved run is called by its set name, not a number');
     assert.equal(second.number, 1, 'so the unnamed runs are numbered without a gap');
+});
+
+await test('rows show the type of tune, from a starred setting until the index is loaded', async () => {
+    const { vm, settle, store, bus, component } = await mountView({ indexLoaded: false });
+    const backend = await import(path.join(tmpDir, 'fake-backend.mjs'));
+    Object.assign(backend.__types, { 1: 'jig', 2: 'reel', 7: 'polska' });
+    await settle();
+    store.__liveSessions.push(pausedEvening());
+    store.__favourites.push({ result: { settingID: '20', setting: { tune_id: 2, dance: 'hornpipe', abc: 'A' } } });
+    await vm.refreshPastSessions();
+    vm.selectSession('eve');
+    const shown = () => vm.activeDetections.map(vm.tuneTypeFor);
+    assert.deepEqual(shown(), ['', 'hornpipe', '', '']);
+    bus.__fire('indexLoaded');
+    await settle();
+    assert.deepEqual(shown(), ['jig', 'reel', '', ''], 'the index answers, and an unknown tune shows nothing');
+    // Another tune chosen for a row: the watcher looks the new one up.
+    vm.activeDetections[2].selectedTuneId = 7;
+    assert.equal(vm.shownTuneIDs, '1,2,7,4');
+    component.watch.shownTuneIDs.call(vm);
+    await settle();
+    assert.deepEqual(shown(), ['jig', 'reel', 'polska', '']);
+    assert.ok(vm.savedTunes().every(tune => !('dance' in tune) && !('type' in tune)), 'looked up, not stored');
 });
 
 await rm(tmpDir, { recursive: true, force: true });
