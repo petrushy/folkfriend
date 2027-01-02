@@ -532,16 +532,16 @@ class FFBackend {
         });
     }
 
-    async tuneTypes(tuneIDs) {
+    async setPartnersFromTuneID(tuneID) {
         return new Promise((resolve, reject) => {
-            this.folkfriendWorker.tuneTypes(tuneIDs, Comlink.proxy(resolve))
+            this.folkfriendWorker.setPartnersFromTuneID(tuneID, Comlink.proxy(resolve))
                 .catch(reject);
         });
     }
 
-    async setPartnersFromTuneID(tuneID) {
+    async dancesFromTuneIDs(tuneIDs) {
         return new Promise((resolve, reject) => {
-            this.folkfriendWorker.setPartnersFromTuneID(tuneID, Comlink.proxy(resolve))
+            this.folkfriendWorker.dancesFromTuneIDs(tuneIDs, Comlink.proxy(resolve))
                 .catch(reject);
         });
     }

@@ -247,11 +247,11 @@ export default service;
 `;
 
 const FAKE_BACKEND = `
-export const __types = {};
+export const __dances = {};
 export default {
     async settingsFromTuneID() { return []; },
-    async tuneTypes(ids) {
-        return Object.fromEntries(ids.filter(id => __types[id]).map(id => [id, __types[id]]));
+    async dancesFromTuneIDs(ids) {
+        return Object.fromEntries(ids.filter(id => __dances[id]).map(id => [id, __dances[id]]));
     },
 };
 `;
@@ -417,7 +417,6 @@ export function sessionConflictMessage() { return __state.conflict; }
         // Making sets: the run and selection rules are pure, and the point of
         // the cases below is that the view uses them, so they are real too.
         ["from '@/js/mutedAudio.mjs'", `from '${path.join(srcDir, 'js', 'mutedAudio.mjs')}'`],
-        ["from '@/js/favouriteFacets.mjs'", `from '${path.join(srcDir, 'js', 'favouriteFacets.mjs')}'`],
         ["from '@/js/sessionSets.mjs'", `from '${path.join(srcDir, 'js', 'sessionSets.mjs')}'`],
         ["from '@/js/setMembership.mjs'", `from '${path.join(srcDir, 'js', 'setMembership.mjs')}'`],
     ];
@@ -1743,27 +1742,70 @@ await test('a run is named by a set only when it played every tune of that set',
     assert.equal(second.number, 1, 'so the unnamed runs are numbered without a gap');
 });
 
+await test('the list is split by tune type, and a correction to another type splits it again', async () => {
+    const { __dances } = await import(path.join(tmpDir, 'fake-backend.mjs'));
+    Object.assign(__dances, { 1: 'jig', 2: 'reel', 3: 'slip jig' });
+    const { vm, settle, store, component } = await mountView({ indexLoaded: true });
+    await settle();
+    // Not in the index, so its type comes from the favourite.
+    store.__favourites.push({ result: { settingID: '40', setting: { tune_id: 4, dance: 'slip jig', abc: 'X:1' } } });
+    // A short stop between the first two: a new type needs one.
+    const evening = pausedEvening();
+    Object.assign(evening.tunes[1], { startSeconds: 141, startedAtMs: T + 141000 });
+    store.__liveSessions.push(evening);
+    await vm.refreshPastSessions();
+    vm.selectSession('eve');
+    await component.watch.detectedTuneIDs.call(vm);
+    await settle();
+    assert.deepEqual(vm.detectionRuns.map(r => r.rows.length), [1, 1, 2]);
+    vm.activeDetections[1].selectedTuneId = 1;
+    assert.deepEqual(vm.detectionRuns.map(r => r.rows.length), [2, 2]);
+    for (const id of Object.keys(__dances)) delete __dances[id];
+});
+
+await test('types not known before the index loaded are asked for again when it has', async () => {
+    const { __dances } = await import(path.join(tmpDir, 'fake-backend.mjs'));
+    const { vm, settle, store, bus } = await mountView({ indexLoaded: false });
+    await settle();
+    // A short stop between the first two: a new type needs one.
+    const evening = pausedEvening();
+    Object.assign(evening.tunes[1], { startSeconds: 141, startedAtMs: T + 141000 });
+    store.__liveSessions.push(evening);
+    await vm.refreshPastSessions();
+    vm.selectSession('eve');
+    await vm.loadTuneTypes();
+    assert.deepEqual(vm.detectionRuns.map(r => r.rows.length), [2, 2]);
+    Object.assign(__dances, { 1: 'jig', 2: 'reel' });
+    bus.__fire('indexLoaded');
+    await settle();
+    assert.deepEqual(vm.detectionRuns.map(r => r.rows.length), [1, 1, 2]);
+    for (const id of Object.keys(__dances)) delete __dances[id];
+});
+
 await test('rows show the type of tune, from a starred setting until the index is loaded', async () => {
     const { vm, settle, store, bus, component } = await mountView({ indexLoaded: false });
     const backend = await import(path.join(tmpDir, 'fake-backend.mjs'));
-    Object.assign(backend.__types, { 1: 'jig', 2: 'reel', 7: 'polska' });
     await settle();
     store.__liveSessions.push(pausedEvening());
     store.__favourites.push({ result: { settingID: '20', setting: { tune_id: 2, dance: 'hornpipe', abc: 'A' } } });
     await vm.refreshPastSessions();
     vm.selectSession('eve');
+    component.watch.detectedTuneIDs.call(vm);
+    await settle();
     const shown = () => vm.activeDetections.map(vm.tuneTypeFor);
     assert.deepEqual(shown(), ['', 'hornpipe', '', '']);
+    Object.assign(backend.__dances, { 1: 'jig', 2: 'reel', 7: 'polska' });
     bus.__fire('indexLoaded');
     await settle();
     assert.deepEqual(shown(), ['jig', 'reel', '', ''], 'the index answers, and an unknown tune shows nothing');
     // Another tune chosen for a row: the watcher looks the new one up.
     vm.activeDetections[2].selectedTuneId = 7;
-    assert.equal(vm.shownTuneIDs, '1,2,7,4');
-    component.watch.shownTuneIDs.call(vm);
+    assert.equal(vm.detectedTuneIDs, '1,2,7,4');
+    component.watch.detectedTuneIDs.call(vm);
     await settle();
     assert.deepEqual(shown(), ['jig', 'reel', 'polska', '']);
     assert.ok(vm.savedTunes().every(tune => !('dance' in tune) && !('type' in tune)), 'looked up, not stored');
+    for (const id of Object.keys(backend.__dances)) delete backend.__dances[id];
 });
 
 await rm(tmpDir, { recursive: true, force: true });

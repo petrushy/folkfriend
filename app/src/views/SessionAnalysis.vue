@@ -1026,9 +1026,8 @@ import { saveImportedSession } from '@/services/sessionImport.js';
 import { largestMp3Bytes } from '@/js/mp3Convert.mjs';
 import { conversion, isHeavyHere } from '@/services/mp3Conversion.js';
 import { hasSound } from '@/js/mutedAudio.mjs';
-import { tuneTypeOf } from '@/js/favouriteFacets.mjs';
 import { groupIntoRuns, selectionKey, setNameFromSession } from '@/js/sessionSets.mjs';
-import { setsPlayedInRun } from '@/js/setMembership.mjs';
+import { setsPlayedInRun, setTuneIDs } from '@/js/setMembership.mjs';
 import {
     defaultImportStart, fromDateTimeLocal, nameFromFileName, shouldImportAsMp3, toDateTimeLocal,
 } from '@/js/sessionImport.mjs';
@@ -1147,13 +1146,14 @@ export default {
             // Tune ids with a starred setting: such a tune can go into a set
             // even with no index loaded, since the favourite carries its ABC.
             favouriteTuneIDs: [],
-            // Tune id -> reel, jig, polska… for the rows on screen. Looked up,
-            // never stored with the session.
-            tuneTypes: {},
             // Rows ticked for a set, by selectionKey — which survives a live
             // re-cluster, where a row's id does not.
             selectedRowKeys: [],
             tuneSets: [],
+            // tune id -> reel, jig, polska… as the source labels it, or '' once
+            // asked for and not known. Shown on the rows, and splits the list
+            // by type. Looked up, never stored with the session.
+            tuneTypeLabels: {},
             icons: {
                 plan: mdiCalendarPlus,
                 more: mdiDotsVertical,
@@ -1239,7 +1239,7 @@ export default {
         // figure and offers ▶ on rows whose audio is not there.
         audioSessionId() { this.refreshAudioSessions(); this.storagePanel = undefined; },
         sessionNeedsReview(value) { if (value) this.storagePanel = 0; },
-        shownTuneIDs() { this.loadTuneTypes(); },
+        detectedTuneIDs() { this.loadTuneTypes(); },
         // A ticked row that has gone (removed, merged into its neighbour by a
         // re-cluster) is dropped rather than resurfacing later.
         activeDetections(rows) {
@@ -1262,10 +1262,10 @@ export default {
             if (this.viewMode === 'history') return this.savedDetections;
             return this.viewMode === 'file' ? this.file.detections : this.live.detections;
         },
-        // As one string, so that the live list being rebuilt every few seconds
-        // with the same tunes in it does not count as a change.
-        shownTuneIDs() {
-            return [...new Set(this.activeDetections.map(row => row.selectedTuneId || row.tuneId).filter(Boolean))].join(',');
+        // As one string, so that the watcher fires when a tune is new or
+        // corrected and not on every live update.
+        detectedTuneIDs() {
+            return [...new Set(this.activeDetections.map(r => r.selectedTuneId || r.tuneId).filter(Boolean))].join(',');
         },
         // The list split into the sets it was played in. Runs of one tune
         // get no header and no number.
@@ -1273,7 +1273,11 @@ export default {
             const rows = this.activeDetections;
             const windowSeconds = this.viewMode === 'history' ? 10 : (Number(this.analysisSettings.windowSeconds) || 10);
             let number = 0;
-            return groupIntoRuns(rows, { windowSeconds }).map(run => {
+            return groupIntoRuns(rows, {
+                windowSeconds,
+                typeOf: r => this.tuneTypeLabels[r.selectedTuneId || r.tuneId],
+                savedSets: this.tuneSets.map(setTuneIDs).filter(Boolean),
+            }).map(run => {
                 const runRows = rows.slice(run.start, run.end + 1);
                 const played = setsPlayedInRun(this.tuneSets, runRows.map(r => r.selectedTuneId || r.tuneId));
                 // A run that IS a saved set is called by its name; one that
@@ -1474,7 +1478,7 @@ export default {
         eventBus.$on('openCurrentSession', this._onOpenCurrent);
         this._onIndexLoaded = () => {
             this.indexLoaded = true;
-            this.loadTuneTypes();
+            this.loadTuneTypes({ again: true });
         };
 
         // Live analysis events
@@ -2514,7 +2518,6 @@ export default {
                 this.pastSessions = sessions.slice().sort((a, b) => b.startedAt - a.startedAt);
                 this.favouriteSettingIDs = favourites.map(f => String(f.result.settingID));
                 this.favouriteTuneIDs = this._favouriteTuneIDs(favourites);
-                this._addFavouriteTypes(favourites);
             } catch (e) { this.workspaceError = `Could not load sessions: ${e.message}`; }
         },
         isOpenSession(session) {
@@ -2590,7 +2593,6 @@ export default {
             const favourites = await store.getFavourites();
             this.favouriteSettingIDs = favourites.map(f => String(f.result.settingID));
             this.favouriteTuneIDs = this._favouriteTuneIDs(favourites);
-            this._addFavouriteTypes(favourites);
         },
         _favouriteTuneIDs(favourites) {
             return favourites
@@ -2600,26 +2602,25 @@ export default {
 
         // ---- the kind of tune ---------------------------------------------
 
-        tuneTypeFor(row) { return this.tuneTypes[String(row.selectedTuneId || row.tuneId)] || ''; },
-        // A starred tune has its type without the index. The index wins.
-        _addFavouriteTypes(favourites) {
-            const types = {};
-            for (const favourite of favourites) {
-                const type = tuneTypeOf(favourite);
-                const tuneID = type && favourite.result.setting.tune_id;
-                if (tuneID != null && tuneID !== '') types[String(tuneID)] = type;
+        tuneTypeFor(row) { return this.tuneTypeLabels[row.selectedTuneId || row.tuneId] || ''; },
+        // The types of the tunes in the list: from the loaded index, else from
+        // a favourite, which carries its own. `again` asks for all of
+        // them, when an index has been loaded: what it says wins.
+        async loadTuneTypes({ again = false } = {}) {
+            const ids = this.detectedTuneIDs.split(',')
+                .filter(id => id && (again || this.tuneTypeLabels[id] === undefined));
+            if (!ids.length) return;
+            let found = {};
+            try { found = await ffBackend.dancesFromTuneIDs(ids); }
+            catch (e) { console.warn('Tune types not available', e); }
+            const favourites = await store.getFavourites();
+            for (const { result } of favourites) {
+                const setting = result && result.setting;
+                if (setting && setting.dance && !found[setting.tune_id]) found[setting.tune_id] = setting.dance;
             }
-            this.tuneTypes = { ...types, ...this.tuneTypes };
-        },
-        async loadTuneTypes() {
-            if (!this.indexLoaded || !this.shownTuneIDs) return;
-            try {
-                const types = await ffBackend.tuneTypes(this.shownTuneIDs.split(','));
-                this.tuneTypes = { ...this.tuneTypes, ...types };
-            } catch (e) {
-                // The list is complete without them.
-                console.warn('Could not look up the tune types', e);
-            }
+            const labels = { ...this.tuneTypeLabels };
+            for (const id of ids) labels[id] = found[id] || labels[id] || '';
+            this.tuneTypeLabels = labels;
         },
 
         // ---- making sets from the tune list -------------------------------

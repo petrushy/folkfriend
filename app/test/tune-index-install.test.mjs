@@ -1829,7 +1829,7 @@ async function run() {
         assert.deepEqual(
             (await new Promise(r => wrapper.setPartnersFromTuneID(1000000, r))).map(p => p.tuneID),
             ['1000001'], 'a dataset describing its own tunes is kept');
-        assert.deepEqual(await new Promise(r => wrapper.tuneTypes(['0', '1000000', '999'], r)),
+        assert.deepEqual(await new Promise(r => wrapper.dancesFromTuneIDs(['0', '1000000', '999'], r)),
             { 0: 'v1', 1000000: 'v1' }, 'types from every loaded dataset, and none for an unknown tune');
     });
 
