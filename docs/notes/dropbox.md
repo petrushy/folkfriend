@@ -335,3 +335,44 @@ interruption and recovery, a real Dropbox account, and long multi-segment
 seeking. Arbitrary `MediaRecorder` chunks are not guaranteed independently
 playable by the recording specification, so real container and browser coverage
 is still the thing that would settle the remaining container questions.
+
+#### The status said "Local only" about recordings that were in Dropbox (January 2027)
+
+Reported from an iPhone: a synced session said "Local only", then "Syncing" with
+a spinner for a long time; in Settings it was unclear whether one was signed in.
+The uploads worked. The status did not:
+
+- **Labels lived in memory only** and were set as a pass reached each session, so
+  after every start each one said "Local only" until its turn. A session whose
+  audio is only in Dropbox kept saying it for as long as its receipt was fresh.
+  `showKnownStatuses()` reads the receipts now, before any request and outside
+  the queue. Unknown is "Checking", never "Local only".
+- **Every recording was confirmed again every five minutes**: each piece read,
+  hashed and looked up, labelled "Syncing". No audio was sent, but three hours
+  took minutes, and a pass over many sessions outlasted the five minutes. It is
+  once a day now, when a recording is finished, and on "Check again". In between,
+  pieces the manifest in Dropbox already names are trusted (`trustRemote`), so an
+  edited tune list or a new piece no longer reads the whole evening again. A
+  file removed by hand in Dropbox is therefore noticed within a day, not minutes.
+- **`verifiedAt` is the last full check.** A trusted pass must not move it.
+- **A lost connection relabelled a confirmed copy "Backup pending"**, also when
+  it was playback that failed. `report()` keeps "Backed up" for transient errors;
+  a missing, changed or conflicting copy still replaces it.
+- **Signing in waited for the whole first backup**, so its button kept spinning.
+
+A session still open says "Backed up so far", since its last piece follows when it
+is finished. Sessions not in Dropbox go first in a pass, newest first.
+
+When the phone locks, the page is suspended and the request in flight fails. The
+pieces (about three minutes each) already sent are kept and the rest follows on
+return. The whole playable file is different: an interrupted one starts again
+from its beginning, per continuous stretch.
+
+**Freeing space.** Deleting a session keeps its Dropbox copy on purpose, and left
+no page from which to delete it. Settings lists what is in Dropbox with its size
+(`listDropboxRecordings`, reads only), sessions no longer listed first. Delete goes
+through `deleteDropboxCopy`, one at a time with a question. `incomplete` allows a
+copy whose upload never finished, and only from that list. A delete waits for the
+session being uploaded, not the whole pass (`urgent`).
+
+Not tried on an iPhone or with a real Dropbox account.

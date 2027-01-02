@@ -126,8 +126,8 @@ While the app is open, committed recordings and session edits trigger backup;
 a 30-second timer, returning online, and returning to the foreground retry pending
 work. Rate-limit retry delays are respected. No service worker background upload
 is assumed. Backed up means the stored snapshot was verified; while capture is
-running the display remains Syncing because another segment may still be pending.
-Unchanged receipts are periodically reverified. Local recording never waits on
+running the display says Backed up so far because another segment may still be
+pending. Unchanged receipts are reverified once a day. Local recording never waits on
 Dropbox, and originals are never automatically evicted after uploading.
 
 The session ID locates cloud audio for a Firestore-synced session. Settings →
@@ -140,7 +140,7 @@ playback. Cached segments can play offline while Dropbox remains enabled.
 
 Delete local audio and Delete Dropbox copy are separate, explicit actions in the
 session recording panel. Cloud deletion requires readable, recognized manifests
-and disables automatic backup for that session; Retry backup enables it again.
+and disables automatic backup for that session; Check again enables it again.
 Deleting the session itself deletes its local audio but leaves its Dropbox copy.
 Dropbox restore can therefore recover a session deliberately removed locally.
 Close an open recording session before deleting its audio through these controls.
@@ -150,7 +150,7 @@ check it before writing and again after their final remote write, and reconcile
 late uploads instead of reporting them backed up. While the app is open, a
 five-minute reconciliation pass also removes residue from an uploader that
 crashed, even if no local session remains. It retains unfamiliar manifests and
-ambiguous legacy filenames. Retry backup explicitly removes the shared marker.
+ambiguous legacy filenames. Check again explicitly removes the shared marker.
 Deletion is eventually reconciled across devices; it cannot cancel a Dropbox
 request already in flight on another device.
 

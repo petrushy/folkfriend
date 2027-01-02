@@ -145,9 +145,9 @@ export class DropboxClient {
         }
     }
 
-    async list(path) {
+    async list(path, { recursive = false } = {}) {
         let page;
-        try { page = await this.request('files/list_folder', { path }); }
+        try { page = await this.request('files/list_folder', recursive ? { path, recursive: true } : { path }); }
         catch (e) { if (e.code === 'missing') return []; throw e; }
         const entries = [...page.entries];
         while (page.has_more) { page = await this.request('files/list_folder/continue', { cursor: page.cursor }); entries.push(...page.entries); }

@@ -1,21 +1,34 @@
 <template>
     <div class="dropboxBackup">
         <h3 class="text-subtitle-1">Dropbox audio storage</h3>
-        <p v-if="!sessionId" class="caption text--secondary">
+        <!-- First and always there: whether this device is signed in, and
+             whether everything is backed up. -->
+        <div v-if="!sessionId && state.configured" class="dropboxStatus mb-3" role="status">
+            <v-icon left :color="statusColour">{{ statusIcon }}</v-icon>
+            <div>
+                <strong>{{ account.title }}</strong>
+                <div>{{ account.text }}</div>
+            </div>
+        </div>
+        <p v-if="!sessionId && !state.enabled" class="caption text--secondary">
             Firebase keeps your sessions, tune lists, favourites and other account data in sync
             across devices signed into the same FolkFriend account. Dropbox adds storage for recordings,
             using space in your own Dropbox account. Audio uploads directly to Dropbox.
         </p>
-        <p v-if="!sessionId" class="caption text--secondary">
+        <p v-if="!sessionId && !state.enabled" class="caption text--secondary">
             On each device, sign into the same FolkFriend account and connect the same Dropbox account.
             Open your synced sessions as usual to play their recordings. Each device needs its own
             Dropbox authorization; connecting Dropbox does not change your FolkFriend account sync.
         </p>
-        <p v-if="!sessionId" class="caption text--secondary">
+        <p v-if="!sessionId && !state.enabled" class="caption text--secondary">
             Connecting enables audio backup for all existing and future recordings on this device.
             A recovery copy of session names, locations and tune lists is saved beside the audio.
             Originals stay on this device until you explicitly delete them.
             Uploads continue while FolkFriend is open and resume after you return online.
+        </p>
+        <p v-if="!sessionId && state.enabled" class="caption text--secondary">
+            Recordings upload while FolkFriend is open, and go on when you return to it.
+            To play them on another device, connect it to the same Dropbox account.
         </p>
         <div v-if="!sessionId && state.enabled" class="mb-4" aria-live="polite">
             <p v-if="state.storage.storedBytes !== null" class="mb-1">
@@ -55,7 +68,10 @@
                 listening. A session paused part-way saves one file per stretch.
             </p>
         </div>
-        <p v-if="sessionId" class="caption mb-1" role="status">{{ label }}</p>
+        <div v-if="sessionId" class="mb-2" role="status">
+            <strong>{{ label }}</strong>
+            <div class="caption">{{ detail }}</div>
+        </div>
 
         <!-- A newer copy in Dropbox. The refusal used to say "restore or review
              that copy", and nothing in the app could do either: "Recover
@@ -107,14 +123,15 @@
             </template>
         </v-alert>
         <p v-if="!state.configured" class="caption">Dropbox backup has not been configured for this installation.</p>
-        <v-alert v-if="error || state.error" dense text type="warning">{{ error || state.error }}</v-alert>
+        <v-alert v-if="shownError" dense text type="warning">{{ shownError }}</v-alert>
+        <DropboxRecordings v-if="!sessionId && state.enabled" @deleted="refreshStorage(true)" />
         <p v-if="message" class="caption" role="status">{{ message }}</p>
         <div class="d-flex flex-wrap" style="gap: 8px;">
-            <v-btn v-if="!state.connected" small color="primary" :disabled="!state.configured" :loading="busy" @click="connect">
+            <v-btn v-if="!state.enabled || !state.connected" small color="primary" :disabled="!state.configured" :loading="busy" @click="connect">
                 {{ state.enabled ? 'Reconnect Dropbox' : 'Connect Dropbox' }}
             </v-btn>
             <template v-if="state.enabled">
-                <v-btn small text :loading="state.busy" :disabled="!state.connected" @click="run(retry)">Retry backup</v-btn>
+                <v-btn small text :disabled="!state.connected || state.busy" @click="run(retry)">Check again</v-btn>
                 <v-btn v-if="!sessionId" small text :disabled="!state.connected" :loading="busy" @click="restore">Recover missing sessions</v-btn>
                 <v-btn v-if="!sessionId" small text @click="run(disconnect)">Disconnect Dropbox</v-btn>
                 <v-btn v-if="sessionId" small text color="error" :disabled="active || !state.connected" @click="removeCloud">Delete Dropbox copy</v-btn>
@@ -136,14 +153,28 @@
 <script>
 import { dropboxState, backupStatus, connectDropbox, disconnectDropbox, syncDropbox, restoreDropboxSessions, setWholeRecordings,
          deleteDropboxCopy, deleteLocalCopy, enableSessionBackup, refreshDropboxStorage, sessionConflictMessage, sessionConflict, resolveSessionConflict } from '@/services/dropbox.js';
+import { accountStatus, backupDetail, isBackedUp } from '@/js/dropboxStatus.mjs';
+import DropboxRecordings from '@/components/DropboxRecordings.vue';
+import { mdiAlertCircleOutline, mdiCloudCheckOutline, mdiCloudOffOutline, mdiCloudUploadOutline } from '@mdi/js';
 import { formatBytes } from '@/services/sessionAudioStore.js';
 import { formatDateTime, formatTime } from '@/js/dateFormat.mjs';
 export default {
     name: 'DropboxBackup',
+    components: { DropboxRecordings },
     props: { sessionId: { type: String, default: '' }, active: { type: Boolean, default: false } },
     data: () => ({ state: dropboxState, busy: false, error: '', message: '', conflict: null }),
     computed: {
         label() { return backupStatus(this.sessionId); },
+        detail() { return backupDetail(this.label, this.state.verified[this.sessionId]); },
+        account() { return accountStatus(this.state); },
+        statusIcon() {
+            return { off: mdiCloudOffOutline, action: mdiAlertCircleOutline, ok: mdiCloudCheckOutline }[this.account.level] || mdiCloudUploadOutline;
+        },
+        statusColour() { return { ok: 'success', action: 'warning' }[this.account.level] || ''; },
+        // Trouble with another session is not news about this one.
+        shownError() {
+            return this.error || (this.sessionId && isBackedUp(this.label) ? '' : this.state.error);
+        },
         conflictMessage() { return this.sessionId ? sessionConflictMessage(this.sessionId) : ''; },
     },
     watch: {
@@ -192,8 +223,9 @@ export default {
         // their whole-file copy rather than waiting for something else to
         // change. Turning it off leaves existing files alone — deleting a
         // recording is always an explicit act.
-        setWhole(value) { return this.run(() => setWholeRecordings(value)); },
-        retry() { return this.sessionId ? enableSessionBackup(this.sessionId) : syncDropbox(true); },
+        setWhole(value) { setWholeRecordings(value); },
+        // The pass itself is not awaited: the status says how far it is.
+        retry() { if (this.sessionId) return enableSessionBackup(this.sessionId); syncDropbox(true); },
         async run(action) {
             this.busy = true; this.error = ''; this.message = '';
             try { await action(); } catch (e) { this.error = e.message; }
@@ -205,17 +237,25 @@ export default {
         },
         restore() { return this.run(async () => { const n = await restoreDropboxSessions(); this.message = `Restored ${n} missing sessions. Open them in Past Sessions.`; }); },
         removeCloud() {
-            if (!window.confirm('Delete this session’s Dropbox copy? Its local audio and tune list will remain. Automatic backup for this session will stop until you choose Retry backup.')) return;
+            if (!window.confirm('Delete this session’s Dropbox copy? Its local audio and tune list will remain. Automatic backup for this session will stop until you choose Check again.')) return;
             return this.run(() => deleteDropboxCopy(this.sessionId));
         },
         removeLocal() {
-            if (!window.confirm('Delete this session’s local audio? If it has not been backed up, the audio cannot be recovered. Its tune list and any Dropbox copy will remain.')) return;
+            const at = this.state.verified[this.sessionId];
+            const backup = this.label === 'Backed up' && at
+                ? `The whole recording was confirmed in Dropbox ${formatDateTime(at)}, and can be played from there.`
+                : 'The whole recording is NOT confirmed in Dropbox. What is not there cannot be recovered.';
+            if (!window.confirm(`Delete this session’s local audio? ${backup} Its tune list and any Dropbox copy will remain.`)) return;
             return this.run(() => deleteLocalCopy(this.sessionId));
         },
     },
 };
 </script>
 <style scoped>
+.dropboxStatus {
+    display: flex;
+    align-items: flex-start;
+}
 .conflictTable {
     border-collapse: collapse;
 }

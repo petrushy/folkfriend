@@ -27,6 +27,8 @@ export const NEWS = Object.freeze([{
         { name: 'Preferred source', to: '/settings', text: 'With more than one tune database turned on, choose which one comes first when two tunes match almost equally well.' },
         { name: 'Back arrow', text: 'Goes to the page you came from, and never out of the app. The menu is now on every page.' },
         { name: 'Favourites', to: '/favourites', text: 'A favourite opens with its own version at the top of the screen, and going back returns to the same place in the list.' },
+        { name: 'Dropbox status', to: '/settings', text: 'Settings shows whether you are signed in to Dropbox and how many recordings are backed up. A session shows how far its upload is and when its copy was last checked.' },
+        { name: 'Space in Dropbox', to: '/settings', text: 'Settings lists the recordings in your Dropbox with their size, also from sessions you have deleted. Delete those you do not need.' },
         { name: 'Introduction', to: '/settings', text: 'The main features in short steps. Shown on a new device, and opened from Settings.' },
     ],
 }, {

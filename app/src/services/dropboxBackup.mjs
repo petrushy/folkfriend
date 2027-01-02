@@ -162,7 +162,8 @@ export function playableManifest(m) {
 }
 // All mutations are serialized by the integration layer. Reads must succeed and
 // schemas must be understood before any upload, overwrite or delete is attempted.
-export async function backupSession(client, session, local, readSegment, extension, expectedSessionRev) {
+export async function backupSession(client, session, local, readSegment, extension, expectedSessionRev,
+    { trustRemote = false, progress = () => {} } = {}) {
     const root = sessionPath(session.id);
     const remote = await client.json(`${root}/audio-manifest.json`);
     const previousSession = await client.json(`${root}/session.json`);
@@ -185,7 +186,18 @@ export async function backupSession(client, session, local, readSegment, extensi
         const { init, ...metadata } = track;
         manifest.tracks.push({ ...metadata, initBase64: await encodeBlob(init) });
     }
+    // `trustRemote`: take a piece the list in Dropbox already names as it is,
+    // instead of reading, hashing and looking it up again.
+    const total = local.segments.reduce((n, s) => n + s.bytes, 0);
+    let done = 0;
     for (const meta of local.segments) {
+        progress(done, total);
+        done += meta.bytes;
+        const known = trustRemote && remote && remote.value.segments.find(old => same(meta, old));
+        if (known) {
+            manifest.segments.push({ ...meta, chunks: known.chunks, file: known.file, contentHash: known.contentHash });
+            continue;
+        }
         const segment = await readSegment(session.id, meta.index);
         if (!segment || !segment.blob || segment.blob.size !== meta.bytes) throw new DropboxError('Local audio could not be read. Backup is incomplete.', 'local');
         const track = local.tracks.find(t => t.index === meta.trackIndex);
@@ -218,7 +230,7 @@ export async function backupSession(client, session, local, readSegment, extensi
 // audio" button hands you. Skipped when the local segments are gone: rebuilding
 // a whole file would pull every segment back DOWN from Dropbox only to push the
 // same bytes up again.
-export async function backupWholeRecordings(client, session, manifest, buildClip, extension, existing = []) {
+export async function backupWholeRecordings(client, session, manifest, buildClip, extension, existing = [], progress = () => {}) {
     if (!session.endedAt || manifest.finalizedAt === null) return existing;
 
     const inventoryPath = `${sessionPath(session.id)}/whole-recordings.json`;
@@ -230,6 +242,7 @@ export async function backupWholeRecordings(client, session, manifest, buildClip
     const uploaded = [];
     for (let i = 0; i < parts.length; i++) {
         const part = parts[i];
+        progress(i, parts.length);
         // The identity in the file name. A whole track keeps its track index,
         // so every recording made before parts existed keeps its name; a part
         // of a split track is named by its first segment, offset clear of any

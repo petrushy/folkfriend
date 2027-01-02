@@ -29,7 +29,12 @@ class FakeClient {
     // itself is tested against the real client in dropbox.test.mjs; here it
     // only has to behave like an upload.
     async uploadLarge(path, blob, previous = null) { return this.upload(path, blob, previous); }
-    async list(path) {
+    async list(path, { recursive = false } = {}) {
+        if (recursive) {
+            const folders = new Set([...this.files.keys()].map(k => k.split('/').slice(0, 3)).filter(p => p[1] === 'sessions').map(p => p.join('/')));
+            return [...[...folders].map(k => ({ '.tag': 'folder', name: k.split('/').pop(), path_lower: k.toLowerCase() })),
+                ...[...this.files].map(([k, f]) => ({ '.tag': 'file', name: k.split('/').pop(), path_lower: k.toLowerCase(), size: f.size }))];
+        }
         const prefix = path.endsWith('/') ? path : `${path}/`;
         return [...this.files.keys()]
             .filter(k => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
@@ -214,7 +219,7 @@ await test('a recording being converted is left for a later pass', async () => {
     assert.equal(api.backupStatus('s1'), 'Backed up');
 });
 await test('active recording never reports its pending audio as backed up', async () => {
-    const { api } = await load({ active: true }); await api.syncDropbox(true); assert.equal(api.backupStatus('s1'), 'Syncing');
+    const { api } = await load({ active: true }); await api.syncDropbox(true); assert.equal(api.backupStatus('s1'), 'Backed up so far');
 });
 await test('quota failure retains local audio and retries after session metadata has advanced', async () => {
     const { f, api } = await load(); f.client.failPath = '/sessions/s1/audio-manifest.json';
@@ -706,7 +711,7 @@ await test('whole recording waits for a durable final segment even after endedAt
     f.locals[0].finalizedAt = null;
     await api.setWholeRecordings(true);
     assert.ok(!f.client.writes.some(p => p.startsWith('/recordings/')));
-    assert.equal(api.backupStatus('s1'), 'Syncing');
+    assert.equal(api.backupStatus('s1'), 'Backed up so far');
     f.locals[0].finalizedAt = Date.now();
     await api.syncDropbox(true);
     assert.equal(f.client.writes.filter(p => p.startsWith('/recordings/')).length, 1);
@@ -883,6 +888,136 @@ await test('cancelling the login in the iOS app leaves Dropbox as it was', async
     api.useNativeLogin(async () => { throw Object.assign(new Error('Sign-in cancelled.'), { code: 'cancelled' }); });
     await assert.rejects(api.connectDropbox(), /cancelled/);
     assert.equal(api.dropboxState.enabled, false);
+});
+// ---- What the status says -------------------------------------------------
+// A restart of the app: the same device storage, a new copy of the module.
+async function restart(f) {
+    const next = await load({ shareWith: f });
+    next.f.db = f.db; next.f.locals = f.locals;
+    return next;
+}
+await test('after a restart a backed-up recording says so, also offline', async () => {
+    const first = await load(); await first.api.syncDropbox(true);
+    const { f, api } = await restart(first.f);
+    assert.equal(api.backupStatus('s1'), 'Checking', 'not known yet is not "Local only"');
+    f.client.failReads = true; f.client.deletedSessions = async () => { throw new DropboxError('Offline.', 'network'); };
+    await api.syncDropbox();
+    assert.equal(api.backupStatus('s1'), 'Backed up');
+});
+await test('a recording only in Dropbox is not called local after a restart', async () => {
+    const first = await load(); await first.api.syncDropbox(true); await first.api.deleteLocalCopy('s1');
+    const { api } = await restart(first.f);
+    await api.syncDropbox();
+    assert.equal(api.backupStatus('s1'), 'Backed up');
+});
+await test('a settled recording is not read again until a day has passed, or on request', async () => {
+    const { f, api } = await load(); await api.syncDropbox(true);
+    const receipt = f.db.get('dropbox:account-1:receipt:s1');
+    let reads = 0;
+    const immutable = f.client.immutable.bind(f.client);
+    f.client.immutable = (...args) => { reads++; return immutable(...args); };
+    receipt.verifiedAt = Date.now() - 3600000;
+    await api.syncDropbox(); assert.equal(reads, 0);
+    receipt.verifiedAt = Date.now() - 25 * 3600000;
+    await api.syncDropbox(); assert.equal(reads, 1);
+    await api.enableSessionBackup('s1'); assert.equal(reads, 2);
+});
+await test('checking again keeps saying Backed up, and a lost connection does not undo it', async () => {
+    const { f, api } = await load(); await api.syncDropbox(true);
+    const seen = [];
+    f.client.immutable = async () => { seen.push(api.backupStatus('s1')); throw new TypeError('Load failed'); };
+    await api.enableSessionBackup('s1');
+    assert.deepEqual(seen, ['Backed up']);
+    assert.equal(api.backupStatus('s1'), 'Backed up');
+    assert.match(api.dropboxState.error, /interrupted/);
+});
+await test('audio changed or missing in Dropbox does undo it', async () => {
+    const { f, api } = await load(); await api.syncDropbox(true);
+    f.client.immutable = async () => { throw new DropboxError('Different.', 'conflict'); };
+    await api.enableSessionBackup('s1');
+    assert.equal(api.backupStatus('s1'), 'Needs review');
+});
+await test('an edit to the tune list sends the details, not the audio, and is not a new check', async () => {
+    const { f, api } = await load(); await api.syncDropbox(true);
+    const receipt = f.db.get('dropbox:account-1:receipt:s1');
+    receipt.verifiedAt = Date.now() - 3600000;
+    const at = receipt.verifiedAt;
+    f.client.immutable = async () => assert.fail('the audio was read again');
+    f.sessions[0].name = 'Renamed';
+    await api.syncDropbox();
+    assert.equal(api.backupStatus('s1'), 'Backed up');
+    assert.equal((await f.client.json('/sessions/s1/session.json')).value.session.name, 'Renamed');
+    assert.equal((await f.client.json('/sessions/s1/audio-manifest.json')).value.segments.length, 1);
+    assert.equal(f.db.get('dropbox:account-1:receipt:s1').verifiedAt, at);
+});
+await test('an upload cut short is not backed up, before or after a restart', async () => {
+    const first = await load();
+    let during = '';
+    first.f.client.immutable = async () => { during = first.api.backupStatus('s1'); throw new TypeError('Load failed'); };
+    await first.api.syncDropbox(true);
+    assert.equal(during, 'Backing up 0%');
+    assert.equal(first.api.backupStatus('s1'), 'Backup pending');
+    const { f, api } = await restart(first.f);
+    f.client.immutable = async () => { throw new TypeError('Load failed'); };
+    f.client.deletedSessions = async () => { throw new DropboxError('Offline.', 'network'); };
+    await api.syncDropbox();
+    assert.equal(api.backupStatus('s1'), 'Waiting to back up');
+});
+
+// ---- Freeing space ---------------------------------------------------------
+await test('the copy of a deleted session is listed with its size and can be deleted', async () => {
+    const { f, api } = await load();
+    f.sessions[0].endedAt = 2;
+    await api.setWholeRecordings(true);
+    const stored = [...f.client.files].filter(([k]) => /^\/(sessions|recordings)\//.test(k)).reduce((n, [, x]) => n + x.size, 0);
+    f.sessions = []; f.locals = [];
+    const [item, ...rest] = await api.listDropboxRecordings();
+    assert.equal(rest.length, 0);
+    assert.deepEqual([item.id, item.name, item.bytes, item.inSessions, item.onDevice, item.complete], ['s1', 'Original', stored, false, false, true]);
+    assert.equal(f.client.deletes.length, 0, 'listing deletes nothing');
+    await api.deleteDropboxCopy('s1');
+    assert.deepEqual(await api.listDropboxRecordings(), []);
+    assert.ok(![...f.client.files.keys()].some(k => k.startsWith('/recordings/')));
+});
+await test('deleting one copy leaves the others, and audio on the device', async () => {
+    const { f, api } = await load();
+    f.sessions.push({ id: 's2', startedAt: 2, name: 'Second', tunes: [] });
+    f.locals.push({ ...structuredClone(local), sessionId: 's2' });
+    await api.syncDropbox(true);
+    assert.deepEqual((await api.listDropboxRecordings()).map(r => r.id), ['s2', 's1']);
+    await api.deleteDropboxCopy('s2');
+    assert.deepEqual((await api.listDropboxRecordings()).map(r => r.id), ['s1']);
+    assert.equal(f.deletedLocal.length, 0);
+});
+await test('an unfinished upload is deleted only when asked for as such', async () => {
+    const { f, api } = await load();
+    await f.client.upload('/sessions/s9/segments/000000.m4a', blob);
+    const item = (await api.listDropboxRecordings())[0];
+    assert.equal(item.complete, false);
+    await assert.rejects(api.deleteDropboxCopy('s9'), /incomplete/);
+    assert.equal(f.client.deletes.length, 0);
+    await api.deleteDropboxCopy('s9', { incomplete: true });
+    assert.deepEqual(await api.listDropboxRecordings(), []);
+});
+await test('recordings are not listed when the sessions could not be read', async () => {
+    const { f, api } = await load(); await api.syncDropbox(true);
+    Object.defineProperty(f, 'sessions', { get() { throw new Error('IndexedDB'); } });
+    await assert.rejects(api.listDropboxRecordings(), /IndexedDB/);
+});
+await test('a delete does not wait for the whole backup, and the rest is backed up afterwards', async () => {
+    const { f, api } = await load();
+    await api.syncDropbox(true);
+    f.sessions.push({ id: 's2', startedAt: 2, name: 'Second', tunes: [] }, { id: 's3', startedAt: 3, name: 'Third', tunes: [] });
+    f.locals.push({ ...structuredClone(local), sessionId: 's2' }, { ...structuredClone(local), sessionId: 's3' });
+    let deleting;
+    const immutable = f.client.immutable.bind(f.client);
+    f.client.immutable = (path, b) => { deleting = deleting || api.deleteDropboxCopy('s1'); return immutable(path, b); };
+    await api.syncDropbox(true); await deleting;
+    assert.ok(f.client.files.has('/sessions/s3/audio-manifest.json'), 'the newest goes first and is finished');
+    assert.ok(!f.client.files.has('/sessions/s2/audio-manifest.json'));
+    await api.syncDropbox();
+    assert.equal(api.backupStatus('s2'), 'Backed up');
+    assert.equal(api.backupStatus('s1'), 'Local only');
 });
 console.log(`${passed} Dropbox coordinator tests passed in total`);
 

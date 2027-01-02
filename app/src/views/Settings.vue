@@ -223,7 +223,7 @@
                 <strong>This records the room, not just the music.</strong> Everything said
                 near the phone is recorded too. Recordings stay on this device unless you opt in
                 to Dropbox backup or export them. Deleting a session removes its local recording;
-                any Dropbox copy must be deleted separately.
+                any Dropbox copy is kept until you delete it under Recordings in Dropbox.
             </p>
             <v-alert
                 v-if="!sessionAudioAvailable"
