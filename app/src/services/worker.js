@@ -1545,6 +1545,11 @@ class FolkFriendWASMWrapper {
         cb(signature === this._indexSignature() ? signature : '');
     }
 
+    // The ids of a dataset's tunes, '' for a dataset that is not loaded.
+    async tuneIDsOf(dataset, cb) {
+        cb(Object.keys(this.datasetByTune).filter(id => this.datasetByTune[id] === dataset).join(','));
+    }
+
     // Results found outside WASM get the same extras as its own.
     async attachTuneData(results, cb) {
         cb(this._reattachSidebandData(results));

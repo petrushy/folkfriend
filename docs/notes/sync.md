@@ -60,6 +60,12 @@ Now (`sync.js` `subscribeFavourites`, store `_applyRemoteFavourites` /
   is well, and zero pending before any server snapshot reads as "checking",
   never "synced". Retry (and the browser's `online` event) re-pushes each
   pending favourite as it is NOW.
+- **Pending favourites are confirmed from the whole server snapshot, not its
+  `docChanges()`** (January 2027: the iPhone app said "2 favourites waiting to
+  sync…" while everything else was synced). If the app closes before a write is
+  acknowledged, the cache holds it at the next launch, and the server's answer
+  then changes metadata only, which `docChanges()` omits. The records did this
+  correctly already (`confirmFromServerSnapshot`).
 - **Every listener needs `{ includeMetadataChanges: true }`** (found
   November 2026 — both devices stuck on "Checking favourites…"). With the
   offline cache warm, the server's answer changes no document and only flips

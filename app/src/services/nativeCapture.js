@@ -213,6 +213,19 @@ export class NativeCapture {
         return { pcm: samplesFrom(pcm), sampleRate };
     }
 
+    // Settings' preferred source, for the title on the Lock Screen. The native
+    // side does not know which source a tune is from. Call it again when the
+    // setting or the index changes: it sends only what is new.
+    syncPreferred(source, dataset) {
+        this._preferredSync = (this._preferredSync || Promise.resolve()).catch(() => {}).then(async () => {
+            const ids = dataset ? await source.tuneIDsOf(dataset) : '';
+            if (ids === this._preferredIDs) return;
+            await this.plugin.preferTunes({ ids });
+            this._preferredIDs = ids;
+        });
+        return this._preferredSync;
+    }
+
     // Gives the native detector the index the page has loaded, unless it has
     // it already. `source` is the backend.
     syncIndex(source) {

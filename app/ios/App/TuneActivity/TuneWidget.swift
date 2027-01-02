@@ -57,8 +57,8 @@ struct TuneWidget: Widget {
 
     private func heading(_ state: TuneAttributes.ContentState) -> String {
         if state.muted { return "Sound muted, not recorded" }
-        if state.recording { return "FolkFriend · Recording" }
-        return state.session ? "FolkFriend · Session" : "FolkFriend · Live view"
+        if state.recording { return "FolkFriend Fork · Recording" }
+        return state.session ? "FolkFriend Fork · Session" : "FolkFriend Fork · Live view"
     }
 
     private func title(_ context: ActivityViewContext<TuneAttributes>) -> Text {

@@ -33,7 +33,7 @@ separate tests once integrated.
 
 ### Native recognition test
 
-On the Home Screen, long-press FolkFriend and choose **Live recording test**.
+On the Home Screen, long-press FolkFriend Fork and choose **Live recording test**.
 Alternatively, launch the Debug build with `--live-test`. The first run
 downloads The Session index. The test reuses the validated cached copy while
 available, including offline. This cache is separate from the web catalogue
@@ -314,6 +314,46 @@ hybrid release. That assumed foreground recognition. Allow roughly 3–5 more
 weeks for native background recognition, Live Activity and device validation,
 subject to the index and parity tests. A full SwiftUI rewrite would take
 several months.
+
+## Builds from CI
+
+`.github/workflows/ios.yml` runs on every pull request and push that touches
+`app/` or `rust/`. It compiles the Release app for the iPhone, then installs the
+Debug app in a simulator and runs `app/ios/test/page-test.js` in it. That test
+runs inside the app's own page, so the web view, the Swift recorder and the
+detector are the real ones; the microphone is a file. Screenshots and logs are
+the run's `simulator` artifact. Locally, after `npm run build:ios`:
+`bash ios/test/run-simulator.sh`.
+
+From master, the same build goes to TestFlight once this is set up:
+
+1. The app exists in App Store Connect, with the bundle ID
+   `io.github.petrushy.folkfriend`. TestFlight needs the paid Apple Developer
+   Program.
+2. App Store Connect → Users and Access → Integrations: a team key with the role
+   **Admin**. Apple lets no lower role sign with its cloud certificate.
+3. In GitHub, Settings → Environments: `testflight`, limited to the branch
+   `master`, with the secrets `APP_STORE_CONNECT_KEY` (the whole .p8 file),
+   `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER_ID`.
+4. Settings → Secrets and variables → Actions → Variables: `APPLE_TEAM_ID`.
+   Until it exists, the TestFlight job is skipped.
+
+- The key must be in the environment, not among the repository's secrets: any
+  branch's workflow can read those.
+- The app is archived unsigned and signed as it is exported, so no certificate
+  is stored and none is made for each run.
+- The builds are for internal testers only. See Distribution before others.
+- `Info.plist` says that the app uses no encryption beyond what Apple exempts
+  (HTTPS), or every build would wait for that question to be answered.
+- `PrivacyInfo.xcprivacy` names the system calls Apple wants explained. A new use
+  of file dates, free disk space, uptime or UserDefaults in Swift belongs there.
+
+The iPhone app is called **FolkFriend Fork**, in App Store Connect too, because
+it is not Tom Wyllie's original. The bundle ID keeps `folkfriend`: users do not
+see it, and another ID would be another app, without the recordings.
+
+What a simulator cannot show: the microphone, the screen lock, calls, silent
+mode, Bluetooth and battery.
 
 ## Signing in
 

@@ -6,6 +6,8 @@ import Foundation
 // counts from 0.40, the tune already heard wins a near tie, one strong window
 // (0.6) or a clear one (canReleaseLiveTitle in sessionAnalysis.js) is enough,
 // and otherwise two windows at least three seconds apart have to agree.
+// The tunes of the preferred source go first among near ties, by the same 0.05
+// as biasResultsTowardSource in js/biasResults.mjs.
 struct TuneConfirmer {
     struct Candidate {
         let tuneID: String
@@ -13,6 +15,7 @@ struct TuneConfirmer {
         let score: Double
     }
 
+    var preferred: Set<String> = []
     private(set) var title: String?
     private var shown: String?
     private var heard: String?
@@ -27,7 +30,7 @@ struct TuneConfirmer {
         // A held note can match a short contour perfectly.
         guard contour.count >= 12, Set(contour).count >= 3 else { return title != before }
         let usable = results.filter { at - (rejected[$0.tuneID] ?? -.infinity) >= 120 }
-        guard var best = usable.first, best.score >= 0.40 else { return title != before }
+        guard var best = first(of: usable), best.score >= 0.40 else { return title != before }
         if let known = usable.first(where: { $0.tuneID == heard }), best.score - known.score <= 0.15,
            known.score >= 0.40 {
             best = known
@@ -47,6 +50,14 @@ struct TuneConfirmer {
             lastSeen = at
         }
         return title != before
+    }
+
+    // The first of equals, as the ranking came.
+    private func first(of results: [Candidate]) -> Candidate? {
+        func rank(_ c: Candidate) -> Double {
+            c.score + (c.score >= 0.40 && preferred.contains(c.tuneID) ? 0.05 : 0)
+        }
+        return results.dropFirst().reduce(results.first) { best, c in rank(c) > rank(best!) ? c : best }
     }
 
     mutating func reject(_ tuneID: String, at: Double) {

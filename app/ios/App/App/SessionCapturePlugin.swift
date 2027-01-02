@@ -3,12 +3,36 @@ import Capacitor
 import UIKit
 
 final class FolkFriendBridge: CAPBridgeViewController {
+    #if DEBUG
+    // `--page-test <script>` runs a script in the page and writes what it
+    // returns to Documents/page-test.json. See ios/test/page-test.js.
+    private func runPageTest() {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: "--page-test"), at + 1 < arguments.count else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, let page = self.webView else { return }
+            if page.isLoading { return self.runPageTest() }
+            let script = (try? String(contentsOfFile: arguments[at + 1], encoding: .utf8)) ?? "throw new Error('no script')"
+            page.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
+                let text: String
+                switch result {
+                case .success(let value): text = value as? String ?? "null"
+                case .failure(let error): text = "{\"fatal\":\"\(type(of: error))\"}"; print("page test: \(error)")
+                }
+                let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                try? text.write(to: folder.appendingPathComponent("page-test.json"), atomically: true, encoding: .utf8)
+            }
+        }
+    }
+    #endif
+
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(SessionCapturePlugin())
         bridge?.registerPluginInstance(WebLoginPlugin())
         bridge?.registerPluginInstance(AudioShrinkPlugin())
         #if DEBUG
         bridge?.registerPluginInstance(NativeRecordingPlugin())
+        runPageTest()
         #endif
     }
 }
@@ -21,7 +45,7 @@ final class SessionCapturePlugin: CAPPlugin, CAPBridgedPlugin {
     let pluginMethods: [CAPPluginMethod] = [
         "status", "start", "stop", "retry", "beginSession", "endSession", "startRecording", "stopRecording",
         "setMuted", "windows", "journal", "segments", "releaseSegment", "storedSessions", "forget",
-        "beginIndex", "appendIndex", "commitIndex", "rejectTune", "recentAudio", "stream"
+        "beginIndex", "appendIndex", "commitIndex", "preferTunes", "rejectTune", "recentAudio", "stream"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     private let capture = SessionCapture.shared
@@ -174,6 +198,11 @@ final class SessionCapturePlugin: CAPPlugin, CAPBridgedPlugin {
                 if let error { call.reject(error.localizedDescription) } else { call.resolve() }
             }
         }
+    }
+
+    @objc func preferTunes(_ call: CAPPluginCall) {
+        let ids = call.getString("ids") ?? ""
+        run(call) { $0.prefer(ids.split(separator: ",").map(String.init)); return nil }
     }
 
     @objc func rejectTune(_ call: CAPPluginCall) {

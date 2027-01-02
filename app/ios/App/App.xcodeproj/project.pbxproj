@@ -39,6 +39,7 @@
 		F01100000000000000000003 = {isa = PBXBuildFile; fileRef = F0110000000000000000000A; };
 		F01100000000000000000004 = {isa = PBXBuildFile; fileRef = F0110000000000000000000C; };
 		F01100000000000000000005 = {isa = PBXBuildFile; fileRef = F0110000000000000000000D; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); };};
+		AC50001C2FEA10000072D4E8 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AC50002C2FEA10000072D4E8 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -73,6 +74,7 @@
 		F0110000000000000000000C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingActivity.swift; sourceTree = "<group>";};
 		F0110000000000000000000E = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>";};
 		F0110000000000000000000D = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = TuneActivity.appex; sourceTree = BUILT_PRODUCTS_DIR;};
+		AC50002C2FEA10000072D4E8 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -132,6 +134,7 @@
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
+				AC50002C2FEA10000072D4E8 /* PrivacyInfo.xcprivacy */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
 			);
@@ -214,6 +217,7 @@
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
+				AC50001C2FEA10000072D4E8 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -610,7 +610,7 @@
                         Detected Tune Starts
                     </h2>
                     <p class="mb-0 text--secondary">
-                        {{ activeDetections.length }} tunes<span v-if="activeAcceptedWindows"> from {{ activeAcceptedWindows }} matched windows</span>.
+                        {{ activeDetections.length }} {{ activeDetections.length === 1 ? 'tune' : 'tunes' }}<span v-if="activeAcceptedWindows"> from {{ activeAcceptedWindows }} matched windows</span>.
                     </p>
                 </div>
                 <div class="d-flex flex-wrap" style="gap: 12px;">
