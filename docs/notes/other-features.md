@@ -464,9 +464,26 @@ a change of speed does, and goes on from the same note when it is inside.
 - Restart took over from Stop; while paused it does what Stop did.
 - Bars can be tapped only while Loop is on, so a tap is never a surprise.
 
-Still to come: the same row for a session recording of the tune.
+**A recording of the tune** (`RecordingControls.vue`, `js/recordingLoop.mjs`) takes
+the row over when the user picks Recording, which is there only when a saved session
+has one. Choosing it plays nothing; going back to Score stops it. It has no sound of
+its own: it drives the app's one session player (`sessionPlayerHost.js`).
 
-Tests: `tuneParts.test.mjs`, and `npm run test:play-loop` on the built app.
+- A recording has no bars, so the loop is marked by ear: Start here, End here, and
+  arrows of half a second. The mark is read from the audio element, not from
+  `currentSeconds`, which can be a quarter of a second old.
+- The time line covers the tune and 15 s on either side (`stretchAround`), because
+  the detector can be late at both ends, but never reaches into a hole.
+- **A loop set here has `within`**, and a seek inside that keeps it: past its end the
+  recording plays on, so that a later End here can be tapped. Loops set on the
+  session page have none and work as before.
+- With Loop off it pauses at the end of the stretch. On other pages it plays on.
+- Follow is `services/recordingPosition.js`, as in the live view, and leaves the
+  reader alone while the live view is open.
+- `playerHost.onTune` hides the small player while this row stands for it.
+
+Tests: `tuneParts.test.mjs`, `recordingLoop.test.mjs`, and on the built app
+`npm run test:play-loop` and `npm run test:recording-line -- row`.
 
 ### Other libraries: a tune in the other databases (January 2027)
 

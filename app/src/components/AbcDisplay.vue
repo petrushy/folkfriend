@@ -46,7 +46,7 @@
                 <div class="scoreAndBars">
                     <div ref="abcTarget" />
                     <!-- While Loop is on, every bar can be tapped. -->
-                    <template v-if="looping && !hideControls">
+                    <template v-if="looping && !hideControls && !otherSource">
                         <button
                             v-for="box in barBoxes"
                             :key="box.key"
@@ -72,191 +72,202 @@
             :style="docked && !fullscreen ? { left: `${$vuetify.application.left}px` } : null"
         >
             <slot name="sources" />
-            <div
-                v-if="looping && !panel"
-                class="playPanel"
-            >
+            <slot
+                v-if="otherSource"
+                name="recording"
+                :following="markLine"
+                :setFollowing="_setMarkLine"
+                :timeline="followTimeline"
+                :fullscreen="fullscreen"
+                :toggleFullScreen="toggleFullScreen"
+            />
+            <template v-else>
                 <div
-                    class="loopChoices"
-                    role="group"
-                    aria-label="What to loop"
+                    v-if="looping && !panel"
+                    class="playPanel"
                 >
-                    <button
-                        :aria-pressed="String(!mark)"
-                        @click.stop="setMark(null)"
+                    <div
+                        class="loopChoices"
+                        role="group"
+                        aria-label="What to loop"
                     >
-                        Whole tune
-                    </button>
-                    <button
-                        v-for="part in tuneParts"
-                        :key="part.from"
-                        :aria-pressed="String(!!mark && mark.from === part.from && mark.to === part.to)"
-                        :aria-label="`Part ${part.name}`"
-                        @click.stop="setMark({ from: part.from, to: part.to })"
-                    >
-                        {{ part.name }}{{ partsGuessed ? '?' : '' }}
-                    </button>
-                </div>
-                <div class="loopAdjust">
-                    <template v-if="mark">
-                        <span
-                            v-for="end in ['from', 'to']"
-                            :key="end"
-                            class="loopEnd"
-                            :class="end"
+                        <button
+                            :aria-pressed="String(!mark)"
+                            @click.stop="setMark(null)"
                         >
-                            {{ end === 'from' ? 'Start' : 'End' }}
-                            <button
-                                v-for="by in [-1, 1]"
-                                :key="by"
-                                :disabled="!movedMark(end, by)"
-                                :aria-label="`${end === 'from' ? 'Start' : 'End'} one bar ${by < 0 ? 'earlier' : 'later'}`"
-                                @click.stop="setMark(movedMark(end, by))"
-                            ><v-icon>{{ by < 0 ? icons.earlier : icons.later }}</v-icon></button>
-                        </span>
-                        <span
-                            class="loopLength"
-                            aria-live="polite"
-                        >{{ markBars }} {{ markBars === 1 ? 'bar' : 'bars' }}</span>
-                    </template>
-                    <span v-else-if="partsGuessed">This source has no repeat signs, so the parts are a guess. Or tap a bar.</span>
-                    <span v-else>{{ tuneParts.length ? 'Pick a part, or tap a bar in the score.' : 'Tap a bar in the score to loop only that.' }}</span>
+                            Whole tune
+                        </button>
+                        <button
+                            v-for="part in tuneParts"
+                            :key="part.from"
+                            :aria-pressed="String(!!mark && mark.from === part.from && mark.to === part.to)"
+                            :aria-label="`Part ${part.name}`"
+                            @click.stop="setMark({ from: part.from, to: part.to })"
+                        >
+                            {{ part.name }}{{ partsGuessed ? '?' : '' }}
+                        </button>
+                    </div>
+                    <div class="loopAdjust">
+                        <template v-if="mark">
+                            <span
+                                v-for="end in ['from', 'to']"
+                                :key="end"
+                                class="loopEnd"
+                                :class="end"
+                            >
+                                {{ end === 'from' ? 'Start' : 'End' }}
+                                <button
+                                    v-for="by in [-1, 1]"
+                                    :key="by"
+                                    :disabled="!movedMark(end, by)"
+                                    :aria-label="`${end === 'from' ? 'Start' : 'End'} one bar ${by < 0 ? 'earlier' : 'later'}`"
+                                    @click.stop="setMark(movedMark(end, by))"
+                                ><v-icon>{{ by < 0 ? icons.earlier : icons.later }}</v-icon></button>
+                            </span>
+                            <span
+                                class="loopLength"
+                                aria-live="polite"
+                            >{{ markBars }} {{ markBars === 1 ? 'bar' : 'bars' }}</span>
+                        </template>
+                        <span v-else-if="partsGuessed">This source has no repeat signs, so the parts are a guess. Or tap a bar.</span>
+                        <span v-else>{{ tuneParts.length ? 'Pick a part, or tap a bar in the score.' : 'Tap a bar in the score to loop only that.' }}</span>
+                    </div>
                 </div>
-            </div>
-            <div
-                v-if="panel === 'speed'"
-                class="playPanel d-flex align-center"
-            >
-                <v-slider
-                    v-model="tempoPercent"
-                    min="25"
-                    max="200"
-                    step="5"
-                    label="Speed"
-                    aria-label="Speed"
-                    hide-details
-                    @change="tempoChanged"
-                />
-                <v-btn
-                    text
-                    small
-                    class="ml-2"
-                    title="Metronome at this tune's beat and speed"
-                    aria-label="Metronome at this tune's beat and speed"
-                    @click.stop="openMetronome"
+                <div
+                    v-if="panel === 'speed'"
+                    class="playPanel d-flex align-center"
                 >
-                    <v-icon
+                    <v-slider
+                        v-model="tempoPercent"
+                        min="25"
+                        max="200"
+                        step="5"
+                        label="Speed"
+                        aria-label="Speed"
+                        hide-details
+                        @change="tempoChanged"
+                    />
+                    <v-btn
+                        text
                         small
-                        class="mr-1"
+                        class="ml-2"
+                        title="Metronome at this tune's beat and speed"
+                        aria-label="Metronome at this tune's beat and speed"
+                        @click.stop="openMetronome"
                     >
-                        {{ icons.metronome }}
-                    </v-icon>
-                    Metronome
-                </v-btn>
-            </div>
-            <div
-                v-if="panel === 'sound'"
-                class="playPanel"
-            >
-                <v-slider
-                    v-for="part in parts"
-                    :key="part"
-                    :value="volumes[part]"
-                    :label="partNames[part]"
-                    :aria-label="`${partNames[part]} volume`"
-                    min="0"
-                    max="100"
-                    step="5"
-                    hide-details
-                    class="partSlider"
-                    @input="volumes[part] = $event"
-                    @change="_soundChanged"
+                        <v-icon
+                            small
+                            class="mr-1"
+                        >
+                            {{ icons.metronome }}
+                        </v-icon>
+                        Metronome
+                    </v-btn>
+                </div>
+                <div
+                    v-if="panel === 'sound'"
+                    class="playPanel"
                 >
-                    <template #append>
-                        <span class="partVolume">{{ volumes[part] ? `${volumes[part]}%` : 'Off' }}</span>
-                    </template>
-                </v-slider>
-                <v-switch
-                    v-if="canClick"
-                    v-model="countIn"
-                    dense
-                    hide-details
-                    class="mt-1 mb-2"
-                    label="While looping, count in one bar before each time"
-                />
-                <slot name="sound" />
-            </div>
-            <div
-                v-if="listening && !appPlaying"
-                class="followReadout"
-                aria-live="polite"
-            >
-                {{ followReadout || 'Listening…' }}
-            </div>
-            <div class="playButtons">
-                <button
-                    class="abcControls"
-                    @click.stop="playButton"
+                    <v-slider
+                        v-for="part in parts"
+                        :key="part"
+                        :value="volumes[part]"
+                        :label="partNames[part]"
+                        :aria-label="`${partNames[part]} volume`"
+                        min="0"
+                        max="100"
+                        step="5"
+                        hide-details
+                        class="partSlider"
+                        @input="volumes[part] = $event"
+                        @change="_soundChanged"
+                    >
+                        <template #append>
+                            <span class="partVolume">{{ volumes[part] ? `${volumes[part]}%` : 'Off' }}</span>
+                        </template>
+                    </v-slider>
+                    <v-switch
+                        v-if="canClick"
+                        v-model="countIn"
+                        dense
+                        hide-details
+                        class="mt-1 mb-2"
+                        label="While looping, count in one bar before each time"
+                    />
+                    <slot name="sound" />
+                </div>
+                <div
+                    v-if="listening && !appPlaying"
+                    class="followReadout"
+                    aria-live="polite"
                 >
-                    <v-icon>{{ paused ? icons.play : icons.pause }}</v-icon>
-                    {{ paused ? 'Play' : 'Pause' }}
-                </button>
-                <button
-                    class="abcControls"
-                    title="Back to the start"
-                    @click.stop="restart"
-                >
-                    <v-icon>{{ icons.restart }}</v-icon>
-                    Restart
-                </button>
-                <button
-                    class="abcControls"
-                    :aria-pressed="String(looping)"
-                    :title="looping ? 'Loop on' : 'Loop off'"
-                    @click.stop="toggleLoop"
-                >
-                    <v-icon>{{ icons.repeat }}</v-icon>
-                    Loop
-                </button>
-                <!-- One Follow, whoever plays: the app's own playback while there
-                     is any, otherwise the user, through the microphone. -->
-                <button
-                    class="abcControls"
-                    :aria-pressed="String(followOn)"
-                    :aria-busy="String(listenStarting)"
-                    :title="followTitle"
-                    @click.stop="toggleFollow"
-                >
-                    <v-icon>{{ icons.follow }}</v-icon>
-                    Follow
-                </button>
-                <button
-                    class="abcControls"
-                    :aria-expanded="String(panel === 'speed')"
-                    @click.stop="togglePanel('speed')"
-                >
-                    <b>{{ tempoPercent }}%</b>
-                    Speed
-                </button>
-                <button
-                    class="abcControls"
-                    :class="{ changed: volumesChanged || countIn || soundAdjusted }"
-                    :aria-expanded="String(panel === 'sound')"
-                    title="Volumes and more"
-                    @click.stop="togglePanel('sound')"
-                >
-                    <v-icon>{{ icons.volumes }}</v-icon>
-                    Sound
-                </button>
-                <button
-                    class="abcControls"
-                    :title="fullscreen ? 'Leave full screen' : 'Full screen'"
-                    @click.stop="fullscreen ? exitFullScreen() : goFullScreen()"
-                >
-                    <v-icon>{{ fullscreen ? icons.fullscreenExit : icons.fullscreen }}</v-icon>
-                    {{ fullscreen ? 'Exit' : 'Full' }}
-                </button>
-            </div>
+                    {{ followReadout || 'Listening…' }}
+                </div>
+                <div class="playButtons">
+                    <button
+                        class="abcControls"
+                        @click.stop="playButton"
+                    >
+                        <v-icon>{{ paused ? icons.play : icons.pause }}</v-icon>
+                        {{ paused ? 'Play' : 'Pause' }}
+                    </button>
+                    <button
+                        class="abcControls"
+                        title="Back to the start"
+                        @click.stop="restart"
+                    >
+                        <v-icon>{{ icons.restart }}</v-icon>
+                        Restart
+                    </button>
+                    <button
+                        class="abcControls"
+                        :aria-pressed="String(looping)"
+                        :title="looping ? 'Loop on' : 'Loop off'"
+                        @click.stop="toggleLoop"
+                    >
+                        <v-icon>{{ icons.repeat }}</v-icon>
+                        Loop
+                    </button>
+                    <!-- One Follow, whoever plays: the app's own playback while there
+                         is any, otherwise the user, through the microphone. -->
+                    <button
+                        class="abcControls"
+                        :aria-pressed="String(followOn)"
+                        :aria-busy="String(listenStarting)"
+                        :title="followTitle"
+                        @click.stop="toggleFollow"
+                    >
+                        <v-icon>{{ icons.follow }}</v-icon>
+                        Follow
+                    </button>
+                    <button
+                        class="abcControls"
+                        :aria-expanded="String(panel === 'speed')"
+                        @click.stop="togglePanel('speed')"
+                    >
+                        <b>{{ tempoPercent }}%</b>
+                        Speed
+                    </button>
+                    <button
+                        class="abcControls"
+                        :class="{ changed: volumesChanged || countIn || soundAdjusted }"
+                        :aria-expanded="String(panel === 'sound')"
+                        title="Volumes and more"
+                        @click.stop="togglePanel('sound')"
+                    >
+                        <v-icon>{{ icons.volumes }}</v-icon>
+                        Sound
+                    </button>
+                    <button
+                        class="abcControls"
+                        :title="fullscreen ? 'Leave full screen' : 'Full screen'"
+                        @click.stop="toggleFullScreen"
+                    >
+                        <v-icon>{{ fullscreen ? icons.fullscreenExit : icons.fullscreen }}</v-icon>
+                        {{ fullscreen ? 'Exit' : 'Full' }}
+                    </button>
+                </div>
+            </template>
         </div>
         <v-alert
             v-if="playError && !hideControls"
@@ -345,6 +356,9 @@ export default {
         hideScoreTitle: { type: Boolean, default: false },
         // The page is about this one score: its controls belong to the screen.
         docked: { type: Boolean, default: false },
+        // Something else than this score's own sound is played: the page's
+        // `recording` slot takes the place of the controls.
+        otherSource: { type: Boolean, default: false },
         // The staff line to mark as being played (0-based), or null. Set by
         // the Tune view's practice follow.
         followLine: {
@@ -467,7 +481,7 @@ export default {
         // Paused, the page is the user's: they may be reading elsewhere on it.
         scrollsToLine() {
             if (!this.followAutoScroll) return false;
-            if (this.followLine !== null && this.followLine !== undefined) return true;
+            if (this.followLine !== null && this.followLine !== undefined) return !this.playScrollHeld;
             return !this.paused && !this.playScrollHeld;
         },
         parts() {
@@ -517,6 +531,10 @@ export default {
         },
         passKey() {
             this._soundChanged();
+        },
+        otherSource() {
+            this.stopPlaying();
+            this._releasePlayScroll();
         },
         instrumentShift() {
             // Notation only; playback is unchanged so keep it going.
@@ -669,7 +687,7 @@ export default {
             eventBus.$emit('markLineChanged');
         },
         _holdPlayScroll() {
-            if (this.playLine === null || this.paused) return;
+            if (this.otherSource ? this.followLine === null : this.playLine === null || this.paused) return;
             this.playScrollHeld = true;
             clearTimeout(this._playHoldTimer);
             this._playHoldTimer = setTimeout(() => this._releasePlayScroll(), MANUAL_SCROLL_HOLD_MS);
@@ -1220,6 +1238,10 @@ export default {
             this.$emit('abcGoFullScreen');
             this.fullscreen = true;
         },
+        toggleFullScreen() {
+            if (this.fullscreen) this.exitFullScreen();
+            else this.goFullScreen();
+        },
         exitFullScreen: function () {
             this.$emit('abcExitFullScreen');
             this.fullscreen = false;
@@ -1228,6 +1250,7 @@ export default {
 };
 </script>
 
+<style scoped src="@/styles/playControls.css"></style>
 <style scoped>
 .abcTextView {
     font-family: Courier, serif;
@@ -1359,110 +1382,6 @@ export default {
     }
 }
 
-.playButtons {
-    display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    gap: 2px;
-    max-width: 560px;
-    margin: 0 auto;
-    padding: 4px;
-}
-
-.playControls button {
-    touch-action: manipulation;
-    -webkit-tap-highlight-color: transparent;
-}
-
-.playButtons button {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-    min-width: 0;
-    height: 54px;
-    border-radius: 8px;
-    font-size: 12px;
-    line-height: 1.2;
-}
-
-.playButtons b {
-    font-size: 16px;
-    font-weight: 500;
-    line-height: 24px;
-}
-
-.playButtons [aria-pressed=true] {
-    background: var(--v-primary-base);
-    color: var(--ff-bg, #fff);
-}
-
-.playButtons [aria-pressed=true] .v-icon { color: inherit; }
-.playButtons [aria-expanded=true] { background: var(--ff-surface3, #efefef); }
-.playButtons [aria-busy=true] { opacity: 0.5; }
-.playButtons .changed, .playButtons .changed .v-icon { color: var(--v-primary-base); }
-
-.playPanel {
-    max-width: 560px;
-    /* A long one, in a low window, scrolls by itself. */
-    max-height: 50vh;
-    overflow-y: auto;
-    margin: 0 auto;
-    padding: 8px 8px 4px;
-    border-bottom: 1px solid var(--ff-border, rgba(0, 0, 0, 0.12));
-}
-
-.loopChoices {
-    display: flex;
-    gap: 8px;
-    overflow-x: auto;
-}
-
-.loopChoices button {
-    flex: none;
-    min-width: 48px;
-    height: 44px;
-    padding: 0 16px;
-    border: 1px solid var(--ff-border, rgba(0, 0, 0, 0.2));
-    border-radius: 22px;
-    font-weight: 500;
-}
-
-.loopChoices [aria-pressed=true] {
-    border-color: #00796b;
-    background: #00796b;
-    color: #fff;
-}
-
-/* One height with and without a mark, so that the score does not jump. */
-.loopAdjust {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 4px;
-    min-height: 52px;
-    font-size: 14px;
-    color: var(--ff-text-muted, rgba(0, 0, 0, 0.6));
-}
-
-.loopEnd {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-}
-
-.loopEnd.to { order: 2; }
-.loopLength { order: 1; white-space: nowrap; color: var(--ff-text); }
-
-.loopEnd button {
-    width: 42px;
-    height: 44px;
-    border-radius: 8px;
-    background: var(--ff-surface2, #f5f7fa);
-}
-
-.loopEnd button:disabled { opacity: 0.35; }
-
 .fullScreenControls {
     position: fixed;
     bottom: 0;
@@ -1472,14 +1391,6 @@ export default {
     padding: 0 max(12px, env(safe-area-inset-right, 12px)) env(safe-area-inset-bottom, 0px) max(12px, env(safe-area-inset-left, 12px));
     background: var(--ff-overlay, rgba(255, 255, 255, 0.92));
     backdrop-filter: blur(6px);
-}
-
-.followReadout {
-    font-size: 0.75rem;
-    color: var(--ff-text);
-    opacity: 0.7;
-    margin: 0 4px;
-    white-space: nowrap;
 }
 
 .followLabel {

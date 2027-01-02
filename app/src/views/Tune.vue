@@ -271,30 +271,35 @@
                     </div>
                     <AbcDisplay :abc="settingData.abc" :transpose="transposeFor(settingData)" :instrumentShift="instrumentShift" :mode="settingData.mode" :meter="settingData.meter"
                                 :title="name" :settingID="settingData.setting_id"
-                                :followLine="followSettingId === settingData.setting_id ? followLine : null"
+                                :followLine="recordingEntry ? recordingLine : followSettingId === settingData.setting_id ? followLine : null"
                                 :followAutoScroll="!followHeld"
                                 :canListen="!!settingData.contour"
                                 :listening="followSettingId === settingData.setting_id"
                                 :listenStarting="followStarting && followSettingId === settingData.setting_id"
                                 :followReadout="followReadout"
                                 :soundAdjusted="scoreAdjusted(settingData)"
-                                docked
+                                :otherSource="!!recordingEntry"
+                                :docked="expandedIndex.length === 1"
                                 @listen="toggleFollow(settingData)"
                                 :ref="`abcDisplay-${settingData.setting_id}`"
                                 @abcGoFullScreen="abcGoFullScreen" @abcExitFullScreen="abcExitFullScreen"
                                 @abcRendered="scrollIntoView">
                         <!-- Only when a saved session recorded this tune -->
                         <template v-if="recordingEntries.length" #sources>
-                            <v-btn
-                                small
-                                class="ma-1 px-2"
-                                :aria-label="recordingPlaying ? `Pause ${name}` : `Play ${name} from a session recording`"
-                                :title="recordingEntries.length > 1 ? `Play from a session recording (${recordingEntries.length} sessions)` : 'Play from the session recording, looped'"
-                                @click.stop="playRecording"
-                            >
-                                <v-icon small color="primary" class="mr-1">{{ recordingPlaying ? icons.pause : icons.play }}</v-icon>
-                                <span class="recordingBtnLabel">{{ recordingPlaying ? 'Pause the recording' : 'Play a session recording' }}</span>
-                            </v-btn>
+                            <div class="sourceSwitch" role="group" aria-label="What to play">
+                                <button :aria-pressed="String(!recordingEntry)" @click.stop="playFromScore">Score</button>
+                                <button :aria-pressed="String(!!recordingEntry)" @click.stop="chooseRecording(false)">Recording</button>
+                                <button v-if="recordingEntry" class="sourceName" :disabled="recordingEntries.length < 2"
+                                        :title="recordingEntries.length > 1 ? 'Choose another session' : ''"
+                                        @click.stop="chooseRecording(true)">
+                                    {{ recordingEntry.sessionName }}{{ recordingEntries.length > 1 ? ' ▾' : '' }}
+                                </button>
+                            </div>
+                        </template>
+                        <template #recording="controls">
+                            <RecordingControls :entry="recordingEntry" :start="playRecordingEntry"
+                                               :contour="settingData.contour || ''" v-bind="controls"
+                                               @line="recordingLine = $event" />
                         </template>
                         <template #sound>
                             <div class="scoreSettings">
@@ -331,7 +336,7 @@
                 <v-card-title class="text-subtitle-1">Play {{ name }} from…</v-card-title>
                 <v-list dense>
                     <v-list-item v-for="entry in recordingEntries" :key="entry.sessionId"
-                                 @click="playRecordingEntry(entry)">
+                                 @click="openRecording(entry)">
                         <v-list-item-content>
                             <v-list-item-title>{{ entry.sessionName }}</v-list-item-title>
                             <v-list-item-subtitle>{{ formatSessionDate(entry.startedAt) }}</v-list-item-subtitle>
@@ -378,8 +383,6 @@ import {
     mdiPlus,
     mdiMinus,
     mdiTagPlusOutline,
-    mdiPlay,
-    mdiPause,
     mdiPencilOutline,
     mdiPlaylistMusic,
     mdiPlaylistPlus,
@@ -395,6 +398,8 @@ import store, { clampTranspose } from '@/services/store.js';
 import { indexRecordingsByTune, sessionDetections, formatSessionDate } from '@/js/tuneRecordings.mjs';
 import { listManifests } from '@/services/sessionAudioStore.js';
 import { dropboxState } from '@/services/dropbox.js';
+import { hasSoundIn } from '@/js/mutedAudio.mjs';
+import RecordingControls from '@/components/RecordingControls.vue';
 import { playSessionTuneLooped, playerHost, sessionPlayer } from '@/services/sessionPlayerHost.js';
 import liveAnalysisService from '@/services/liveAnalysis.js';
 import TuneBackgroundButton from '@/components/TuneBackgroundButton.vue';
@@ -414,7 +419,7 @@ const TUNE_INDEX_WAIT_MS = 20000;
 
 export default {
     name: 'TuneView',
-    components: { AbcDisplay, TuneBackgroundButton, SetPartnersButton, OtherLibrariesButton, TunePlaceDialog },
+    components: { AbcDisplay, TuneBackgroundButton, SetPartnersButton, OtherLibrariesButton, TunePlaceDialog, RecordingControls },
     props: {
         tuneID: {
             type: String,
@@ -470,6 +475,9 @@ export default {
 
             // Saved sessions with a playable recording of this tune.
             recordingEntries: [],
+            // The one being played in place of the score, or null.
+            recordingEntry: null,
+            recordingLine: null,
             recordingPicker: false,
             recordingSnackbar: false,
             recordingSnackbarText: '',
@@ -511,8 +519,6 @@ export default {
                 close: mdiCloseCircle,
                 plus: mdiPlus,
                 minus: mdiMinus,
-                play: mdiPlay,
-                pause: mdiPause,
                 pencil: mdiPencilOutline,
             },
         };
@@ -545,13 +551,6 @@ export default {
         setMemberships() { return indexSetsBySetting(this.tuneSets); },
         instrumentItems() {
             return instrumentItems(this.instrumentShift);
-        },
-        // True while the shared session player is sounding THIS tune.
-        recordingPlaying() {
-            const playback = playerHost.playback;
-            if (!playback || !playback.playing || !playback.detectionId) return false;
-            const detection = (playerHost.detections || []).find(d => d.id === playback.detectionId);
-            return !!detection && String(detection.tuneId) === String(this.tuneID);
         },
         // Which dataset this tune came from, as labelled by the worker. Falls
         // back to the ID range only for a tune with no label (an old favourite).
@@ -866,31 +865,56 @@ export default {
                     store.getLiveSessions(),
                     listManifests(),
                 ]);
-                const local = new Set(manifests
+                const local = new Map(manifests
                     .filter(m => m.segments && m.segments.length)
-                    .map(m => m.sessionId));
+                    .map(m => [m.sessionId, m]));
                 const cloud = dropboxState.enabled && dropboxState.connected;
                 this._sessionsById = new Map(sessions.map(s => [s.id, s]));
-                const index = indexRecordingsByTune(sessions, id => local.has(id) || cloud);
+                const index = indexRecordingsByTune(sessions, id => local.has(id) || cloud,
+                                                    (id, tune) => !local.has(id) || hasSoundIn(local.get(id), tune));
                 this.recordingEntries = index.get(String(this.tuneID)) || [];
+                this._joinRecording();
             } catch (e) {
                 this.recordingEntries = [];
             }
         },
-        playRecording() {
-            // The same button pauses it; the mini player can resume.
-            if (this.recordingPlaying) {
-                const player = sessionPlayer();
-                if (player && player.playing) player.togglePlay();
-                return;
-            }
-            if (this.recordingEntries.length === 1) this.playRecordingEntry(this.recordingEntries[0]);
-            else if (this.recordingEntries.length > 1) this.recordingPicker = true;
+        // The tune is heard from a recording already, started on another page:
+        // the controls belong to that.
+        _joinRecording() {
+            const { sessionId, playback, detections } = playerHost;
+            if (this.recordingEntry || !playback.playing) return;
+            const heard = (detections || []).find(d => d.id === playback.detectionId);
+            const entry = heard && String(heard.tuneId) === String(this.tuneID) &&
+                this.recordingEntries.find(e => e.sessionId === sessionId);
+            if (entry) this.openRecording({ ...entry, detectionId: heard.id });
         },
-        async playRecordingEntry(entry) {
+        playFromScore() {
+            const player = sessionPlayer();
+            if (player && player.playing) player.pause();
+            this.recordingEntry = this.recordingLine = null;
+        },
+        chooseRecording(another) {
+            if (this.recordingEntry && !another) return;
+            if (this.recordingEntries.length > 1) this.recordingPicker = true;
+            else this.openRecording(this.recordingEntries[0]);
+        },
+        // Does not play yet: that is the ▶ in the row.
+        openRecording(entry) {
             this.recordingPicker = false;
+            const player = sessionPlayer();
+            if (this.recordingEntry && player && player.playing) player.pause();
+            this.recordingLine = null;
+            this.recordingEntry = entry;
+            // It would listen to the recording.
+            if (this.followSettingId !== null) {
+                this._clearFollow();
+                practiceFollow.stop();
+            }
+        },
+        // Resolves true once it plays. Called straight from the tap.
+        async playRecordingEntry(entry) {
             const session = this._sessionsById && this._sessionsById.get(entry.sessionId);
-            if (!session) return this._recordingMessage('That session is no longer saved.');
+            if (!session) { this._recordingMessage('That session is no longer saved.'); return false; }
 
             // Same guards as the favourites list: never replace a workspace
             // holding an unsaved edit to another session.
@@ -911,6 +935,7 @@ export default {
             }
             const result = await playing;
             if (!result.ok) this._recordingMessage(result.error);
+            return result.ok;
         },
         _recordingMessage(text) {
             this.recordingSnackbarText = text;
@@ -1224,12 +1249,45 @@ export default {
 <style scoped>
 /* The controls of the open score cover the bottom of the screen. */
 .roomForControls {
-    padding-bottom: calc(220px + var(--ff-mini-player, 0px));
+    padding-bottom: calc(280px + var(--ff-mini-player, 0px));
 }
 
-.recordingBtnLabel {
-    text-transform: none;
-    letter-spacing: normal;
+.sourceSwitch {
+    display: flex;
+    align-items: center;
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 6px 8px 2px;
+}
+
+.sourceSwitch button {
+    height: 40px;
+    padding: 0 16px;
+    border: 1px solid var(--ff-border, rgba(0, 0, 0, 0.2));
+    font-weight: 500;
+    touch-action: manipulation;
+}
+
+.sourceSwitch button:first-child { border-radius: 20px 0 0 20px; border-right: 0; }
+.sourceSwitch button:nth-child(2) { border-radius: 0 20px 20px 0; }
+
+.sourceSwitch [aria-pressed=true] {
+    border-color: #00796b;
+    background: #00796b;
+    color: #fff;
+}
+
+.sourceSwitch .sourceName {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+    font-size: 14px;
+    font-weight: 400;
+    color: var(--ff-text-muted, rgba(0, 0, 0, 0.6));
 }
 
 .descriptor::first-letter {

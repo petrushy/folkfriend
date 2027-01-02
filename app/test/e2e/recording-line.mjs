@@ -1,7 +1,8 @@
 // The marked line of a session recording, in the built app: a synthesised tune
 // recorded by the browser's own MediaRecorder, transcribed by the real WASM, and
 // the band on screen compared with what is really playing each half second.
-// Run after building the app: npm run test:recording-line
+// Run after building the app: npm run test:recording-line (-- row: only the
+// controls on the tune page)
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -15,6 +16,7 @@ const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
 assert.ok(existsSync(path.join(dist, 'index.html')), 'Build the app first');
 const work = mkdtempSync(path.join(tmpdir(), 'ff-recording-line-'));
 const profile = path.join(work, 'profile');
+const rowOnly = process.argv[2] === 'row';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const types = { '.js': 'application/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const files = new Map(readdirSync(dist, { recursive: true, withFileTypes: true }).filter(f => f.isFile())
@@ -167,42 +169,108 @@ try {
         return { type: recorder.mimeType, segments: segments.length, chunks: blobs.length };
     })()`);
     console.log(`  recorded ${setup.type}: ${setup.chunks} chunks in ${setup.segments} segments`);
-    await send('Page.navigate', { url: `${origin}/session-analysis` });
-    await until(() => evaluate(`document.body && document.body.textContent.includes('Tuesday at the pub')`), 'the session list');
-    await evaluate(`[...document.querySelectorAll('.v-list-item, tr, a, button')].filter(e => e.textContent.includes('Tuesday at the pub')).pop().click()`);
-    await until(() => evaluate(`!!document.querySelector('[aria-label="Play recording"]')`), 'the player');
-    await evaluate(`document.querySelector('[aria-label="Play recording"]').click()`);
-    await until(() => evaluate(`!!document.querySelector('[aria-label="Pause playback"]')`), 'playback');
-    await evaluate(`document.querySelector('[aria-label="Open live view"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
-    await until(() => evaluate(`!!document.querySelector('.liveScoreOverlay .followBand')`), 'a marked line');
+    if (!rowOnly) {
+        await send('Page.navigate', { url: `${origin}/session-analysis` });
+        await until(() => evaluate(`document.body && document.body.textContent.includes('Tuesday at the pub')`), 'the session list');
+        await evaluate(`[...document.querySelectorAll('.v-list-item, tr, a, button')].filter(e => e.textContent.includes('Tuesday at the pub')).pop().click()`);
+        await until(() => evaluate(`!!document.querySelector('[aria-label="Play recording"]')`), 'the player');
+        await evaluate(`document.querySelector('[aria-label="Play recording"]').click()`);
+        await until(() => evaluate(`!!document.querySelector('[aria-label="Pause playback"]')`), 'playback');
+        await evaluate(`document.querySelector('[aria-label="Open live view"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+        await until(() => evaluate(`!!document.querySelector('.liveScoreOverlay .followBand')`), 'a marked line');
 
-    // The band's line, read from the readout, against the element's position.
-    const sample = () => evaluate(`(() => { const m = /line (\\d+)\\/(\\d+)/.exec(document.querySelector('.positionReadout')?.textContent || '');
-        return { line: m && +m[1], of: m && +m[2], band: !!document.querySelector('.followBand'), at: document.querySelector('audio').currentTime,
-            text: document.querySelector('.positionReadout')?.textContent.trim() || '' }; })()`);
-    async function watch(label, seconds, stepMs = 500) {
-        let right = 0, close = 0, n = 0; const seen = [];
-        for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(stepMs)) {
-            const s = await sample(), quaver = (s.at * 7) % 128, truth = Math.floor(quaver / 32) + 1;
-            n++; seen.push(`${s.at.toFixed(1)}s ${truth}→${s.line} ${s.text}`);
-            if (s.line === truth) right++;
-            // Within a second of a line change the neighbour is as good.
-            else if (s.line && (Math.min(quaver % 32, 32 - quaver % 32) <= 7)) close++;
+        // The band's line, read from the readout, against the element's position.
+        const sample = () => evaluate(`(() => { const m = /line (\\d+)\\/(\\d+)/.exec(document.querySelector('.positionReadout')?.textContent || '');
+            return { line: m && +m[1], of: m && +m[2], band: !!document.querySelector('.followBand'), at: document.querySelector('audio').currentTime,
+                text: document.querySelector('.positionReadout')?.textContent.trim() || '' }; })()`);
+        async function watch(label, seconds, stepMs = 500) {
+            let right = 0, close = 0, n = 0; const seen = [];
+            for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(stepMs)) {
+                const s = await sample(), quaver = (s.at * 7) % 128, truth = Math.floor(quaver / 32) + 1;
+                n++; seen.push(`${s.at.toFixed(1)}s ${truth}→${s.line} ${s.text}`);
+                if (s.line === truth) right++;
+                // Within a second of a line change the neighbour is as good.
+                else if (s.line && (Math.min(quaver % 32, 32 - quaver % 32) <= 7)) close++;
+            }
+            console.log(`  ${label}: right ${right}/${n}, at a line change ${close}`);
+            assert.ok(right / n >= 0.7 && (right + close) / n >= 0.85, `${label}\n${seen.join('\n')}`);
         }
-        console.log(`  ${label}: right ${right}/${n}, at a line change ${close}`);
-        assert.ok(right / n >= 0.7 && (right + close) / n >= 0.85, `${label}\n${seen.join('\n')}`);
+        await watch('playing', 10);
+        await shot('folkfriend-recording-line.png');
+        console.log('✓ The line being played is marked');
+        await press('Forward 15 seconds');
+        await sleep(1500);
+        await watch('after a jump into the middle of the recording', 8);
+        console.log('✓ It finds the place again after a jump');
+        await evaluate(`document.querySelector('.autoCenterBtn').click()`);
+        await until(() => evaluate(`!document.querySelector('.followBand') && !document.querySelector('.positionReadout')`), 'marking off');
+        assert.deepEqual(errors, []);
+        console.log('✓ Turned off, nothing is marked; no page errors');
     }
-    await watch('playing', 10);
-    await shot('folkfriend-recording-line.png');
-    console.log('✓ The line being played is marked');
-    await press('Forward 15 seconds');
-    await sleep(1500);
-    await watch('after a jump into the middle of the recording', 8);
-    console.log('✓ It finds the place again after a jump');
-    await evaluate(`document.querySelector('.autoCenterBtn').click()`);
-    await until(() => evaluate(`!document.querySelector('.followBand') && !document.querySelector('.positionReadout')`), 'marking off');
+
+    // The same recording from the tune's own page, in the row under its score.
+    await send('Page.navigate', { url: `${origin}/tune?tuneID=1&settingID=1001` });
+    await until(() => evaluate(`!!document.querySelector('.sourceSwitch')`), 'Score or Recording');
+    const click = text => evaluate(`(() => { const b = [...document.querySelectorAll('.playControls button')].find(b => b.textContent.includes('${text}') || (b.getAttribute('aria-label') || '').includes('${text}'));
+        if (!b || b.disabled) throw new Error('cannot press ${text}'); b.click(); })()`);
+    const at = () => evaluate(`document.querySelector('audio').currentTime`);
+    const sounding = () => evaluate(`!document.querySelector('audio').paused`);
+    const rowText = () => evaluate(`document.querySelector('.playControls').textContent.replace(/\\s+/g, ' ')`);
+    await click('Recording');
+    await sleep(300);
+    assert.equal(await sounding(), false, 'choosing it plays nothing yet');
+    await click('Play');
+    await until(async () => await sounding() && await at() > 0.5, 'the recording');
+    assert.match(await rowText(), /Pause/);
+    assert.ok(!await evaluate(`!!document.querySelector('.sessionMiniPlayer')`), 'no second player on the page');
+    console.log('✓ The tune page plays its recording, from the row under the score');
+
+    await sleep(2500);
+    await click('Start here');
+    const from = await at();
+    await sleep(3000);
+    await click('End here');
+    const heard = [];
+    for (let i = 0; i < 24; i++) { await sleep(250); heard.push(await at()); }
+    const turns = heard.filter((t, i) => i && t < heard[i - 1] - 1).length;
+    assert.ok(turns >= 1 && heard.every(t => t > from - 0.6 && t < from + 3.9), `${from}: ${heard.map(t => t.toFixed(1)).join(' ')}`);
+    await shot('folkfriend-recording-row.png');
+    const long = async () => +/([\d.]+) s/.exec(await rowText())[1], before = await long();
+    await click('End half a second later');
+    await click('Start half a second earlier');
+    await sleep(100);
+    assert.ok(Math.abs(await long() - before - 1) < 0.11, `${before} then ${await long()}`);
+    console.log('✓ Start here and End here loop what is between them, and the arrows move them');
+
+    if (!rowOnly) await click('Follow'); // otherwise on from the start
+    await until(() => evaluate(`!!document.querySelector('.followBand')`), 'the line on the tune page', 20000);
+    await shot('folkfriend-recording-row-follow.png');
+    await click('Follow');
+    await until(() => evaluate(`!document.querySelector('.followBand')`), 'following off');
+    console.log('✓ Follow marks the line of the recording in this score');
+
+    await click('Speed'); await sleep(300); await shot('folkfriend-recording-row-speed.png');
+    await click('Sound'); await sleep(300); await shot('folkfriend-recording-row-sound.png');
+    await click('Loop');
+    assert.equal(await evaluate(`[...document.querySelectorAll('.playButtons button')].find(b => b.textContent.includes('Loop')).getAttribute('aria-pressed')`), 'false');
+    await evaluate(`(() => { const r = document.querySelector('.recordingTrack input'); r.value = +r.max - 1.5; r.dispatchEvent(new Event('input')); })()`);
+    await until(async () => !await sounding(), 'the end of the tune');
+    await click('Play');
+    await until(async () => await sounding() && await at() < 5, 'from the start again');
+    console.log('✓ Loop off: it stops at the end, and Play starts over');
+
+    await click('Score');
+    await until(async () => !await sounding(), 'the recording to stop');
+    assert.equal(await evaluate(`!!document.querySelector('.recordingTime')`), false);
+    await click('Recording'); await click('Play');
+    await until(async () => await sounding() && await at() > 0.3, 'the recording again');
+    await evaluate(`document.querySelector('#app').__vue__.$router.push('/settings').then(() => true)`);
+    await until(() => evaluate(`!!document.querySelector('.sessionMiniPlayer')`), 'the small player on another page');
+    assert.ok(await sounding(), 'it plays on');
+    await evaluate(`document.querySelector('#app').__vue__.$router.push('/tune?tuneID=1&settingID=1001').then(() => true)`);
+    await until(() => evaluate(`!!document.querySelector('.recordingTime')`), 'the recording is still what is played');
     assert.deepEqual(errors, []);
-    console.log('✓ Turned off, nothing is marked; no page errors');
+    console.log('✓ Back to the score stops it; on another page it plays on, and coming back finds it');
 } finally {
     if (ws) ws.close();
     chrome.kill();

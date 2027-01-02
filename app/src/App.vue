@@ -428,7 +428,7 @@ export default {
         isPWA: utils.checkStandalone(),
     }),
     computed: {
-        miniPlayerShown() { return this.miniPlayerOpen && !this.playerHost.shown; },
+        miniPlayerShown() { return this.miniPlayerOpen && !this.playerHost.shown && !this.playerHost.onTune; },
     },
     watch: {
         // What stays at the bottom of a page keeps clear of it.
