@@ -12,6 +12,7 @@ import History from '@/views/History.vue';
 import Favourites from '@/views/Favourites.vue';
 import Sets from '@/views/Sets.vue';
 import Places from '@/views/Places.vue';
+import News from '@/views/News.vue';
 import Help from '@/views/Help.vue';
 import Install from '@/views/Install.vue';
 
@@ -67,6 +68,10 @@ const routes = [{
     path: '/settings',
     name: 'settings',
     component: Settings
+}, {
+    path: '/news',
+    name: 'news',
+    component: News
 }, {
     path: '/help',
     name: 'help',

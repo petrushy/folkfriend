@@ -41,6 +41,11 @@ cd ../rust && cargo test --release
 - A gitignored file the deployed app needs must be fetched in CI **and** checked
   after the build. A missing file is answered with index.html and status 200.
 
+## News
+
+A change users will notice gets a post in `app/src/js/news.mjs`, in the same pull
+request: what they can do now, in plain words. Several changes on one day share one.
+
 ## Rules for every change
 
 **The user's data**
