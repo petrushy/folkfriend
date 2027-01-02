@@ -434,9 +434,30 @@
                 placeholder="Search by name or composer…"
                 dense
                 hide-details
-                clearable
                 class="ml-3"
-            />
+            >
+                <!-- Not `clearable`: its cross shows only on hover or focus, and
+                     focuses the field, which opens a phone's keyboard. The
+                     events stop here because the field focuses itself on them. -->
+                <template
+                    v-if="nameFilter"
+                    #append
+                >
+                    <v-btn
+                        icon
+                        small
+                        class="name-filter-clear"
+                        aria-label="Clear the search text"
+                        @mousedown.stop.prevent
+                        @mouseup.stop
+                        @click.stop="nameFilter = ''"
+                    >
+                        <v-icon small>
+                            {{ icons.close }}
+                        </v-icon>
+                    </v-btn>
+                </template>
+            </v-text-field>
         </div>
 
         <!-- Flat list view -->
