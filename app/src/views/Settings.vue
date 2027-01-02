@@ -774,6 +774,19 @@
                 </div>
             </div>
 
+            <v-select
+                v-if="selectedDatasets.length > 1 || userSettings.preferredDataset"
+                v-model="userSettings.preferredDataset"
+                :items="preferredDatasetItems"
+                label="Preferred source"
+                hint="A slight advantage in searches and live listening: when two tunes match almost equally well, the one from this source comes first. A clearly better match still wins."
+                persistent-hint
+                dense
+                class="mt-8 mb-4 preferredSource"
+                style="max-width: 480px"
+                @change="settingsChanged"
+            />
+
             <div class="mb-3">
                 <v-btn
                     small
@@ -1328,6 +1341,14 @@ export default {
             return `$${spec.inputPerMTok.toFixed(2)} per million input tokens, ` +
                 `$${spec.outputPerMTok.toFixed(2)} per million output — up to about ` +
                 `${this.formatUsd(estimateCostPerNoteUsd(model))} per note, once per tune.`;
+        },
+        // What is searched now, plus the saved choice even when its database is
+        // turned off, so the field never shows blank.
+        preferredDatasetItems() {
+            const chosen = this.userSettings.preferredDataset;
+            return [{ text: 'No preference', value: '' }, ...this.datasetRows
+                .filter(row => row.selected || row.id === chosen)
+                .map(row => ({ text: row.selected ? row.label : `${row.label} (turned off)`, value: row.id }))];
         },
         // Human labels live in the app, keyed by dataset id — but a dataset
         // datasets.json lists and this build does not know about is still

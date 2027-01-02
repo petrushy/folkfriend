@@ -168,7 +168,7 @@ export class FolkFriendWASM {
     set_sample_rate() { return true; }
     async run_name_query() {
         return JSON.stringify(Object.keys((__wasm.loaded || {}).aliases || {})
-            .slice(0, 3).map(id => ({ tune_id: id })));
+            .slice(0, 3).map(id => ({ display_name: 'x', setting: { tune_id: id } })));
     }
     async run_transcription_query() {
         // What lib.rs returns for a failed query: an object, not an array.
@@ -179,6 +179,14 @@ export class FolkFriendWASM {
     }
     async aliases_from_tune_id(tuneID) {
         return JSON.stringify(((__wasm.loaded || {}).aliases || {})[String(tuneID)] || []);
+    }
+    // Not the real comparison: an equal contour scores 1.
+    async similar_tunes(contour, candidates, minScore, limit) {
+        const wanted = new Set(JSON.parse(candidates));
+        return JSON.stringify(Object.entries((__wasm.loaded || {}).settings || {})
+            .filter(([, s]) => wanted.has(s.tune_id))
+            .map(([setting_id, s]) => ({ tune_id: s.tune_id, setting_id, score: s.contour === contour ? 1 : 0 }))
+            .filter(r => r.score >= minScore).slice(0, limit));
     }
     async settings_from_tune_id(tuneID) {
         const settings = (__wasm.loaded || {}).settings || {};
@@ -290,6 +298,8 @@ async function writeFakes() {
     worker = replace(worker, "from '@/ffConfig'", "from './fake-ffconfig.mjs'");
     worker = replace(worker, "from '@/services/tuneIndexStore'", "from './tuneIndexStore.mjs'");
     worker = replace(worker, "from '@/services/tuneIndexNetwork'", "from './fake-network.mjs'");
+    worker = replace(worker, "from '@/js/otherLibraries.mjs'",
+        `from '${path.join(srcDir, '..', 'js', 'otherLibraries.mjs')}'`);
     worker = replace(worker, "import ('@/wasm/folkfriend.js')", "import('./fake-wasm.mjs')");
     // The module ends by handing the instance to Comlink; the test needs it too.
     worker = replace(worker, 'Comlink.expose(folkfriendWASMWrapper);',
@@ -1184,6 +1194,20 @@ async function run() {
         }
     });
 
+    // The Rust side returns no setting_id for these, and the preferred source
+    // needs the label.
+    await test('name results carry the dataset too', async () => {
+        resetFakes();
+        const wrapper = await newWorker();
+        await new Promise(r => wrapper.setupTuneIndex(r));
+        const results = await new Promise(r => wrapper.runNameQuery('kesh', r));
+        assert.ok(results.length > 0, 'expected some results');
+        for (const result of results) {
+            assert.ok(['thesession', 'folkwiki', 'norbeck'].includes(result.setting.dataset),
+                `result carries no dataset label: ${JSON.stringify(result.setting.dataset)}`);
+        }
+    });
+
     // lib.rs reports a failed query as {"error": ...}. The wrapper used to hand
     // that straight to _reattachSidebandData, which threw "not iterable", so
     // the callback never fired and the live loop's call hung for ever —
@@ -1862,6 +1886,32 @@ async function run() {
         await new Promise(r => wrapper.setSelectedDatasets([], r));
         assert.deepEqual(await new Promise(r => wrapper.setPartnersFromTuneID(0, r)), [],
             'partners outlived the index they came from');
+    });
+
+    await test('other libraries: every loaded dataset but the tune\'s own is searched', async () => {
+        const wrapper = await newWorker();
+        const folkwiki = JSON.parse(RAW.folkwiki.v1);
+        folkwiki.settings[String(ID_BASE.folkwiki + 7)].contour = 'melody';
+        folkwiki.aliases[String(TUNE_BASE.folkwiki + 9)] = ['shared name, the'];
+        const thesession = JSON.parse(RAW.thesession.v1);
+        thesession.settings[String(ID_BASE.thesession + 7)].contour = 'melody';
+        thesession.aliases[String(TUNE_BASE.thesession + 9)] = ['shared name'];
+        const part = (id, raw) => ({ id, index: storeMod.splitIndexPayload(raw) });
+        await wrapper.loadMergedIndex([part('thesession', thesession), part('folkwiki', folkwiki)]);
+
+        let answer;
+        const ask = { contour: 'melody', names: ['The Shared Name'] };
+        await wrapper.otherLibraryMatches({ dataset: 'thesession', ...ask }, r => { answer = r; });
+        assert.deepEqual(answer.searched, ['folkwiki']);
+        assert.deepEqual(answer.matches.map(m => [m.tuneID, m.settingID, m.sameName, m.dataset]), [
+            [String(TUNE_BASE.folkwiki + 7), String(ID_BASE.folkwiki + 7), false, 'folkwiki'],
+            [String(TUNE_BASE.folkwiki + 9), String(ID_BASE.folkwiki + 9), true, 'folkwiki'],
+        ]);
+        assert.ok(answer.matches[0].abc, 'the ABC is attached, which WASM does not hold');
+
+        await wrapper.loadMergedIndex([part('thesession', JSON.parse(RAW.thesession.v1))]);
+        await wrapper.otherLibraryMatches({ dataset: 'thesession', ...ask }, r => { answer = r; });
+        assert.deepEqual(answer, { searched: [], matches: [] });
     });
 
     await test('a cached copy keeps its sets across a restart', async () => {

@@ -13,6 +13,7 @@
 /// capped at 100 entries.
 mod heuristic;
 mod nw;
+pub mod similar;
 
 use crate::decode;
 use crate::ff_config;
@@ -22,6 +23,11 @@ use fnv::FnvHashSet as HashSet;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fmt;
+
+/// For examples and tests: a contour as `similar` compares it.
+pub fn dedup(contour: &str) -> String {
+    heuristic::dedup_runs(contour)
+}
 
 pub struct QueryEngine {
     pub tune_index: Option<TuneIndex>,
@@ -262,6 +268,31 @@ impl QueryEngine {
                     .map(|setting| (setting_id.clone(), setting.clone()))
             })
             .collect())
+    }
+
+    /// Tunes among `candidates` with the melody of `contour`, in any key. See
+    /// similar.rs. `candidates` are tune ids: which dataset a tune is from is
+    /// known only to the caller. A contour rather than a setting id, so a
+    /// favourite whose own dataset is not loaded can be looked up too.
+    pub fn similar_tunes(
+        &self,
+        contour: &str,
+        candidates: &[TuneID],
+        min_score: f32,
+        limit: usize,
+    ) -> Result<Vec<similar::SimilarTune>, QueryError> {
+        if self.tune_index.is_none() {
+            return Err(QueryError("query engine has not loaded index".into()));
+        }
+        let settings = candidates
+            .iter()
+            .filter_map(|tune_id| Some((tune_id, self.setting_ids_by_tune_id.get(tune_id)?)))
+            .flat_map(|(tune_id, setting_ids)| {
+                setting_ids.iter().filter_map(move |setting_id| {
+                    Some((setting_id, tune_id, self.deduped_contours.get(setting_id)?))
+                })
+            });
+        Ok(similar::similar_tunes(&heuristic::dedup_runs(contour), settings, min_score, limit))
     }
 
     pub fn aliases_from_tune_id(&self, tune_id: TuneID) -> Result<Vec<String>, QueryError> {
