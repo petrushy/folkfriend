@@ -17,7 +17,7 @@ export const NEWS = Object.freeze([{
         { name: 'Loop in a recording', text: 'If a saved session has a recording of the tune, choose Recording on the tune\'s page. Tap Start here and End here while it plays to repeat what is between them.' },
         { name: 'Count-in', text: 'Under Sound: one bar of clicks before each time round.' },
         { name: 'New controls', text: 'The controls of a tune are now in one row at the bottom of the screen. Volumes, transposing and your instrument are under Sound, and the speed is under Speed.' },
-        { name: 'Other libraries', text: 'On a tune\'s page, find it in the other tune databases you use, by name and by melody in any key. Search results now show which database each tune is from.' },
+        { name: 'Similar tunes', text: 'On a tune\'s page, find it in the other tune databases you use, by name and by melody in any key. Tunes in its own database with almost the same melody under another name are listed too. Search results now show which database each tune is from.' },
         { name: 'Sets in a session', to: '/session-analysis', text: 'In a session\'s tune list each set now has a frame around it, with its heading at the top. Each tune shows its type and length on one line. A new type of tune after a short pause now starts a new set, and so does a long gap.' },
         { name: 'Play-along', text: 'When the app plays a tune as MIDI and the tune has chords, you can turn down the melody and practise it over the chords.' },
         { name: 'Follow', text: 'Follow under a score now also works when the app plays the tune as MIDI: it marks the line as well as the note.' },
