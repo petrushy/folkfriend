@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {
     SET_BREAK_SECONDS, selectionKey, gapSeconds, groupIntoRuns, pickSetting, setNameFromSession,
-    tuneTypes,
+    TYPE_CHANGE_BREAK_SECONDS, tuneTypes,
 } from '../src/js/sessionSets.mjs';
 
 let passed = 0;
@@ -61,10 +61,10 @@ test('a row with no wall-clock stamps falls back to the listening clock', () => 
 
 console.log('\none tune type to a set');
 
-// Tunes back to back (or after `gap`), each [type, gap before it].
+// Tunes each [type, gap before it]. The gap defaults to a short stop.
 const play = list => {
     let at = 0;
-    return list.map(([dance, gap = 0], i) => {
+    return list.map(([dance, gap = 10], i) => {
         const r = row(at + gap, at + gap + 100, { tuneId: i + 1, dance });
         at += gap + 100;
         return r;
@@ -73,9 +73,18 @@ const play = list => {
 const sizes = (rows, options = {}) =>
     groupIntoRuns(rows, { typeOf: r => r.dance, ...options }).map(r => r.end - r.start + 1);
 
-test('a change of type starts the next set, with no break at all', () => {
+test('a change of type starts the next set after a pause far too short to be a break', () => {
     assert.deepEqual(sizes(play([['jig'], ['jig'], ['jig'], ['reel'], ['reel']])), [3, 2]);
     assert.deepEqual(sizes(play([['jig'], ['slip jig']])), [1, 1]);
+});
+
+test('a change of type with no pause in the music does not', () => {
+    assert.deepEqual(sizes(play([['jig'], ['jig', -6], ['reel', -4]])), [3], 'a mixed set, or a wrong type');
+    assert.deepEqual(sizes(play([['jig'], ['reel', TYPE_CHANGE_BREAK_SECONDS - 1]])), [2]);
+    assert.deepEqual(sizes(play([['jig'], ['reel', TYPE_CHANGE_BREAK_SECONDS]])), [1, 1]);
+    // What it changed to is what the next pause is judged by.
+    assert.deepEqual(sizes(play([['jig'], ['reel', -4], ['reel']])), [3]);
+    assert.deepEqual(sizes(play([['jig'], ['reel', -4], ['jig']])), [2, 1]);
 });
 
 test('a tune whose type is not known never splits a set, nor hides a change', () => {
@@ -86,6 +95,8 @@ test('a tune whose type is not known never splits a set, nor hides a change', ()
 test('the sources\' different names for one type are one type', () => {
     assert.deepEqual(sizes(play([['waltz'], ['vals'], ['stilla vals']])), [3]);
     assert.deepEqual(sizes(play([['polska'], ['slängpolska'], ['rörospols'], ['polonäs']])), [4]);
+    assert.deepEqual(sizes(play([['strathspey'], ['barndance'], ['hornpipe']])), [3]);
+    assert.deepEqual(sizes(play([['slide'], ['jig'], ['slip jig'], ['slide']])), [2, 1, 1]);
     assert.deepEqual(tuneTypes('slip jig'), ['slip jig']);
     assert.deepEqual(tuneTypes('hambopolska'), ['polska']);
     assert.deepEqual(tuneTypes('totakt-pols'), ['totakt-pols'], 'in two, not a polska');

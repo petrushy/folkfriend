@@ -137,11 +137,14 @@ the tune. Remove is an × icon now, to make room. Pure rules in
 - **An unrecognised tune mid-set leaves a gap like a break and splits the run.**
   Runs are a suggestion; ticking across runs is the way round it.
 - **Two rules start a new set: a new tune type, or a long gap** (Petrus,
-  January 2027; mixed sets are very unlikely). Types come from the worker
-  (`dancesFromTuneIDs`), else from a favourite; `tuneTypes` brings the sources'
-  names together, and a tune whose type is not known never splits a run. A mixed
-  set the user has saved stays together when played in full. A tune wrongly
-  recognised as another type does split the set; correcting it joins it again.
+  January 2027; mixed sets are very unlikely). The new type counts only after a
+  pause of 5 s (`TYPE_CHANGE_BREAK_SECONDS`): with the music running straight on
+  it is a mixed set, or a tune listed or recognised as the wrong type. Types
+  come from the worker (`dancesFromTuneIDs`), else from a favourite. `tuneTypes`
+  brings the sources' names together, and counts barndance, hornpipe and
+  strathspey as one type and jig and slide as one (also decided by Petrus). A tune
+  whose type is not known never splits a run. A mixed
+  set the user has saved stays together when played in full.
 
 Tests: `sessionSets.test.mjs` (10), `addToSetDialog.test.mjs` (6), 7 cases in
 `sessionAnalysisView.test.mjs`, wall-clock merges in `sessionAnalysis.test.mjs`,
@@ -152,23 +155,22 @@ either merge dropping it, no tick pruning, and adding a scoreless tune as a
 stub each fail.
 
 Measured January 2027 on the two tagged sessions (97 detected rows, 34 tagged
-sets), counting places where the list is wrongly joined or cut:
+sets). "Right" is a tagged set that comes out with exactly its own tunes; joined
+and cut count places:
 
-| | joined | cut | longest run |
-|---|---|---|---|
-| 45 s gap alone (before) | 8 | 3 | 8 tunes |
-| type, and a 15 to 20 s gap | 0 | 11 | 4 |
-| type, and a 40 s gap | 1 | 9 | 4 |
-| **type, and a 45 s gap** | 1 | 8 | 6 |
-| type, and a 60 s gap | 2 | 7 | 6 |
+| | right | joined | cut | longest run |
+|---|---|---|---|---|
+| 45 s gap alone (before) | 18 | 8 | 3 | 8 tunes |
+| 15 s gap alone | 26 | 2 | 6 | 6 |
+| new type, or a 45 s gap | 26 | 1 | 8 | 6 |
+| new type after 5 s, or a 45 s gap | 29 | 1 | 4 | 6 |
+| **the same, with close types as one** | 30 | 1 | 3 | 6 |
 
-Inside a set the gap is at most 14 s, but 34 s or more where a tune was missed,
-which is what a shorter limit cuts at. Of the 8 cuts, 3 are missed or late
-recognitions and 5 are type changes: listings that differ within a set
-(strathspey and barndance, slide and jig, hornpipe and barndance, hornpipe and
-reel) and one tune recognised as another type. A limit of four tunes, splitting
-a longer run at its longest pause, was tried and dropped: it cut in the wrong
-place on the one run it applied to.
+Where the type changed inside a set the gap was -6 to 2 s, apart from one of 10 s
+and one where a tune was missed; between sets it was 6 s and up. 3 s and 5 s gave
+the same result, 8 s joined one more. The order held with windows every 4 and 6 s
+instead of 2. A limit of four tunes, splitting a longer run at its longest pause,
+was tried and dropped: it cut in the wrong place on the one run it applied to.
 
 ⚠️ `e2e/session-workspace.mjs` (not in `test:e2e`) fails at its Dropbox step,
 independently of this: its fixture caches audio as `blob`, which

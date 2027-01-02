@@ -3,8 +3,8 @@
 // A session already falls into the sets it was played in — tunes back to back,
 // separated by breaks — so the list is split into RUNS wherever the gap
 // between one tune and the next is long enough to be a break, and wherever the
-// tune type changes: a set is nearly always reels, or jigs, or polskor
-// throughout. A run is only a suggestion: an unrecognised tune in the middle
+// tune type changes after a short pause: a set is nearly always reels, or jigs,
+// or polskor throughout. A run is only a suggestion: an unrecognised tune in the middle
 // of a set leaves a gap just like a break does, and the user can always tick
 // rows across runs instead.
 
@@ -14,6 +14,12 @@
 // search does not know is also minutes, and will split a run — that is the
 // cost of not guessing, and ticking across runs is the way round it.
 export const SET_BREAK_SECONDS = 45;
+
+// How long a gap makes a change of tune type the start of a new set. Inside a
+// set the music runs straight on, so the gap is about zero or negative (the
+// windows overlap); between two sets it stops. Without this, a tune that is
+// listed or recognised as another type cut the set it was played in.
+export const TYPE_CHANGE_BREAK_SECONDS = 5;
 
 // A row's identity for SELECTION, which has to survive a live re-cluster. The
 // detection id carries the row's position in the list, so it changes whenever
@@ -50,19 +56,18 @@ export function gapSeconds(previous, next, { windowSeconds = 10 } = {}) {
 //
 // Polska, slängpolska, pols, springlek and polonäs count as one type: which of
 // them a tune is filed under varies between sources, and even between
-// transcriptions of one tune.
+// transcriptions of one tune. Barndance, hornpipe and strathspey also count as
+// one, and jig and slide, because they are played in sets together (Petrus). A
+// slip jig is its own type.
 //
 // In order: what one type matched is taken out before the next is tried, so
 // that a slip jig is not also a jig. (No lookbehind: older iPhones refuse to
 // load a file that has one.)
 const TUNE_TYPES = [
     ['slip jig', /slip ?jig|hop jig/],
-    ['jig', /jig|gigue/],
+    ['jig', /jig|gigue|\bslide/],
     ['reel', /\breel|\bril\b/],
-    ['slide', /\bslide/],
-    ['hornpipe', /hornpipe/],
-    ['strathspey', /strathspey/],
-    ['barndance', /barn ?dance/],
+    ['hornpipe', /hornpipe|strathspey|barn ?dance/],
     ['three-two', /three-two/],
     ['set dance', /set dance/],
     ['highland', /highland|\bfling/],
@@ -133,7 +138,8 @@ export function groupIntoRuns(rows, {
         const own = tuneTypes(typeOf(row));
         const shared = types.filter(type => own.includes(type));
         const sameType = !types.length || !own.length || shared.length > 0;
-        if (gaps[index] < breakSeconds && (sameType || joined.has(index))) {
+        const limit = sameType || joined.has(index) ? breakSeconds : TYPE_CHANGE_BREAK_SECONDS;
+        if (gaps[index] < limit) {
             runs[runs.length - 1].end = index;
             if (own.length) types = shared.length ? shared : own;
         } else {

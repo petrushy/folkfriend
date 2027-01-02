@@ -1749,7 +1749,10 @@ await test('the list is split by tune type, and a correction to another type spl
     await settle();
     // Not in the index, so its type comes from the favourite.
     store.__favourites.push({ result: { settingID: '40', setting: { tune_id: 4, dance: 'slip jig', abc: 'X:1' } } });
-    store.__liveSessions.push(pausedEvening());
+    // A short stop between the first two: a new type needs one.
+    const evening = pausedEvening();
+    Object.assign(evening.tunes[1], { startSeconds: 141, startedAtMs: T + 141000 });
+    store.__liveSessions.push(evening);
     await vm.refreshPastSessions();
     vm.selectSession('eve');
     await component.watch.detectedTuneIDs.call(vm);
@@ -1764,7 +1767,10 @@ await test('types not known before the index loaded are asked for again when it 
     const { __dances } = await import(path.join(tmpDir, 'fake-backend.mjs'));
     const { vm, settle, store, bus } = await mountView({ indexLoaded: false });
     await settle();
-    store.__liveSessions.push(pausedEvening());
+    // A short stop between the first two: a new type needs one.
+    const evening = pausedEvening();
+    Object.assign(evening.tunes[1], { startSeconds: 141, startedAtMs: T + 141000 });
+    store.__liveSessions.push(evening);
     await vm.refreshPastSessions();
     vm.selectSession('eve');
     await vm.loadTuneTypes();
