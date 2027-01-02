@@ -319,3 +319,31 @@ metronome played. Those two use an `<audio>` element; tunes use Web Audio.
 - A failure was only logged, and the button still said ⏸. It is now shown under
   the score, and the button goes back to ▶. A tap while a tune is being
   prepared cancels it.
+
+**Looping** (`TuneLoop` in `js/tuneSynth.mjs`): the repeat used to start when the
+sound had ended, so after the last note's 0.2 s fade and after preparing the whole
+tune again. Now the same buffer is queued on the audio clock for the moment the
+last bar ends, always one time ahead. Do not go back to starting it from `onEnded`.
+
+**The volume of each part** (the button with the sliders under a score opens a
+popup): melody, chords and a metronome, from off to full. Full is abcjs's own level,
+and the scale is squared, or the upper half would sound alike. The chords' slider is
+there only when abcjs has a chord track for the tune: about 6,000 of 63,000 settings.
+The volumes belong to the open score, like Loop, and a set plays each tune as its own
+sliders say. A change takes effect in the middle of the tune (`_replaceSynth`, which
+the speed slider uses too), or on the next ▶ after a pause.
+- The level is set in abcjs's `sequenceCallback`, and a part at zero is left out.
+  abcjs cuts a note's volume down to a whole number, which would silence the lowest
+  steps, hence `FINE` in `js/tuneSynth.mjs`.
+
+**A metronome in the tune** (the third slider, off at first). Separate from the app's
+metronome, but with its meters and its click. `js/tuneClicks.mjs` places the clicks
+and mixes them into the tune's finished sound, so they cannot drift and a loop
+repeats them. They are counted from the score's bars (`measureStart` in abcjs's
+timings), because a pickup would put all of them off the beat. Short bars in a row
+count as one bar when they add up to one; otherwise they lead into the next full
+bar. A meter without a regular bar has no clicks, and no slider.
+
+**abcjs's `TimingCallbacks` takes only whole tempos** (`parseInt`), so at any other
+its times drift from the sound: the highlighted note lagged by the end of a tune.
+`_createPlaybackTimer` asks for 60 and scales the times.

@@ -62,4 +62,15 @@ test('the synth is told the transposition (the half abcjs omits)', () => {
     assert.equal(synthOptions.call({ transpose: 0 }, () => {}).midiTranspose, 0);
 });
 
+const WITH_CHORDS = 'X:1\nM:4/4\nL:1/8\nK:G\nD|"G"GABc d2BG|"D"A2F2 D4|\n';
+const lifted = sfc.match(/_scoreHasChords\(\)\s*\{([\s\S]*?)\n {8}\},/);
+assert.ok(lifted, 'could not find _scoreHasChords in AbcDisplay.vue');
+const hasChords = abc => new Function(lifted[1]).call({ abcVisual: abcjs.parseOnly(abc)[0] });
+
+test('only a score with chord symbols has chords to mute', () => {
+    assert.equal(hasChords(WITH_CHORDS), true);
+    assert.equal(hasChords(ABC), false);
+    assert.equal(hasChords('X:1\nM:4/4\nL:1/8\nK:C\n"^1"CDEF "^Fine"GABc|\n'), false);
+});
+
 if (failed) process.exit(1);
