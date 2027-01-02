@@ -18,6 +18,7 @@ export const NEWS = Object.freeze([{
         { name: 'Count-in', text: 'Under Sound: one bar of clicks before each time round.' },
         { name: 'New controls', text: 'The controls of a tune are now in one row at the bottom of the screen. Volumes, transposing and your instrument are under Sound, and the speed is under Speed.' },
         { name: 'Other libraries', text: 'On a tune\'s page, find it in the other tune databases you use, by name and by melody in any key. Search results now show which database each tune is from.' },
+        { name: 'Sets in a session', to: '/session-analysis', text: 'In a session\'s tune list each set now has a frame around it, with its heading at the top. Each tune shows its type and length on one line.' },
         { name: 'Play-along', text: 'When the app plays a tune as MIDI and the tune has chords, you can turn down the melody and practise it over the chords.' },
         { name: 'Follow', text: 'Follow under a score now also works when the app plays the tune as MIDI: it marks the line as well as the note.' },
         { name: 'Tuner', to: '/tuner', text: 'In the menu. Equal temperament, pure fifths, just intonation or quarter-comma meantone.' },

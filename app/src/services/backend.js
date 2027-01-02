@@ -532,6 +532,13 @@ class FFBackend {
         });
     }
 
+    async tuneTypes(tuneIDs) {
+        return new Promise((resolve, reject) => {
+            this.folkfriendWorker.tuneTypes(tuneIDs, Comlink.proxy(resolve))
+                .catch(reject);
+        });
+    }
+
     async setPartnersFromTuneID(tuneID) {
         return new Promise((resolve, reject) => {
             this.folkfriendWorker.setPartnersFromTuneID(tuneID, Comlink.proxy(resolve))
