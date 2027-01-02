@@ -436,26 +436,11 @@
                 hide-details
                 class="ml-3"
             >
-                <!-- Not `clearable`: its cross shows only on hover or focus, and
-                     focuses the field, which opens a phone's keyboard. The
-                     events stop here because the field focuses itself on them. -->
                 <template
                     v-if="nameFilter"
                     #append
                 >
-                    <v-btn
-                        icon
-                        small
-                        class="name-filter-clear"
-                        aria-label="Clear the search text"
-                        @mousedown.stop.prevent
-                        @mouseup.stop
-                        @click.stop="nameFilter = ''"
-                    >
-                        <v-icon small>
-                            {{ icons.close }}
-                        </v-icon>
-                    </v-btn>
+                    <ClearTextButton @clear="nameFilter = ''" />
                 </template>
             </v-text-field>
         </div>
@@ -888,6 +873,7 @@ import eventBus from '@/eventBus';
 import store from '@/services/store';
 import { indexSetsBySetting } from '@/js/setMembership.mjs';
 import FavouriteRow from '@/components/FavouriteRow';
+import ClearTextButton from '@/components/ClearTextButton.vue';
 import utils from '@/js/utils';
 import { settingSourceUrl, datasetDisplayName } from '@/js/source.mjs';
 import {
@@ -921,7 +907,7 @@ function loadPersistedFilterState() {
 
 export default {
     name: 'FavouritesView',
-    components: { FavouriteRow },
+    components: { FavouriteRow, ClearTextButton },
     data() {
         const persisted = loadPersistedFilterState() || {};
         return {
