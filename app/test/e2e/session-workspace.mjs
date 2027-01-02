@@ -203,6 +203,11 @@ try {
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('tr.runHeader')].map(r => r.textContent.replace(/\\s+/g, ' ').trim())`),
         ['Set 1 · 2 tunes Save as set', 'Set 2 · 2 tunes Save as set']);
     assert.ok(await evaluate(`document.documentElement.scrollWidth <= window.innerWidth`), 'Set rows fit mobile width');
+    assert.ok(await evaluate(`[...document.querySelectorAll('tr.runHeader')].every(r => r.parentElement.querySelectorAll('tr:not(.runHeader)').length === 2)`),
+        'A set heading shares its frame with its own tunes, and only those');
+    assert.ok(await evaluate(`[...document.querySelectorAll('.tuneSelect')].every(e => e.getBoundingClientRect().right <= e.closest('tr').getBoundingClientRect().right)`),
+        'Tune names stay inside the list');
+    assert.equal(await evaluate(`document.querySelector('.tuneType').textContent`), 'reel');
     const setsShot = await send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(path.join(tmpdir(), 'folkfriend-session-sets-mobile.png'), Buffer.from(setsShot.data, 'base64'));
     await evaluate(`[...document.querySelectorAll('tr.runHeader')][1].querySelector('button').click()`);

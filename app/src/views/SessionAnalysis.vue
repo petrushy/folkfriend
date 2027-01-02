@@ -667,6 +667,9 @@
                                 Tune
                             </th>
                             <th class="text-left">
+                                Type
+                            </th>
+                            <th class="text-left">
                                 Duration
                             </th>
                             <th class="text-left">
@@ -674,27 +677,34 @@
                             </th>
                         </tr>
                     </thead>
-                    <tbody>
-                        <template v-for="run in detectionRuns">
-                            <!-- A run of tunes played back to back is a set the
+                    <!-- One tbody per run, so that a set can be drawn as one block:
+                         heading and tunes inside it, anything else outside. -->
+                    <tbody
+                        v-for="run in detectionRuns"
+                        :key="'run-' + run.key"
+                        class="run"
+                        :class="{ 'run--set': run.rows.length > 1 }"
+                    >
+                        <!-- A run of tunes played back to back is a set the
                                  session already suggests (sessionSets.mjs). -->
-                            <tr
-                                v-if="run.rows.length > 1"
-                                :key="'run-' + run.key"
-                                class="runHeader"
-                            >
-                                <td :colspan="viewMode === 'file' ? 4 : 3">
-                                    <div class="d-flex flex-wrap align-center" style="gap: 4px 8px;">
-                                        <v-simple-checkbox
-                                            :value="runSelectionState(run) === 'all'"
-                                            :indeterminate="runSelectionState(run) === 'some'"
-                                            :disabled="!run.rows.some(canUseInSet)"
-                                            :aria-label="'Select set ' + run.number + ' for a set'"
-                                            @input="toggleRunSelected(run)"
-                                        />
-                                        <!-- A run already saved as a set is called
-                                             by that set's name(s), not a number. -->
+                        <tr v-if="run.rows.length > 1" class="runHeader">
+                            <td :colspan="viewMode === 'file' ? 5 : 4">
+                                <div class="d-flex align-start">
+                                    <v-simple-checkbox
+                                        :value="runSelectionState(run) === 'all'"
+                                        :indeterminate="runSelectionState(run) === 'some'"
+                                        :disabled="!run.rows.some(canUseInSet)"
+                                        :aria-label="'Select set ' + run.number + ' for a set'"
+                                        class="mr-2"
+                                        @input="toggleRunSelected(run)"
+                                    />
+                                    <!-- Its own box, so that what wraps stays
+                                             beside the checkbox, not under it. -->
+                                    <div class="runHeader__text">
+                                        <!-- A run already saved as a set is shown
+                                             with that set's name(s), not a number. -->
                                         <template v-if="run.savedAs.length">
+                                            <span class="runHeader__title">Set · {{ run.rows.length }} tunes</span>
                                             <v-chip
                                                 v-for="set in run.savedAs"
                                                 :key="set.id"
@@ -705,9 +715,8 @@
                                             >
                                                 {{ set.name }}
                                             </v-chip>
-                                            <span class="caption font-weight-medium">· {{ run.rows.length }} tunes</span>
                                         </template>
-                                        <span v-else class="caption font-weight-medium">Set {{ run.number }} · {{ run.rows.length }} tunes</span>
+                                        <span v-else class="runHeader__title">Set {{ run.number }} · {{ run.rows.length }} tunes</span>
                                         <!-- Hidden once saved: saving again would
                                              only make a second copy of the set. -->
                                         <v-btn
@@ -736,107 +745,110 @@
                                             </v-chip>
                                         </template>
                                     </div>
-                                </td>
-                            </tr>
-                            <tr
-                                v-for="detection in run.rows"
-                                :key="detection.id"
-                                :class="{ inRun: run.rows.length > 1 }"
-                            >
-                                <td v-if="viewMode === 'file'" class="start-cell">
-                                    <v-text-field
-                                        v-model="detection.editableTime"
-                                        aria-label="Tune start time"
+                                </div>
+                            </td>
+                        </tr>
+                        <tr
+                            v-for="detection in run.rows"
+                            :key="detection.id"
+                        >
+                            <td v-if="viewMode === 'file'" class="start-cell">
+                                <v-text-field
+                                    v-model="detection.editableTime"
+                                    aria-label="Tune start time"
+                                    dense
+                                    hide-details
+                                    solo
+                                    :disabled="isFileAnalyzing"
+                                />
+                            </td>
+                            <td class="tune-cell">
+                                <div class="d-flex align-center">
+                                    <v-simple-checkbox
+                                        :value="isRowSelected(detection)"
+                                        :disabled="!canUseInSet(detection)"
+                                        :aria-label="'Select ' + (detection.selectedTitle || detection.title) + ' for a set'"
+                                        :title="canUseInSet(detection) ? 'Select for a set' : 'No score for this tune yet: load the tune database or star a setting of it'"
+                                        class="mr-1"
+                                        @input="toggleRowSelected(detection)"
+                                    />
+                                    <v-select
+                                        v-model="detection.selectedTuneKey"
+                                        aria-label="Tune"
+                                        class="tuneSelect"
+                                        :items="detection.tuneOptions"
+                                        item-text="text"
+                                        item-value="value"
                                         dense
                                         hide-details
                                         solo
-                                        :disabled="isFileAnalyzing"
+                                        :disabled="workspaceBusy || (viewMode === 'file' && isFileAnalyzing)"
+                                        @change="onTuneChange(detection)"
                                     />
-                                </td>
-                                <td>
-                                    <div class="d-flex align-center">
-                                        <v-simple-checkbox
-                                            :value="isRowSelected(detection)"
-                                            :disabled="!canUseInSet(detection)"
-                                            :aria-label="'Select ' + (detection.selectedTitle || detection.title) + ' for a set'"
-                                            :title="canUseInSet(detection) ? 'Select for a set' : 'No score for this tune yet: load the tune database or star a setting of it'"
-                                            class="mr-1"
-                                            @input="toggleRowSelected(detection)"
-                                        />
-                                        <v-select
-                                            v-model="detection.selectedTuneKey"
-                                            aria-label="Tune"
-                                            :items="detection.tuneOptions"
-                                            item-text="text"
-                                            item-value="value"
-                                            dense
-                                            hide-details
-                                            solo
-                                            :disabled="workspaceBusy || (viewMode === 'file' && isFileAnalyzing)"
-                                            @change="onTuneChange(detection)"
-                                        />
-                                    </div>
-                                    <!-- A near-twin the search rated almost as
+                                </div>
+                                <!-- A near-twin the search rated almost as
                                          highly (closeRivalOf); one tap picks it,
                                          exactly as the dropdown would. -->
-                                    <button
-                                        v-if="rivalOptionFor(detection)"
-                                        class="rivalHint"
-                                        :disabled="workspaceBusy || (viewMode === 'file' && isFileAnalyzing)"
-                                        @click="takeRival(detection)"
+                                <button
+                                    v-if="rivalOptionFor(detection)"
+                                    class="rivalHint"
+                                    :disabled="workspaceBusy || (viewMode === 'file' && isFileAnalyzing)"
+                                    @click="takeRival(detection)"
+                                >
+                                    or: {{ rivalOptionFor(detection).title }}
+                                </button>
+                            </td>
+                            <td class="type-cell">
+                                <span v-if="tuneTypeFor(detection)" class="tuneType">{{ tuneTypeFor(detection) }}</span>
+                            </td>
+                            <td class="duration-cell">
+                                {{ formatSecondsAsDuration(detection.endSeconds - detection.startSeconds) }}
+                            </td>
+                            <td>
+                                <div class="d-flex align-center" style="gap: 8px;">
+                                    <v-btn
+                                        v-if="hasAudioFor(detection)"
+                                        icon
+                                        small
+                                        :aria-label="isPlayingDetection(detection) ? 'Pause the recording' : 'Listen to this tune in the recording'"
+                                        :color="isCurrentDetection(detection) ? 'primary' : undefined"
+                                        @click="playDetection(detection)"
                                     >
-                                        or: {{ rivalOptionFor(detection).title }}
-                                    </button>
-                                </td>
-                                <td class="duration-cell">
-                                    {{ formatSecondsAsDuration(detection.endSeconds - detection.startSeconds) }}
-                                </td>
-                                <td>
-                                    <div class="d-flex align-center" style="gap: 8px;">
-                                        <v-btn
-                                            v-if="hasAudioFor(detection)"
-                                            icon
-                                            small
-                                            :aria-label="isPlayingDetection(detection) ? 'Pause the recording' : 'Listen to this tune in the recording'"
-                                            :color="isCurrentDetection(detection) ? 'primary' : undefined"
-                                            @click="playDetection(detection)"
-                                        >
-                                            <v-icon small>
-                                                {{ isPlayingDetection(detection) ? icons.pause : icons.play }}
-                                            </v-icon>
-                                        </v-btn>
-                                        <v-btn icon small :aria-label="isTuneFavourited(detection) ? 'Remove favourite' : 'Add favourite'"
-                                               @click="toggleFavourite(detection)">
-                                            <v-icon small :color="isTuneFavourited(detection) ? 'amber darken-2' : 'grey'">
-                                                {{ isTuneFavourited(detection) ? icons.star : icons.starOutline }}
-                                            </v-icon>
-                                        </v-btn>
-                                        <v-btn
-                                            icon
-                                            small
-                                            :to="tuneLinkForDetection(detection)"
-                                            aria-label="Open tune"
-                                        >
-                                            <v-icon small>
-                                                {{ icons.openInNew }}
-                                            </v-icon>
-                                        </v-btn>
-                                        <v-btn
-                                            icon
-                                            small
-                                            :disabled="workspaceBusy"
-                                            aria-label="Remove from the tune list"
-                                            title="Remove from the tune list"
-                                            @click="removeDetection(detection.id)"
-                                        >
-                                            <v-icon small>
-                                                {{ icons.close }}
-                                            </v-icon>
-                                        </v-btn>
-                                    </div>
-                                </td>
-                            </tr>
-                        </template>
+                                        <v-icon small>
+                                            {{ isPlayingDetection(detection) ? icons.pause : icons.play }}
+                                        </v-icon>
+                                    </v-btn>
+                                    <v-btn icon small :aria-label="isTuneFavourited(detection) ? 'Remove favourite' : 'Add favourite'"
+                                           @click="toggleFavourite(detection)">
+                                        <v-icon small :color="isTuneFavourited(detection) ? 'amber darken-2' : 'grey'">
+                                            {{ isTuneFavourited(detection) ? icons.star : icons.starOutline }}
+                                        </v-icon>
+                                    </v-btn>
+                                    <v-btn
+                                        icon
+                                        small
+                                        :to="tuneLinkForDetection(detection)"
+                                        aria-label="Open tune"
+                                    >
+                                        <v-icon small>
+                                            {{ icons.openInNew }}
+                                        </v-icon>
+                                    </v-btn>
+                                    <v-btn
+                                        icon
+                                        small
+                                        :disabled="workspaceBusy"
+                                        aria-label="Remove from the tune list"
+                                        title="Remove from the tune list"
+                                        @click="removeDetection(detection.id)"
+                                    >
+                                        <v-icon small>
+                                            {{ icons.close }}
+                                        </v-icon>
+                                    </v-btn>
+                                </div>
+                            </td>
+                        </tr>
                     </tbody>
                 </template>
             </v-simple-table>
@@ -1138,8 +1150,9 @@ export default {
             // re-cluster, where a row's id does not.
             selectedRowKeys: [],
             tuneSets: [],
-            // tune id -> the source's label of its type ('' once asked for and
-            // not known), which is what splits the list by type.
+            // tune id -> reel, jig, polska… as the source labels it, or '' once
+            // asked for and not known. Shown on the rows, and splits the list
+            // by type. Looked up, never stored with the session.
             tuneTypeLabels: {},
             icons: {
                 plan: mdiCalendarPlus,
@@ -2587,6 +2600,29 @@ export default {
                 .map(f => String(f.result.setting.tune_id));
         },
 
+        // ---- the kind of tune ---------------------------------------------
+
+        tuneTypeFor(row) { return this.tuneTypeLabels[row.selectedTuneId || row.tuneId] || ''; },
+        // The types of the tunes in the list: from the loaded index, else from
+        // a favourite, which carries its own. `again` asks for all of
+        // them, when an index has been loaded: what it says wins.
+        async loadTuneTypes({ again = false } = {}) {
+            const ids = this.detectedTuneIDs.split(',')
+                .filter(id => id && (again || this.tuneTypeLabels[id] === undefined));
+            if (!ids.length) return;
+            let found = {};
+            try { found = await ffBackend.dancesFromTuneIDs(ids); }
+            catch (e) { console.warn('Tune types not available', e); }
+            const favourites = await store.getFavourites();
+            for (const { result } of favourites) {
+                const setting = result && result.setting;
+                if (setting && setting.dance && !found[setting.tune_id]) found[setting.tune_id] = setting.dance;
+            }
+            const labels = { ...this.tuneTypeLabels };
+            for (const id of ids) labels[id] = found[id] || labels[id] || '';
+            this.tuneTypeLabels = labels;
+        },
+
         // ---- making sets from the tune list -------------------------------
 
         // A set entry has to carry its score, which comes from the loaded
@@ -2622,25 +2658,6 @@ export default {
         async loadTuneSets() {
             try { this.tuneSets = await store.getTuneSets(); }
             catch (e) { this.tuneSets = []; }
-        },
-        // The types of the tunes in the list: from the loaded index, else from
-        // a favourite, which carries its own. `again` also asks for those not
-        // known last time, when a different index has been loaded.
-        async loadTuneTypes({ again = false } = {}) {
-            const ids = this.detectedTuneIDs.split(',')
-                .filter(id => id && (again ? !this.tuneTypeLabels[id] : this.tuneTypeLabels[id] === undefined));
-            if (!ids.length) return;
-            let found = {};
-            try { found = await ffBackend.dancesFromTuneIDs(ids); }
-            catch (e) { console.warn('Tune types not available', e); }
-            const favourites = await store.getFavourites();
-            for (const { result } of favourites) {
-                const setting = result && result.setting;
-                if (setting && setting.dance && !found[setting.tune_id]) found[setting.tune_id] = setting.dance;
-            }
-            const labels = { ...this.tuneTypeLabels };
-            for (const id of ids) labels[id] = found[id] || labels[id] || '';
-            this.tuneTypeLabels = labels;
         },
         _setSourceLabel() {
             if (this.viewMode === 'file') {
@@ -2741,10 +2758,49 @@ export default {
     .session-results ::v-deep tr,
     .session-results ::v-deep td { display: block; width: 100%; }
     .session-results ::v-deep thead { display: none; }
-    .session-results ::v-deep tr { padding: 12px 0; border-bottom: 1px solid #ddd; }
-    .session-results ::v-deep td { height: auto !important; padding: 5px 0 !important; border: 0 !important; }
-    .session-results .duration-cell::before { content: 'Duration: '; color: #666; }
+    .session-results ::v-deep tr { display: flex; flex-wrap: wrap; align-items: center; padding: 8px; }
+    .session-results ::v-deep td { height: auto !important; padding: 4px 0 !important; border: 0 !important; }
+    .session-results ::v-deep tr + tr { border-top: 1px solid var(--ff-border, #e0e0e0); }
+    /* Type, time and buttons share the line under the name, level with it. */
+    .session-results .type-cell { flex: none; width: auto; padding-left: 36px !important; }
+    .session-results .tuneType::after { content: '\00a0·\00a0'; }
+    .session-results .duration-cell { flex: 1 1 0; width: auto; }
+    .session-results .duration-cell + td { flex: none; width: auto; }
+
+    /* A set is a card with its heading as the top. A tune played on its own
+       stays outside, without a frame. */
+    .session-results .run { margin: 16px 0; border: 1px solid transparent; }
+    .session-results .run--set {
+        border-color: var(--v-primary-base);
+        border-radius: 10px;
+        overflow: hidden;
+    }
+    .session-results .runHeader { background: var(--ff-surface3, #efefef); }
 }
+
+/* Wide screens keep the table: a bar down the side joins a set's heading to its
+   tunes, and a gap separates it from what comes before and after. */
+@media (min-width: 600px) {
+    .session-results .run td:first-child { border-left: 3px solid transparent; }
+    .session-results .run--set td:first-child { border-left-color: var(--v-primary-base); }
+    .session-results .runHeader td { background: var(--ff-surface3, #efefef); }
+    .session-results .run--set + .run::before,
+    .session-results .run + .run--set::before {
+        content: '';
+        display: table-row;
+        height: 20px;
+    }
+}
+
+/* A tap leaves the hover colour on the row, which reads as a group of its own. */
+@media (hover: none) {
+    .session-results ::v-deep tbody tr:hover:not(.runHeader) { background: transparent !important; }
+}
+
+.tuneType { text-transform: capitalize; }
+
+/* Without this a long name pushes the box past the edge of the list. */
+.tuneSelect { min-width: 0; }
 
 .drop-zone {
     border: 2px dashed rgba(5, 85, 129, 0.35);
@@ -2775,14 +2831,23 @@ export default {
 }
 
 .runHeader td {
-    background: rgba(5, 85, 129, 0.05);
     height: auto !important;
-    padding-top: 4px !important;
-    padding-bottom: 4px !important;
+    padding-top: 6px !important;
+    padding-bottom: 6px !important;
 }
 
-.inRun td:first-child {
-    border-left: 3px solid rgba(5, 85, 129, 0.35);
+.runHeader__text {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+}
+
+.runHeader__title {
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
 }
 
 .rivalHint {

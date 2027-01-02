@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {
     SET_BREAK_SECONDS, selectionKey, gapSeconds, groupIntoRuns, pickSetting, setNameFromSession,
-    tuneTypes, USUAL_SET_TUNES, SHORT_BREAK_SECONDS,
+    tuneTypes,
 } from '../src/js/sessionSets.mjs';
 
 let passed = 0;
@@ -105,24 +105,8 @@ test('a mixed set the user has saved stays together', () => {
     assert.deepEqual(sizes(rows), [2, 2]);
     assert.deepEqual(sizes(rows, { savedSets: [new Set(['1', '2', '3', '4'])] }), [4]);
     assert.deepEqual(sizes(rows, { savedSets: [new Set(['2', '3', '9'])] }), [2, 2], 'not played in full');
-});
-
-console.log('\nsets too long to be one');
-
-test('a long run is split at its longest pause', () => {
-    const reels = gaps => play(gaps.map(g => ['reel', g]));
-    assert.deepEqual(sizes(reels([0, 0, 0, 0, 20, 0, 0])), [4, 3]);
-    assert.deepEqual(sizes(reels([0, 0, 16, 0, 30, 0, 0])), [4, 3], 'the longest, not the first');
-    assert.deepEqual(sizes(reels([0, 0, 0, 20, 0, 0, 20, 0, 0])), [3, 3, 3]);
-});
-
-test('a run of the usual length keeps its pauses, and one without a pause stays whole', () => {
-    const reels = gaps => play(gaps.map(g => ['reel', g]));
-    assert.equal(USUAL_SET_TUNES, 4);
-    assert.deepEqual(sizes(reels([0, 0, 30, 0])), [4]);
-    assert.deepEqual(sizes(reels([0, 0, 0, SHORT_BREAK_SECONDS - 1, 0, 0, 0])), [7]);
-    const all = new Set(['1', '2', '3', '4', '5', '6']);
-    assert.deepEqual(sizes(reels([0, 0, 0, 30, 0, 0]), { savedSets: [all] }), [6], 'a saved long set');
+    const paused = play([['jig'], ['reel', SET_BREAK_SECONDS + 10]]);
+    assert.deepEqual(sizes(paused, { savedSets: [new Set(['1', '2'])] }), [1, 1], 'a long gap still splits it');
 });
 
 console.log('\nselection');

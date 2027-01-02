@@ -1776,6 +1776,32 @@ await test('types not known before the index loaded are asked for again when it 
     for (const id of Object.keys(__dances)) delete __dances[id];
 });
 
+await test('rows show the type of tune, from a starred setting until the index is loaded', async () => {
+    const { vm, settle, store, bus, component } = await mountView({ indexLoaded: false });
+    const backend = await import(path.join(tmpDir, 'fake-backend.mjs'));
+    await settle();
+    store.__liveSessions.push(pausedEvening());
+    store.__favourites.push({ result: { settingID: '20', setting: { tune_id: 2, dance: 'hornpipe', abc: 'A' } } });
+    await vm.refreshPastSessions();
+    vm.selectSession('eve');
+    component.watch.detectedTuneIDs.call(vm);
+    await settle();
+    const shown = () => vm.activeDetections.map(vm.tuneTypeFor);
+    assert.deepEqual(shown(), ['', 'hornpipe', '', '']);
+    Object.assign(backend.__dances, { 1: 'jig', 2: 'reel', 7: 'polska' });
+    bus.__fire('indexLoaded');
+    await settle();
+    assert.deepEqual(shown(), ['jig', 'reel', '', ''], 'the index answers, and an unknown tune shows nothing');
+    // Another tune chosen for a row: the watcher looks the new one up.
+    vm.activeDetections[2].selectedTuneId = 7;
+    assert.equal(vm.detectedTuneIDs, '1,2,7,4');
+    component.watch.detectedTuneIDs.call(vm);
+    await settle();
+    assert.deepEqual(shown(), ['jig', 'reel', 'polska', '']);
+    assert.ok(vm.savedTunes().every(tune => !('dance' in tune) && !('type' in tune)), 'looked up, not stored');
+    for (const id of Object.keys(backend.__dances)) delete backend.__dances[id];
+});
+
 await rm(tmpDir, { recursive: true, force: true });
 
 console.log(`\n${passed} passed, ${failed} failed`);

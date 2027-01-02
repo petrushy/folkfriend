@@ -107,6 +107,13 @@ notes ("From the session …") prefilled. Rows show the sets that already hold
 the tune. Remove is an × icon now, to make room. Pure rules in
 `js/sessionSets.mjs`.
 
+- **A set is drawn as one frame** (January 2027): each run is its own `<tbody>`,
+  a card on a phone, a side bar with gaps around it on a wide screen. Before,
+  nothing told whether a heading belonged to the tunes above or below it, or
+  that a lone tune after a set was outside it.
+- **The tune type on a row is looked up, not stored** (`loadTuneTypes`, worker
+  `dancesFromTuneIDs`): from the index, else from a starred setting. Without either
+  the row shows only its length.
 - **A row names a TUNE, not a setting.** Its setting is whichever scored best in
   that window — near arbitrary for a tune with dozens — so the dialog takes a
   `tunes` batch, resolves each via `settingsForSetTune`, picks **a starred
@@ -129,15 +136,12 @@ the tune. Remove is an × icon now, to make room. Pure rules in
   accept any tune list, so no rules deploy is needed.
 - **An unrecognised tune mid-set leaves a gap like a break and splits the run.**
   Runs are a suggestion; ticking across runs is the way round it.
-- **A run holds one tune type, and a long run is split at its longest pause**
-  (January 2027, both asked for by Petrus: mixed sets and sets of seven are very
-  unlikely). Types come from the worker (`dancesFromTuneIDs`), else from a
-  favourite; `tuneTypes` brings the sources' names together, and a tune whose
-  type is not known never splits a run. A run of more than four tunes is split
-  at its longest gap of at least 15 s; with no such gap it stays whole. A saved
-  set played in full is exempt from both, so a mixed set made by hand stays
-  together. A tune wrongly recognised as another type does split the set;
-  correcting it joins the set again.
+- **Two rules start a new set: a new tune type, or a long gap** (Petrus,
+  January 2027; mixed sets are very unlikely). Types come from the worker
+  (`dancesFromTuneIDs`), else from a favourite; `tuneTypes` brings the sources'
+  names together, and a tune whose type is not known never splits a run. A mixed
+  set the user has saved stays together when played in full. A tune wrongly
+  recognised as another type does split the set; correcting it joins it again.
 
 Tests: `sessionSets.test.mjs` (10), `addToSetDialog.test.mjs` (6), 7 cases in
 `sessionAnalysisView.test.mjs`, wall-clock merges in `sessionAnalysis.test.mjs`,
@@ -148,14 +152,23 @@ either merge dropping it, no tick pruning, and adding a scoreless tune as a
 stub each fail.
 
 Measured January 2027 on the two tagged sessions (97 detected rows, 34 tagged
-sets, one of them of more than four tunes): inside a set the gap is -8 to 14 s,
-and 34 s or more where a tune was missed; between sets it is 6 s and up. So no
-single limit separates them. On the gap alone, 8 neighbouring sets were joined
-and 3 split, with runs of 6, 7, 7 and 8 tunes in the first session; with the
-type and length rules 1 is joined, 9 are split, and no run is over four tunes.
-The new splits are mostly a tune filed or recognised as another type (a
-barndance among hornpipes) and one set that really was mixed. Lowering the limit
-to 15 s as well removes the last join and costs two more splits.
+sets), counting places where the list is wrongly joined or cut:
+
+| | joined | cut | longest run |
+|---|---|---|---|
+| 45 s gap alone (before) | 8 | 3 | 8 tunes |
+| type, and a 15 to 20 s gap | 0 | 11 | 4 |
+| type, and a 40 s gap | 1 | 9 | 4 |
+| **type, and a 45 s gap** | 1 | 8 | 6 |
+| type, and a 60 s gap | 2 | 7 | 6 |
+
+Inside a set the gap is at most 14 s, but 34 s or more where a tune was missed,
+which is what a shorter limit cuts at. Of the 8 cuts, 3 are missed or late
+recognitions and 5 are type changes: listings that differ within a set
+(strathspey and barndance, slide and jig, hornpipe and barndance, hornpipe and
+reel) and one tune recognised as another type. A limit of four tunes, splitting
+a longer run at its longest pause, was tried and dropped: it cut in the wrong
+place on the one run it applied to.
 
 ⚠️ `e2e/session-workspace.mjs` (not in `test:e2e`) fails at its Dropbox step,
 independently of this: its fixture caches audio as `blob`, which

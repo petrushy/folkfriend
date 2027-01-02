@@ -15,14 +15,6 @@
 // cost of not guessing, and ticking across runs is the way round it.
 export const SET_BREAK_SECONDS = 45;
 
-// Some breaks are shorter than that, and two sets of reels then look like one
-// long one. A run of more tunes than a set usually has is therefore split at
-// its longest pause, provided there is one: gaps inside a set measured at most
-// 14 s on the two tagged sessions, unless a tune was missed. With no such pause
-// the music never stopped, and the run stays whole however long it is.
-export const USUAL_SET_TUNES = 4;
-export const SHORT_BREAK_SECONDS = 15;
-
 // A row's identity for SELECTION, which has to survive a live re-cluster. The
 // detection id carries the row's position in the list, so it changes whenever
 // an earlier row is filtered or merged; the tune also changes on a
@@ -108,8 +100,8 @@ export function tuneTypes(label) {
 const tuneIDOf = row => String(row.selectedTuneId || row.tuneId);
 
 // The rows that must stay with the row before them, because the two were played
-// as part of a set the user has saved. Sets of mixed types and very long ones
-// are unlikely, not wrong, and one the user has made is not to be taken apart.
+// as part of a set the user has saved. Sets of mixed types are unlikely, not
+// wrong, and one the user has made is not to be taken apart.
 function joinedBySavedSets(rows, savedSets) {
     const joined = new Set();
     for (const tunes of savedSets) {
@@ -150,16 +142,7 @@ export function groupIntoRuns(rows, {
         }
     });
 
-    const splitLong = ({ start, end }) => {
-        if (end - start + 1 <= USUAL_SET_TUNES) return [{ start, end }];
-        let at = -1;
-        for (let i = start + 1; i <= end; i++) {
-            if (!joined.has(i) && gaps[i] >= SHORT_BREAK_SECONDS && (at < 0 || gaps[i] > gaps[at])) at = i;
-        }
-        if (at < 0) return [{ start, end }];
-        return [...splitLong({ start, end: at - 1 }), ...splitLong({ start: at, end })];
-    };
-    return runs.flatMap(splitLong);
+    return runs;
 }
 
 // Which setting of a tune goes into a set. `candidates` is what

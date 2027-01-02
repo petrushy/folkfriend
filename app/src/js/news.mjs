@@ -18,6 +18,7 @@ export const NEWS = Object.freeze([{
         { name: 'Count-in', text: 'Under Sound: one bar of clicks before each time round.' },
         { name: 'New controls', text: 'The controls of a tune are now in one row at the bottom of the screen. Volumes, transposing and your instrument are under Sound, and the speed is under Speed.' },
         { name: 'Other libraries', text: 'On a tune\'s page, find it in the other tune databases you use, by name and by melody in any key. Search results now show which database each tune is from.' },
+        { name: 'Sets in a session', to: '/session-analysis', text: 'In a session\'s tune list each set now has a frame around it, with its heading at the top. Each tune shows its type and length on one line. A new type of tune now starts a new set, and so does a long gap. A mixed set you have saved stays together.' },
         { name: 'Play-along', text: 'When the app plays a tune as MIDI and the tune has chords, you can turn down the melody and practise it over the chords.' },
         { name: 'Follow', text: 'Follow under a score now also works when the app plays the tune as MIDI: it marks the line as well as the note.' },
         { name: 'Tuner', to: '/tuner', text: 'In the menu. Equal temperament, pure fifths, just intonation or quarter-comma meantone.' },
@@ -26,7 +27,6 @@ export const NEWS = Object.freeze([{
         { name: 'Preferred source', to: '/settings', text: 'With more than one tune database turned on, choose which one comes first when two tunes match almost equally well.' },
         { name: 'Back arrow', text: 'Goes to the page you came from, and never out of the app. The menu is now on every page.' },
         { name: 'Favourites', to: '/favourites', text: 'A favourite opens with its own version at the top of the screen, and going back returns to the same place in the list.' },
-        { name: 'Sets in a session', to: '/session-analysis', text: 'The sets suggested from a session\'s tune list now hold one type of tune each, and long ones are split at the longest pause. Sets you have saved are not changed.' },
         { name: 'Introduction', to: '/settings', text: 'The main features in short steps. Shown on a new device, and opened from Settings.' },
     ],
 }, {
