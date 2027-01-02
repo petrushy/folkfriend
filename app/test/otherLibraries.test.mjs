@@ -120,6 +120,17 @@ await test('a failed search says so, and is not shown as "nothing found"', async
     assert.equal(vm.loading, false);
 });
 
+await test('the list says what was looked for where', async () => {
+    const vm = mount({ dataset: 'thesession', tuneID: '7' });
+    const text = () => component.computed.searchedText.call(vm);
+    vm.show();
+    assert.equal(asked[0].tune.tuneID, '7', 'the open tune is left out by its id');
+    vm.searched = ['thesession'];
+    assert.match(text(), /^In The Session, only/);
+    vm.searched = ['folkwiki', 'thesession'];
+    assert.match(text(), /^Searched Folkwiki by name.*In The Session, only/);
+});
+
 await test('an imported database goes by its own name', async () => {
     const vm = mount({});
     const shown = vm.show();

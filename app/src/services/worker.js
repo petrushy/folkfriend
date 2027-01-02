@@ -22,6 +22,7 @@ import {
     combineMatches,
     MAX_MATCHES,
     NameMatcher,
+    OWN_LIBRARY_MELODY,
     SIMILAR_MELODY,
 } from '@/js/otherLibraries.mjs';
 
@@ -1765,20 +1766,24 @@ class FolkFriendWASMWrapper {
         cb(dances);
     }
 
-    // The tune on screen in the OTHER loaded datasets, by melody and by name
+    // The tune on screen in the other loaded datasets, by melody and by name,
+    // and other tunes of its OWN dataset with a very similar melody
     // (js/otherLibraries.mjs). `dataset` is the tune's own, `contour` and
     // `names` are passed in because a favourite can be on screen while its own
     // dataset is not loaded. Answers { searched, matches }: `searched` is the
     // datasets looked in, so that an empty list can say where it looked.
-    async otherLibraryMatches({ dataset, contour, names }, cb) {
+    async otherLibraryMatches({ tuneID: openTuneID, dataset, contour, names }, cb) {
         await this.loadedWASM;
         if (!(await this._indexIsUsable())) { cb({ searched: [], matches: [] }); return; }
         const wasm = this.folkfriendWASM;
         const datasetByTune = this.datasetByTune;
-        const candidates = Object.keys(datasetByTune)
-            .filter(tuneID => datasetByTune[tuneID] !== dataset);
-        const searched = [...new Set(candidates.map(tuneID => datasetByTune[tuneID]))].sort();
-        if (!candidates.length) { cb({ searched, matches: [] }); return; }
+        const own = [];
+        const candidates = [];
+        for (const tuneID of Object.keys(datasetByTune)) {
+            if (tuneID === String(openTuneID)) continue;
+            (datasetByTune[tuneID] === dataset ? own : candidates).push(tuneID);
+        }
+        const searched = [...new Set([...candidates, ...own].map(tuneID => datasetByTune[tuneID]))].sort();
 
         const parseArray = text => {
             const parsed = JSON.parse(text);
@@ -1791,12 +1796,18 @@ class FolkFriendWASMWrapper {
             }
         }
         const nameIDs = matcher.tuneIDs();
-        const similar = async (ids, minScore) => parseArray(
-            await wasm.similar_tunes(contour || '', JSON.stringify(ids), minScore, MAX_MATCHES));
+        const similar = async (ids, minScore) => ids.length ? parseArray(
+            await wasm.similar_tunes(contour || '', JSON.stringify(ids), minScore, MAX_MATCHES)) : [];
+        const ownMelody = await similar(own, OWN_LIBRARY_MELODY);
+        // Found by melody; the name only says whether it is another one.
+        const ownMatcher = new NameMatcher(names);
+        for (const { tune_id } of ownMelody) {
+            ownMatcher.add(tune_id, parseArray(await wasm.aliases_from_tune_id(tune_id)));
+        }
         const combined = combineMatches({
-            melody: await similar(candidates, SIMILAR_MELODY),
-            named: nameIDs.length ? await similar(nameIDs, 0) : [],
-            nameIDs,
+            melody: [...await similar(candidates, SIMILAR_MELODY), ...ownMelody],
+            named: await similar(nameIDs, 0),
+            nameIDs: [...nameIDs, ...ownMatcher.tuneIDs()],
         });
 
         const matches = [];

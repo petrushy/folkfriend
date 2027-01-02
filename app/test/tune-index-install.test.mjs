@@ -1890,30 +1890,36 @@ async function run() {
             'partners outlived the index they came from');
     });
 
-    await test('other libraries: every loaded dataset but the tune\'s own is searched', async () => {
+    await test('similar tunes: the other datasets by name and melody, its own by melody alone', async () => {
         const wrapper = await newWorker();
         const folkwiki = JSON.parse(RAW.folkwiki.v1);
         folkwiki.settings[String(ID_BASE.folkwiki + 7)].contour = 'melody';
         folkwiki.aliases[String(TUNE_BASE.folkwiki + 9)] = ['shared name, the'];
         const thesession = JSON.parse(RAW.thesession.v1);
         thesession.settings[String(ID_BASE.thesession + 7)].contour = 'melody';
+        thesession.settings[String(ID_BASE.thesession + 3)].contour = 'melody';
+        thesession.aliases[String(TUNE_BASE.thesession + 3)] = ['another name'];
         thesession.aliases[String(TUNE_BASE.thesession + 9)] = ['shared name'];
-        const part = (id, raw) => ({ id, index: storeMod.splitIndexPayload(raw) });
+        const part = (id, raw) => ({ id, index: storeMod.splitIndexPayload(structuredClone(raw)) });
         await wrapper.loadMergedIndex([part('thesession', thesession), part('folkwiki', folkwiki)]);
 
         let answer;
-        const ask = { contour: 'melody', names: ['The Shared Name'] };
+        const ask = { tuneID: String(TUNE_BASE.thesession + 7), contour: 'melody', names: ['The Shared Name'] };
         await wrapper.otherLibraryMatches({ dataset: 'thesession', ...ask }, r => { answer = r; });
-        assert.deepEqual(answer.searched, ['folkwiki']);
+        assert.deepEqual(answer.searched, ['folkwiki', 'thesession']);
         assert.deepEqual(answer.matches.map(m => [m.tuneID, m.settingID, m.sameName, m.dataset]), [
             [String(TUNE_BASE.folkwiki + 7), String(ID_BASE.folkwiki + 7), false, 'folkwiki'],
+            [String(TUNE_BASE.thesession + 3), String(ID_BASE.thesession + 3), false, 'thesession'],
             [String(TUNE_BASE.folkwiki + 9), String(ID_BASE.folkwiki + 9), true, 'folkwiki'],
         ]);
+        // Not the open tune (+7), nor the one that only shares its name (+9).
         assert.ok(answer.matches[0].abc, 'the ABC is attached, which WASM does not hold');
 
-        await wrapper.loadMergedIndex([part('thesession', JSON.parse(RAW.thesession.v1))]);
+        await wrapper.loadMergedIndex([part('thesession', thesession)]);
         await wrapper.otherLibraryMatches({ dataset: 'thesession', ...ask }, r => { answer = r; });
-        assert.deepEqual(answer, { searched: [], matches: [] });
+        assert.deepEqual(answer.searched, ['thesession']);
+        assert.deepEqual(answer.matches.map(m => m.tuneID), [String(TUNE_BASE.thesession + 3)],
+            'works with one database');
     });
 
     await test('a cached copy keeps its sets across a restart', async () => {
