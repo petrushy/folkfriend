@@ -14,9 +14,9 @@ export const RAMP_STEP_MAX = 50;
 export const RAMP_BARS_MAX = 64;
 export const DEFAULT_SETTINGS = {
     meter: '4/4',
-    bpm: 100,
+    bpm: 60,
     // Speeding up: `step` faster after every `bars` bars, from bpm up to `max`.
-    ramp: { on: false, step: 5, bars: 8, max: 140 },
+    ramp: { on: false, step: 2, bars: 16, max: 100 },
 };
 
 // 8-bit samples at a low rate: clicks are below 2 kHz and silence is exact, and

@@ -74,7 +74,7 @@ const speedUp = (bpm, step, bars, max, meter = '4/4') => ({ meter, bpm, ramp: { 
 await test('speeding up starts at the main tempo and stops at the top', () => {
     assert.deepEqual(tempos(speedUp(100, 10, 4, 125)), [100, 110, 120, 125]);
     assert.deepEqual(tempos(speedUp(100, 10, 4, 90)), [100]);
-    assert.deepEqual(tempos(DEFAULT_SETTINGS), [100]);
+    assert.deepEqual(tempos(DEFAULT_SETTINGS), [60]);
 });
 
 await test('speeding up: every click of every bar, across each change of tempo', async () => {
