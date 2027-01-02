@@ -45,7 +45,7 @@ changing shared code:
 
 ### Icon and App Store screenshots (January 2027)
 
-- The icon is Tom Wyllie's two notes with the "FORK" label from the app bar,
+- The icon is Tom Wyllie's two notes above a blue band with "FORK" (Petrus's choice),
   drawn in `resources/ios-app-icon.svg`. It is for test builds: Apple's rule
   4.1(c) asks for the original developer's approval of a name or icon that is
   theirs, so a public release waits for Tom's. The launch screen shows the same.
