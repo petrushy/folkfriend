@@ -429,6 +429,71 @@ bar. A meter without a regular bar has no clicks, and no slider.
 its times drift from the sound: the highlighted note lagged by the end of a tune.
 `_createPlaybackTimer` asks for 60 and scales the times.
 
+### Looping a part or a few bars, and the row of controls (January 2027)
+
+Loop repeats the whole tune until something is marked: a part (A, B, ...) or the bars
+between two taps in the score. Petrus tried it as a mockup on an iPhone first.
+
+**Bars and parts** (`js/tuneParts.mjs`, pure):
+
+- Parts come from repeat signs, double bars and `P:` lines: 94 % of thesession and
+  97 % of folkwiki settings have them. Norbeck was not measured.
+- Without them, eight-bar parts are guessed and shown as "A?". Where a tune has both
+  the signs and a whole number of eights, its parts change on an eight in 97 %.
+- Less than a bar between two signs is the pickup of what follows; a second ending
+  belongs to the first.
+- **A part is played with its repeat and both endings, a few bars only once**
+  (`stretches`): bars 7-8 with two endings are played one way, then the other.
+- **The beat goes on evenly from one time round to the next**: a mark that ends on a
+  short bar is filled with a rest, and a pickup that no short bar makes up for is
+  left out. Without that, every time round starts off the beat.
+
+**The sound is made from the marked notes only** (`pass` in `prepareSynth`), not cut
+out of the whole tune's, which would begin and end in the middle of ringing notes.
+So `TuneLoop`, the metronome and the highlight work as before. It sets
+`synth.flattened.totalDuration`, which is internal to abcjs: `tuneSynth.test.mjs`
+fails if that moves. A change of mark while playing goes through `_replaceSynth`, as
+a change of speed does, and goes on from the same note when it is inside.
+
+**The controls** are one row of seven buttons, with one panel above it at a time.
+
+- On a tune's page (`docked`) they are fixed to the bottom of the screen, so that a
+  panel opening does not move the buttons under the finger. In a set, with several
+  scores, they stick to the bottom while their score is there.
+- Docked, the element is **moved to the top of the app** (`_placeControls`). Petrus
+  saw no bar on a tune with many settings until a second was opened, while Chromium
+  and WebKitGTK showed it: fixed inside the expansion panels is not to be relied on.
+  A closed setting keeps its (hidden) row.
+- **One setting is open at a time**, or nothing says which one the row plays (Petrus
+  asked for it). Opening another closes the first and stops its sound and its
+  Follow; a recording is the tune's and plays on.
+- They keep clear of the mini player through `--ff-mini-player` (App.vue).
+- Restart took over from Stop; while paused it does what Stop did.
+- With Speed or Sound open over a loop, Loop goes back to the loop's settings; the next
+  tap switches it off.
+- Bars can be tapped only while Loop is on, so a tap is never a surprise.
+
+**A recording of the tune** (`RecordingControls.vue`, `js/recordingLoop.mjs`) takes
+the row over when the user picks Recording, which is there only when a saved session
+has one. Choosing it plays nothing; going back to Score stops it. It has no sound of
+its own: it drives the app's one session player (`sessionPlayerHost.js`).
+
+- A recording has no bars, so the loop is marked by ear: Start here, End here, and
+  arrows of half a second. The mark is read from the audio element, not from
+  `currentSeconds`, which can be a quarter of a second old.
+- The time line covers the tune and 15 s on either side (`stretchAround`), because
+  the detector can be late at both ends, but never reaches into a hole.
+- **A loop set here has `within`**, and a seek inside that keeps it: past its end the
+  recording plays on, so that a later End here can be tapped. Loops set on the
+  session page have none and work as before.
+- With Loop off it pauses at the end of the stretch. On other pages it plays on.
+- Follow is `services/recordingPosition.js`, as in the live view, and leaves the
+  reader alone while the live view is open.
+- `playerHost.onTune` hides the small player while this row stands for it.
+
+Tests: `tuneParts.test.mjs`, `recordingLoop.test.mjs`, and on the built app
+`npm run test:play-loop` and `npm run test:recording-line -- row`.
+
 ### Other libraries: a tune in the other databases (January 2027)
 
 An **"Other libraries"** chip on the Tune view (`OtherLibrariesButton.vue`) lists

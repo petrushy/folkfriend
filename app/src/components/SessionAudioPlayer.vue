@@ -476,6 +476,10 @@ const PLAYBACK_RATE_STEP = 0.05;
 // A loop shorter than this is not a tune, it is a stutter — and one that ends
 // before the next timeupdate (~250 ms) would re-seek on every event.
 const MIN_LOOP_SECONDS = 2;
+// A few bars the user marked: a bar of a fast reel is about a second.
+const MIN_MARK_SECONDS = 1;
+// How far outside a detection a tune's own page lets the user go.
+const LOOP_MARGIN_SECONDS = 15;
 // How many labelled marks go under the strip. Five (four intervals) is what
 // fits at phone width without the labels colliding.
 const TICK_COUNT = 5;
@@ -1246,7 +1250,12 @@ export default {
             // A seek out of the looped tune is a request for somewhere else,
             // so the loop follows it to the tune there — or stops, between
             // tunes — rather than dragging the playhead back.
-            if (this.loop && !this._inLoop(target)) {
+            // A loop with a stretch around it (a tune's own page) stays anywhere in
+            // that: past its end, it plays to the end of the stretch first.
+            const around = this.loop && this.loop.within;
+            const stays = !!around && target >= around.from && target <= around.to;
+            this._pastLoop = stays && target > this.loop.to;
+            if (this.loop && !stays && !this._inLoop(target)) {
                 const there = this._detectionAt(target);
                 this.loop = there ? this._loopFor(there) : null;
             }
@@ -1468,6 +1477,47 @@ export default {
                 to,
             };
         },
+
+        // Public: a detection's tune with some margin, as the detector can be
+        // late at either end, within the recorded stretch it sits in.
+        stretchAround(detection) {
+            if (!detection || typeof detection.audioStartSeconds !== 'number' || !this.manifest) return null;
+            const range = this._rangeContaining(detection.audioStartSeconds);
+            if (!range) return null;
+            const span = this.audioSpan(detection);
+            return { from: Math.max(range.from, span.from - LOOP_MARGIN_SECONDS),
+                     to: Math.min(range.to, span.to + LOOP_MARGIN_SECONDS) };
+        },
+
+        // Public: a tune's own page. Loops the whole tune, or `mark` ({ from, to }
+        // in the recording's seconds) within the stretch around it.
+        // Returns whether there was enough to loop.
+        loopTune(detectionId, mark = null) {
+            const detection = this.detections.find(d => d.id === detectionId);
+            const within = this.stretchAround(detection);
+            if (!within) return false;
+            const { from, to } = mark || this._loopFor(detection) || within;
+            const loop = { detectionId, title: detection.title || 'Unknown tune', marked: !!mark, within,
+                           from: Math.max(within.from, from), to: Math.min(within.to, to) };
+            if (loop.to - loop.from < MIN_MARK_SECONDS) return false;
+            this._pastLoop = false;
+            this.loop = loop;
+            return true;
+        },
+
+        // Public: the moment being heard. currentSeconds is up to a quarter of
+        // a second older, which is a note or two.
+        exactSeconds() {
+            const audio = this.$refs.audio;
+            return audio && this.segmentIndex !== null && this.pendingSeekSeconds === null
+                ? this.clipOriginSeconds + audio.currentTime / this.driftRatio : this.currentSeconds;
+        },
+
+        // Public. The recording then plays on.
+        stopLooping() { this.loop = null; },
+
+        // Where playback turns back to the loop's start.
+        _loopEnd() { return this._pastLoop && this.loop.within ? this.loop.within.to : this.loop.to; },
 
         _inLoop(seconds) {
             return !!this.loop && seconds >= this.loop.from - 0.5 && seconds <= this.loop.to;
@@ -2507,7 +2557,7 @@ export default {
             // position the ▶ buttons jump to stay the same scale.
             this.currentSeconds = this.clipOriginSeconds +
                 audio.currentTime / this.driftRatio;
-            if (this.loop && this.playing && this.currentSeconds >= this.loop.to) {
+            if (this.loop && this.playing && this.currentSeconds >= this._loopEnd()) {
                 this._jumpToLoopStart();
             }
             if (this.playing) this._prefetchNext();
@@ -2590,7 +2640,7 @@ export default {
             // A loop that reaches the end of what is recorded — or of the
             // clip, with the next piece already past the loop — goes round
             // rather than stopping or loading audio it will not play.
-            if (this.loop && (!next || next.startSeconds >= this.loop.to)) {
+            if (this.loop && (!next || next.startSeconds >= this._loopEnd())) {
                 this._jumpToLoopStart(true);
                 return;
             }
@@ -2655,7 +2705,7 @@ export default {
             const next = segmentAfter(this.manifest.segments, this.segmentIndex, this._clipEndSeconds);
             if (!next) return;
             // The loop goes round before the next clip is ever reached.
-            if (this.loop && next.startSeconds >= this.loop.to) return;
+            if (this.loop && next.startSeconds >= this._loopEnd()) return;
             if (this._prefetchFailedAt && Date.now() - this._prefetchFailedAt < PREFETCH_RETRY_MS) return;
             this._prefetchFailedAt = 0;
             const { toSeconds } = clipWindow(this.manifest.segments, next);

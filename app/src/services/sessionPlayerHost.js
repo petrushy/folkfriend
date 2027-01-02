@@ -30,6 +30,9 @@ export const playerHost = Vue.observable({
     engaged: false,
     // Whether the player is inside a view right now, rather than parked.
     shown: false,
+    // Whether the page of the tune being played has its controls. Like `shown`,
+    // it keeps the small player away.
+    onTune: false,
 });
 
 let instance = null;

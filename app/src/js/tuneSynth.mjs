@@ -10,6 +10,7 @@ import ABCJS from 'abcjs';
 // both come from abcjs's source (its package.json "main" does).
 import soundsCache from 'abcjs/src/synth/sounds-cache.js';
 import { mixClicks } from './tuneClicks.mjs';
+import { cutNotes } from './tuneParts.mjs';
 
 const ATTEMPTS = 2;
 const RESUME_DEADLINE_MS = 3000;
@@ -68,11 +69,12 @@ const FINE = 100;
 
 // abcjs's options, with the volume of each part in them. It hands over the
 // notes as one list for each voice and, last, one for the chords.
-function withVolumes(options, { melody, chords }, hasChords) {
+function withVolumes(options, { melody, chords }, hasChords, pass) {
     return {
         ...options,
         soundFontVolumeMultiplier: options.soundFontVolumeMultiplier / FINE,
         sequenceCallback: tracks => tracks.forEach((notes, i) => {
+            if (pass) notes.splice(0, notes.length, ...cutNotes(notes, pass));
             const gain = gainOf(hasChords && i === tracks.length - 1 ? chords : melody);
             if (!gain) notes.length = 0;
             for (const note of notes) note.volume *= gain * FINE;
@@ -82,15 +84,18 @@ function withVolumes(options, { melody, chords }, hasChords) {
 
 // Resolves to a synth that can be started, or throws a message for the user.
 // `options` are abcjs's. `volumes` are percentages for melody, chords and
-// metronome, and `clicks` are the metronome's, from tuneClicks().
-export async function prepareSynth({ clicks = [], volumes, hasChords, ...rest }) {
-    const options = { ...rest, options: withVolumes(rest.options, volumes, hasChords) };
+// metronome, and `clicks` are the metronome's, from tuneClicks(). `pass` plays only
+// some of the tune (see tuneParts.mjs), and `countIn` are the clicks in front of it.
+export async function prepareSynth({ clicks = [], countIn = [], pass = null, volumes, hasChords, ...rest }) {
+    const options = { ...rest, options: withVolumes(rest.options, volumes, hasChords, pass) };
     for (let attempt = 1; ; attempt++) {
         const synth = new ABCJS.synth.CreateSynth();
         try {
             loadNotes(options);
             // init() swallows a note that did not load; prime() rejects on it.
             await synth.init(options);
+            // What prime() makes its sound as long as.
+            if (pass) synth.flattened.totalDuration = pass.length;
             await synth.prime();
         } catch (e) {
             console.error('Preparing the tune failed', e);
@@ -100,6 +105,7 @@ export async function prepareSynth({ clicks = [], volumes, hasChords, ...rest })
         }
         if (!synth.audioBuffers.length) throw new Error('This score has no playable notes.');
         mixClicks(synth.audioBuffers[0], clicks, gainOf(volumes.metronome));
+        mixClicks(synth.audioBuffers[0], countIn);
         return synth;
     }
 }

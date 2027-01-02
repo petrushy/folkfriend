@@ -23,7 +23,8 @@
         "test:metronome": "node test/e2e/metronome.mjs",
         "test:intro": "node test/e2e/intro.mjs",
         "test:tuner": "node test/e2e/tuner.mjs",
-        "test:play-line": "node test/e2e/play-line.mjs"
+        "test:play-line": "node test/e2e/play-line.mjs",
+        "test:play-loop": "node test/e2e/play-loop.mjs"
     },
     "dependencies": {
         "@breezystack/lamejs": "^1.2.7",

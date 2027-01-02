@@ -115,6 +115,16 @@ await test('the metronome has a volume too, and plays alone', async () => {
     assert.equal(await peak(0), 0);
 });
 
+await test('only what is marked is made, as long as it is to last, with its count-in', async () => {
+    // Four bars of 100 ms; the second and a half-bar rest after a bar of counting.
+    const pass = { bars: [{ bar: 1, from: 1, length: 1, at: 1, end: 2 }], length: 2.5, leadIn: 1 };
+    const synth = await prepare('C8|D8|E8|F8', { pass, countIn: [{ seconds: 0.05, accent: true }] });
+    const data = synth.getAudioBuffer().getChannelData(0);
+    assert.equal(data.length, 0.25 * 8000);
+    const sounds = (from, to) => data.slice(from * 8, to * 8).some(x => x !== 0);
+    assert.deepEqual([sounds(0, 49), sounds(50, 99), sounds(100, 190), sounds(201, 250)], [false, true, true, false]);
+});
+
 await test('a context that never resumes is reported, not waited for', async () => {
     await assert.rejects(resumeContext({ state: 'interrupted', resume: () => new Promise(() => {}) }, 10), /could not start/);
     await resumeContext(new FakeContext(), 10);

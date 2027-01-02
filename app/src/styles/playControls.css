@@ -1,0 +1,113 @@
+/* The row of controls under a score and what opens above it: shared by
+   AbcDisplay and RecordingControls, scoped in both. */
+.playButtons {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 2px;
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 4px;
+}
+
+.playControls button {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.playButtons button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    height: 54px;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.2;
+}
+
+.playButtons b {
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 24px;
+}
+
+.playButtons [aria-pressed=true] {
+    background: var(--v-primary-base);
+    color: var(--ff-bg, #fff);
+}
+
+.playButtons [aria-pressed=true] .v-icon { color: inherit; }
+.playButtons [aria-expanded=true] { background: var(--ff-surface3, #efefef); }
+.playButtons [aria-busy=true] { opacity: 0.5; }
+.playButtons .changed, .playButtons .changed .v-icon { color: var(--v-primary-base); }
+
+.playPanel {
+    max-width: 560px;
+    /* A long one, in a low window, scrolls by itself. */
+    max-height: 50vh;
+    overflow-y: auto;
+    margin: 0 auto;
+    padding: 8px 8px 4px;
+    border-bottom: 1px solid var(--ff-border, rgba(0, 0, 0, 0.12));
+}
+
+.loopChoices {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+}
+
+.loopChoices button {
+    flex: none;
+    min-width: 48px;
+    height: 44px;
+    padding: 0 16px;
+    border: 1px solid var(--ff-border, rgba(0, 0, 0, 0.2));
+    border-radius: 22px;
+    font-weight: 500;
+}
+
+.loopChoices [aria-pressed=true] {
+    border-color: #00796b;
+    background: #00796b;
+    color: #fff;
+}
+
+/* One height with and without a mark, so that the score does not jump. */
+.loopAdjust {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-height: 52px;
+    font-size: 14px;
+    color: var(--ff-text-muted, rgba(0, 0, 0, 0.6));
+}
+
+.loopEnd {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.loopEnd.to { order: 2; }
+.loopLength { order: 1; white-space: nowrap; color: var(--ff-text); }
+
+.loopEnd button {
+    width: 42px;
+    height: 44px;
+    border-radius: 8px;
+    background: var(--ff-surface2, #f5f7fa);
+}
+
+.loopEnd button:disabled { opacity: 0.35; }
+
+.followReadout {
+    font-size: 0.75rem;
+    color: var(--ff-text);
+    opacity: 0.7;
+    margin: 0 4px;
+    white-space: nowrap;
+}

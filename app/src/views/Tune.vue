@@ -1,5 +1,5 @@
 <template>
-    <v-container v-if="name" class="viewContainerWrapper">
+    <v-container v-if="name" class="viewContainerWrapper roomForControls">
         <h1 class="my-2 tuneTitle">
             {{ tuneCustomName || name }}
             <!-- Your own name for the tune. It used to be reachable only from
@@ -271,60 +271,59 @@
                     </div>
                     <AbcDisplay :abc="settingData.abc" :transpose="transposeFor(settingData)" :instrumentShift="instrumentShift" :mode="settingData.mode" :meter="settingData.meter"
                                 :title="name" :settingID="settingData.setting_id"
-                                :followLine="followSettingId === settingData.setting_id ? followLine : null"
+                                :followLine="recordingEntry ? recordingLine : followSettingId === settingData.setting_id ? followLine : null"
                                 :followAutoScroll="!followHeld"
                                 :canListen="!!settingData.contour"
                                 :listening="followSettingId === settingData.setting_id"
                                 :listenStarting="followStarting && followSettingId === settingData.setting_id"
                                 :followReadout="followReadout"
+                                :soundAdjusted="scoreAdjusted(settingData)"
+                                :otherSource="!!recordingEntry"
+                                :docked="expandedIndex[0] === i"
                                 @listen="toggleFollow(settingData)"
                                 :ref="`abcDisplay-${settingData.setting_id}`"
                                 @abcGoFullScreen="abcGoFullScreen" @abcExitFullScreen="abcExitFullScreen">
-                        <!-- Session recording ▶ — only when a saved session recorded this tune -->
-                        <template #controls>
-                            <v-menu v-model="settingsMenus[settingData.setting_id]" :close-on-content-click="false"
-                                    offset-y top>
-                                <template #activator="{ on, attrs }">
-                                    <v-btn small class="mx-1 px-2 abcControls" aria-label="Score settings"
-                                           title="Transpose and instrument" v-bind="attrs" :color="scoreAdjusted(settingData) ? 'primary' : ''" v-on="on">
-                                        <v-icon small>{{ icons.cog }}</v-icon>
+                        <!-- Only when a saved session recorded this tune -->
+                        <template v-if="recordingEntries.length" #sources>
+                            <div class="sourceSwitch" role="group" aria-label="What to play">
+                                <button :aria-pressed="String(!recordingEntry)" @click.stop="playFromScore">Score</button>
+                                <button :aria-pressed="String(!!recordingEntry)" @click.stop="chooseRecording(false)">Recording</button>
+                                <button v-if="recordingEntry" class="sourceName" :disabled="recordingEntries.length < 2"
+                                        :title="recordingEntries.length > 1 ? 'Choose another session' : ''"
+                                        @click.stop="chooseRecording(true)">
+                                    {{ recordingEntry.sessionName }}{{ recordingEntries.length > 1 ? ' ▾' : '' }}
+                                </button>
+                            </div>
+                        </template>
+                        <template #recording="controls">
+                            <RecordingControls v-if="recordingEntry && expandedIndex[0] === i" :entry="recordingEntry" :start="playRecordingEntry"
+                                               :contour="settingData.contour || ''" v-bind="controls"
+                                               @line="recordingLine = $event" />
+                        </template>
+                        <template #sound>
+                            <div class="scoreSettings">
+                                <div class="settingMetaLabel">Transpose key</div>
+                                <div class="text-caption">Changes the score and the sound.</div>
+                                <div class="transposeRow">
+                                    <v-btn icon small :disabled="transposeFor(settingData) <= -12"
+                                           aria-label="Transpose down one semitone"
+                                           @click="changeTranspose(settingData, -1)">
+                                        <v-icon small>{{ icons.minus }}</v-icon>
                                     </v-btn>
-                                </template>
-                                <v-card class="scoreSettings pa-3" width="280">
-                                    <div class="settingMetaLabel">Transpose key</div>
-                                    <div class="text-caption">Changes the score and the sound.</div>
-                                    <div class="transposeRow">
-                                        <v-btn icon small :disabled="transposeFor(settingData) <= -12"
-                                               aria-label="Transpose down one semitone"
-                                               @click="changeTranspose(settingData, -1)">
-                                            <v-icon small>{{ icons.minus }}</v-icon>
-                                        </v-btn>
-                                        <span class="transposeValue" aria-live="polite">{{ transposeLabel(settingData) }}</span>
-                                        <v-btn icon small :disabled="transposeFor(settingData) >= 12"
-                                               aria-label="Transpose up one semitone"
-                                               @click="changeTranspose(settingData, 1)">
-                                            <v-icon small>{{ icons.plus }}</v-icon>
-                                        </v-btn>
-                                        <v-btn v-if="transposeFor(settingData) !== 0" text x-small class="px-1"
-                                               @click="setTranspose(settingData, 0)">Reset</v-btn>
-                                    </div>
-                                    <div class="settingMetaLabel mt-3">My instrument</div>
-                                    <div class="text-caption">Your instrument's key. Changes the written score only, for all tunes.</div>
-                                    <v-select :value="instrumentShift" :items="instrumentItems" dense hide-details
-                                              class="mt-1" @change="setInstrumentShift" />
-                                </v-card>
-                            </v-menu>
-                            <v-btn
-                                v-if="recordingEntries.length"
-                                small
-                                class="mx-1 px-2 abcControls"
-                                :aria-label="recordingPlaying ? `Pause ${name}` : `Play ${name} from a session recording`"
-                                :title="recordingEntries.length > 1 ? `Play from a session recording (${recordingEntries.length} sessions)` : 'Play from the session recording, looped'"
-                                @click.stop="playRecording"
-                            >
-                                <v-icon small color="primary" class="mr-1">{{ recordingPlaying ? icons.pause : icons.play }}</v-icon>
-                                <span class="recordingBtnLabel">{{ recordingPlaying ? 'Pause' : 'Recording' }}</span>
-                            </v-btn>
+                                    <span class="transposeValue" aria-live="polite">{{ transposeLabel(settingData) }}</span>
+                                    <v-btn icon small :disabled="transposeFor(settingData) >= 12"
+                                           aria-label="Transpose up one semitone"
+                                           @click="changeTranspose(settingData, 1)">
+                                        <v-icon small>{{ icons.plus }}</v-icon>
+                                    </v-btn>
+                                    <v-btn v-if="transposeFor(settingData) !== 0" text x-small class="px-1"
+                                           @click="setTranspose(settingData, 0)">Reset</v-btn>
+                                </div>
+                                <div class="settingMetaLabel mt-3">My instrument</div>
+                                <div class="text-caption">Your instrument's key. Changes the written score only, for all tunes.</div>
+                                <v-select :value="instrumentShift" :items="instrumentItems" dense hide-details
+                                          class="mt-1" @change="setInstrumentShift" />
+                            </div>
                         </template>
                     </AbcDisplay>
                 </v-expansion-panel-content>
@@ -336,7 +335,7 @@
                 <v-card-title class="text-subtitle-1">Play {{ name }} from…</v-card-title>
                 <v-list dense>
                     <v-list-item v-for="entry in recordingEntries" :key="entry.sessionId"
-                                 @click="playRecordingEntry(entry)">
+                                 @click="openRecording(entry)">
                         <v-list-item-content>
                             <v-list-item-title>{{ entry.sessionName }}</v-list-item-title>
                             <v-list-item-subtitle>{{ formatSessionDate(entry.startedAt) }}</v-list-item-subtitle>
@@ -383,10 +382,7 @@ import {
     mdiMapMarker,
     mdiPlus,
     mdiMinus,
-    mdiCog,
     mdiTagPlusOutline,
-    mdiPlay,
-    mdiPause,
     mdiPencilOutline,
     mdiPlaylistMusic,
     mdiPlaylistPlus,
@@ -404,6 +400,8 @@ import store, { clampTranspose } from '@/services/store.js';
 import { indexRecordingsByTune, sessionDetections, formatSessionDate } from '@/js/tuneRecordings.mjs';
 import { listManifests } from '@/services/sessionAudioStore.js';
 import { dropboxState } from '@/services/dropbox.js';
+import { hasSoundIn } from '@/js/mutedAudio.mjs';
+import RecordingControls from '@/components/RecordingControls.vue';
 import { playSessionTuneLooped, playerHost, sessionPlayer } from '@/services/sessionPlayerHost.js';
 import liveAnalysisService from '@/services/liveAnalysis.js';
 import TuneBackgroundButton from '@/components/TuneBackgroundButton.vue';
@@ -423,7 +421,7 @@ const TUNE_INDEX_WAIT_MS = 20000;
 
 export default {
     name: 'TuneView',
-    components: { AbcDisplay, TuneBackgroundButton, SetPartnersButton, OtherLibrariesButton, TunePlaceDialog },
+    components: { AbcDisplay, TuneBackgroundButton, SetPartnersButton, OtherLibrariesButton, TunePlaceDialog, RecordingControls },
     props: {
         tuneID: {
             type: String,
@@ -479,6 +477,9 @@ export default {
 
             // Saved sessions with a playable recording of this tune.
             recordingEntries: [],
+            // The one being played in place of the score, or null.
+            recordingEntry: null,
+            recordingLine: null,
             recordingPicker: false,
             recordingSnackbar: false,
             recordingSnackbarText: '',
@@ -494,7 +495,6 @@ export default {
             // Global, not per tune: how this player's instrument is written
             // relative to concert pitch. Score only; never affects the sound.
             instrumentShift: clampTranspose(store.userSettings.instrumentShift),
-            settingsMenus: {},
             settingTags: {},
             allTags: [],
             addTagMenus: {},
@@ -521,9 +521,6 @@ export default {
                 close: mdiCloseCircle,
                 plus: mdiPlus,
                 minus: mdiMinus,
-                cog: mdiCog,
-                play: mdiPlay,
-                pause: mdiPause,
                 pencil: mdiPencilOutline,
             },
         };
@@ -556,13 +553,6 @@ export default {
         setMemberships() { return indexSetsBySetting(this.tuneSets); },
         instrumentItems() {
             return instrumentItems(this.instrumentShift);
-        },
-        // True while the shared session player is sounding THIS tune.
-        recordingPlaying() {
-            const playback = playerHost.playback;
-            if (!playback || !playback.playing || !playback.detectionId) return false;
-            const detection = (playerHost.detections || []).find(d => d.id === playback.detectionId);
-            return !!detection && String(detection.tuneId) === String(this.tuneID);
         },
         // Which dataset this tune came from, as labelled by the worker. Falls
         // back to the ID range only for a tune with no label (an old favourite).
@@ -604,6 +594,25 @@ export default {
             }
 
             return this.settings[0];
+        },
+    },
+    watch: {
+        // One setting open at a time: the row of controls at the bottom of the
+        // screen belongs to it. What closes falls silent, as nothing would
+        // show which setting is heard. A recording is the tune's, and goes on.
+        expandedIndex(open, before) {
+            if (open.length > 1) { this.expandedIndex = [open[open.length - 1]]; return; }
+            (this.settings || []).forEach((setting, i) => {
+                if (i === open[0]) return;
+                const [display] = [].concat(this.$refs[`abcDisplay-${setting.setting_id}`] || []);
+                if (display) display.stopPlaying();
+                if (this.followSettingId === setting.setting_id) {
+                    this._clearFollow();
+                    practiceFollow.stop();
+                }
+            });
+            clearTimeout(this._openedTimer);
+            if (open.length && before.length) this._openedTimer = setTimeout(() => this._showOpened(open[0]), 350);
         },
     },
     created: async function () {
@@ -657,7 +666,6 @@ export default {
             // Pre-declare per-setting menu/input keys so Vue 2 reactivity tracks them from the start.
             this.settings.forEach(s => {
                 this.$set(this.addTagMenus, s.setting_id, false);
-                this.$set(this.settingsMenus, s.setting_id, false);
                 this.$set(this.tagInputValues, s.setting_id, null);
             });
 
@@ -724,6 +732,7 @@ export default {
         eventBus.$on('practiceFollowState', this._onPracticeState);
     },
     beforeDestroy: function () {
+        clearTimeout(this._openedTimer);
         if (this._stopReveal) this._stopReveal();
         // Practising this tune ends with the page.
         if (this.followSettingId !== null) {
@@ -879,31 +888,56 @@ export default {
                     store.getLiveSessions(),
                     listManifests(),
                 ]);
-                const local = new Set(manifests
+                const local = new Map(manifests
                     .filter(m => m.segments && m.segments.length)
-                    .map(m => m.sessionId));
+                    .map(m => [m.sessionId, m]));
                 const cloud = dropboxState.enabled && dropboxState.connected;
                 this._sessionsById = new Map(sessions.map(s => [s.id, s]));
-                const index = indexRecordingsByTune(sessions, id => local.has(id) || cloud);
+                const index = indexRecordingsByTune(sessions, id => local.has(id) || cloud,
+                                                    (id, tune) => !local.has(id) || hasSoundIn(local.get(id), tune));
                 this.recordingEntries = index.get(String(this.tuneID)) || [];
+                this._joinRecording();
             } catch (e) {
                 this.recordingEntries = [];
             }
         },
-        playRecording() {
-            // The same button pauses it; the mini player can resume.
-            if (this.recordingPlaying) {
-                const player = sessionPlayer();
-                if (player && player.playing) player.togglePlay();
-                return;
-            }
-            if (this.recordingEntries.length === 1) this.playRecordingEntry(this.recordingEntries[0]);
-            else if (this.recordingEntries.length > 1) this.recordingPicker = true;
+        // The tune is heard from a recording already, started on another page:
+        // the controls belong to that.
+        _joinRecording() {
+            const { sessionId, playback, detections } = playerHost;
+            if (this.recordingEntry || !playback.playing) return;
+            const heard = (detections || []).find(d => d.id === playback.detectionId);
+            const entry = heard && String(heard.tuneId) === String(this.tuneID) &&
+                this.recordingEntries.find(e => e.sessionId === sessionId);
+            if (entry) this.openRecording({ ...entry, detectionId: heard.id });
         },
-        async playRecordingEntry(entry) {
+        playFromScore() {
+            const player = sessionPlayer();
+            if (player && player.playing) player.pause();
+            this.recordingEntry = this.recordingLine = null;
+        },
+        chooseRecording(another) {
+            if (this.recordingEntry && !another) return;
+            if (this.recordingEntries.length > 1) this.recordingPicker = true;
+            else this.openRecording(this.recordingEntries[0]);
+        },
+        // Does not play yet: that is the ▶ in the row.
+        openRecording(entry) {
             this.recordingPicker = false;
+            const player = sessionPlayer();
+            if (this.recordingEntry && player && player.playing) player.pause();
+            this.recordingLine = null;
+            this.recordingEntry = entry;
+            // It would listen to the recording.
+            if (this.followSettingId !== null) {
+                this._clearFollow();
+                practiceFollow.stop();
+            }
+        },
+        // Resolves true once it plays. Called straight from the tap.
+        async playRecordingEntry(entry) {
             const session = this._sessionsById && this._sessionsById.get(entry.sessionId);
-            if (!session) return this._recordingMessage('That session is no longer saved.');
+            if (!session) { this._recordingMessage('That session is no longer saved.'); return false; }
 
             // Same guards as the favourites list: never replace a workspace
             // holding an unsaved edit to another session.
@@ -924,6 +958,7 @@ export default {
             }
             const result = await playing;
             if (!result.ok) this._recordingMessage(result.error);
+            return result.ok;
         },
         _recordingMessage(text) {
             this.recordingSnackbarText = text;
@@ -1136,6 +1171,19 @@ export default {
         abcExitFullScreen: function () {
             this.abcFullScreen = false;
         },
+        // A taller one closing above moves the one just opened off the top.
+        _showOpened(index) {
+            const panel = this.$refs.expansionPanels && this.$refs.expansionPanels.$children[index];
+            const hidden = panel ? this._coveredTop() - panel.$el.getBoundingClientRect().top : 0;
+            if (hidden > 0) window.scrollBy(0, -hidden);
+        },
+        // What stays on top of the page: the app bar, and the session bar while
+        // there is a session.
+        _coveredTop() {
+            return ['.v-app-bar', '.session-status-bar']
+                .map(selector => document.querySelector(selector))
+                .reduce((sum, el) => sum + (el ? el.offsetHeight : 0), 0);
+        },
         // Opens the page with the version asked for at the top of the screen.
         // The first version is there already, under the tune's name.
         //
@@ -1148,12 +1196,7 @@ export default {
             const align = () => {
                 const panel = this.$refs.expansionPanels && this.$refs.expansionPanels.$children[index];
                 if (!panel) return;
-                // What stays on top of the page: the app bar, and the session
-                // bar while there is a session.
-                const covers = ['.v-app-bar', '.session-status-bar']
-                    .map(selector => document.querySelector(selector))
-                    .reduce((sum, el) => sum + (el ? el.offsetHeight : 0), 0);
-                window.scrollTo(0, window.scrollY + panel.$el.getBoundingClientRect().top - covers);
+                window.scrollTo(0, window.scrollY + panel.$el.getBoundingClientRect().top - this._coveredTop());
             };
             const touches = ['wheel', 'touchstart', 'mousedown', 'keydown'];
             const observer = new ResizeObserver(align);
@@ -1258,9 +1301,47 @@ export default {
 </script>
 
 <style scoped>
-.recordingBtnLabel {
-    text-transform: none;
-    letter-spacing: normal;
+/* The controls of the open score cover the bottom of the screen. */
+.roomForControls {
+    padding-bottom: calc(280px + var(--ff-mini-player, 0px));
+}
+
+.sourceSwitch {
+    display: flex;
+    align-items: center;
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 6px 8px 2px;
+}
+
+.sourceSwitch button {
+    height: 40px;
+    padding: 0 16px;
+    border: 1px solid var(--ff-border, rgba(0, 0, 0, 0.2));
+    font-weight: 500;
+    touch-action: manipulation;
+}
+
+.sourceSwitch button:first-child { border-radius: 20px 0 0 20px; border-right: 0; }
+.sourceSwitch button:nth-child(2) { border-radius: 0 20px 20px 0; }
+
+.sourceSwitch [aria-pressed=true] {
+    border-color: #00796b;
+    background: #00796b;
+    color: #fff;
+}
+
+.sourceSwitch .sourceName {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+    font-size: 14px;
+    font-weight: 400;
+    color: var(--ff-text-muted, rgba(0, 0, 0, 0.6));
 }
 
 .descriptor::first-letter {

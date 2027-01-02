@@ -30,6 +30,7 @@
             <button
                 v-if="fullscreen"
                 class="exitFullScreenBtn"
+                aria-label="Leave full screen"
                 @click.stop="exitFullScreen"
             >
                 ✕
@@ -41,82 +42,133 @@
                 {{ title }}
             </h2>
             <!-- Render ABC sheet music here -->
-            <div ref="abcTarget" />
+            <div>
+                <div class="scoreAndBars">
+                    <div ref="abcTarget" />
+                    <!-- While Loop is on, every bar can be tapped. -->
+                    <template v-if="looping && !hideControls && !otherSource">
+                        <button
+                            v-for="box in barBoxes"
+                            :key="box.key"
+                            class="scoreBar"
+                            :class="{ marked: isMarked(box.bar), first: isMarked(box.bar) && box.opens && box.bar === mark.from, last: isMarked(box.bar) && box.closes && box.bar === mark.to }"
+                            :style="box.style"
+                            :aria-label="`Bar ${box.bar + 1}${box.part ? `, part ${box.part}` : ''}`"
+                            :aria-pressed="String(isMarked(box.bar))"
+                            @click.stop="tapBar(box.bar)"
+                        >
+                            <b v-if="box.part">{{ box.part }}</b>
+                        </button>
+                    </template>
+                </div>
+            </div>
         </div>
-        <!-- Controls bar — sibling of the full-screen div so fixed positioning works correctly -->
+        <!-- Controls bar — sibling of the full-screen div so fixed positioning works correctly.
+             Stays at the bottom of the screen while the score is on it, or always when docked. -->
         <div
             v-if="!hideControls"
-            :class="fullscreen ? 'fullScreenControls' : 'inlineControls'"
+            ref="controls"
+            class="playControls"
+            :class="{ fullScreenControls: fullscreen, docked: docked && !fullscreen }"
+            :style="docked && !fullscreen ? { left: `${$vuetify.application.left}px` } : null"
         >
-            <v-btn
-                small
-                class="mx-1 px-2 abcControls"
-                @click="playButton"
-            >
-                <v-icon
-                    v-if="paused"
-                    small
+            <slot name="sources" />
+            <slot
+                v-if="otherSource"
+                name="recording"
+                :following="markLine"
+                :setFollowing="_setMarkLine"
+                :timeline="followTimeline"
+                :fullscreen="fullscreen"
+                :toggleFullScreen="toggleFullScreen"
+            />
+            <template v-else>
+                <div
+                    v-if="looping && !panel"
+                    class="playPanel"
                 >
-                    {{ icons.play }}
-                </v-icon>
-                <v-icon
-                    v-else
-                    small
-                >
-                    {{ icons.pause }}
-                </v-icon>
-            </v-btn>
-            <v-btn
-                small
-                class="mx-1 px-2 abcControls"
-                :color="looping ? 'primary' : ''"
-                :title="looping ? 'Loop on' : 'Loop off'"
-                @click="looping = !looping"
-            >
-                <v-icon small>
-                    {{ icons.repeat }}
-                </v-icon>
-            </v-btn>
-            <v-btn
-                small
-                class="mx-1 px-2 abcControls"
-                @click="stopPlaying"
-            >
-                <v-icon small>
-                    {{ icons.stop }}
-                </v-icon>
-            </v-btn>
-            <v-btn
-                small
-                class="mx-1 px-2 abcControls"
-                @click="fullscreen ? exitFullScreen() : goFullScreen()"
-            >
-                <v-icon small>
-                    {{ fullscreen ? icons.fullscreenExit : icons.fullscreen }}
-                </v-icon>
-            </v-btn>
-            <v-menu
-                v-if="parts.length > 1"
-                :close-on-content-click="false"
-                offset-y
-                top
-            >
-                <template #activator="{ on, attrs }">
-                    <v-btn
-                        small
-                        class="mx-1 px-2 abcControls"
-                        :color="volumesChanged ? 'primary' : ''"
-                        title="Volume of each part"
-                        aria-label="Volume of each part"
-                        v-bind="attrs"
-                        v-on="on"
+                    <div
+                        class="loopChoices"
+                        role="group"
+                        aria-label="What to loop"
                     >
-                        <v-icon small>
-                            {{ icons.volumes }}
+                        <button
+                            :aria-pressed="String(!mark)"
+                            @click.stop="setMark(null)"
+                        >
+                            Whole tune
+                        </button>
+                        <button
+                            v-for="part in tuneParts"
+                            :key="part.from"
+                            :aria-pressed="String(!!mark && mark.from === part.from && mark.to === part.to)"
+                            :aria-label="`Part ${part.name}`"
+                            @click.stop="setMark({ from: part.from, to: part.to })"
+                        >
+                            {{ part.name }}{{ partsGuessed ? '?' : '' }}
+                        </button>
+                    </div>
+                    <div class="loopAdjust">
+                        <template v-if="mark">
+                            <span
+                                v-for="end in ['from', 'to']"
+                                :key="end"
+                                class="loopEnd"
+                                :class="end"
+                            >
+                                {{ end === 'from' ? 'Start' : 'End' }}
+                                <button
+                                    v-for="by in [-1, 1]"
+                                    :key="by"
+                                    :disabled="!movedMark(end, by)"
+                                    :aria-label="`${end === 'from' ? 'Start' : 'End'} one bar ${by < 0 ? 'earlier' : 'later'}`"
+                                    @click.stop="setMark(movedMark(end, by))"
+                                ><v-icon>{{ by < 0 ? icons.earlier : icons.later }}</v-icon></button>
+                            </span>
+                            <span
+                                class="loopLength"
+                                aria-live="polite"
+                            >{{ markBars }} {{ markBars === 1 ? 'bar' : 'bars' }}</span>
+                        </template>
+                        <span v-else-if="partsGuessed">This source has no repeat signs, so the parts are a guess. Or tap a bar.</span>
+                        <span v-else>{{ tuneParts.length ? 'Pick a part, or tap a bar in the score.' : 'Tap a bar in the score to loop only that.' }}</span>
+                    </div>
+                </div>
+                <div
+                    v-if="panel === 'speed'"
+                    class="playPanel d-flex align-center"
+                >
+                    <v-slider
+                        v-model="tempoPercent"
+                        min="25"
+                        max="200"
+                        step="5"
+                        label="Speed"
+                        aria-label="Speed"
+                        hide-details
+                        @change="tempoChanged"
+                    />
+                    <v-btn
+                        text
+                        small
+                        class="ml-2"
+                        title="Metronome at this tune's beat and speed"
+                        aria-label="Metronome at this tune's beat and speed"
+                        @click.stop="openMetronome"
+                    >
+                        <v-icon
+                            small
+                            class="mr-1"
+                        >
+                            {{ icons.metronome }}
                         </v-icon>
+                        Metronome
                     </v-btn>
-                </template>
-                <v-card class="partsMenu px-4 py-2">
+                </div>
+                <div
+                    v-if="panel === 'sound'"
+                    class="playPanel"
+                >
                     <v-slider
                         v-for="part in parts"
                         :key="part"
@@ -127,7 +179,7 @@
                         max="100"
                         step="5"
                         hide-details
-                        class="my-2"
+                        class="partSlider"
                         @input="volumes[part] = $event"
                         @change="_soundChanged"
                     >
@@ -135,56 +187,88 @@
                             <span class="partVolume">{{ volumes[part] ? `${volumes[part]}%` : 'Off' }}</span>
                         </template>
                     </v-slider>
-                </v-card>
-            </v-menu>
-            <slot name="controls" />
-            <!-- One Follow, whoever plays: the app's own playback while there
-                 is any, otherwise the user, through the microphone. -->
-            <v-btn
-                small
-                class="mx-1 px-2 abcControls"
-                :color="followOn ? 'primary' : ''"
-                :aria-pressed="String(followOn)"
-                :title="followTitle"
-                :loading="listenStarting"
-                @click.stop="toggleFollow"
-            >
-                <v-icon
-                    small
-                    class="mr-1"
+                    <v-switch
+                        v-if="canClick"
+                        v-model="countIn"
+                        dense
+                        hide-details
+                        class="mt-1 mb-2"
+                        label="While looping, count in one bar before each time"
+                    />
+                    <slot name="sound" />
+                </div>
+                <div
+                    v-if="listening && !appPlaying"
+                    class="followReadout"
+                    aria-live="polite"
                 >
-                    {{ icons.follow }}
-                </v-icon>
-                <span class="followLabel">Follow</span>
-            </v-btn>
-            <span
-                v-if="listening"
-                class="followReadout"
-                aria-live="polite"
-            >{{ followReadout || 'Listening…' }}</span>
-            <div class="ml-auto d-flex align-center tempoControl">
-                <v-btn
-                    icon
-                    small
-                    class="mr-1"
-                    title="Metronome at this tune's beat and speed"
-                    aria-label="Metronome at this tune's beat and speed"
-                    @click.stop="openMetronome"
-                >
-                    <v-icon small>{{ icons.metronome }}</v-icon>
-                </v-btn>
-                <v-slider
-                    v-model="tempoPercent"
-                    min="25"
-                    max="200"
-                    step="5"
-                    hide-details
-                    dense
-                    style="width: 100px; min-width: 80px;"
-                    @change="tempoChanged"
-                />
-                <span class="ml-1 tempoLabel">{{ tempoPercent }}%</span>
-            </div>
+                    {{ followReadout || 'Listening…' }}
+                </div>
+                <div class="playButtons">
+                    <button
+                        class="abcControls"
+                        @click.stop="playButton"
+                    >
+                        <v-icon>{{ paused ? icons.play : icons.pause }}</v-icon>
+                        {{ paused ? 'Play' : 'Pause' }}
+                    </button>
+                    <button
+                        class="abcControls"
+                        title="Back to the start"
+                        @click.stop="restart"
+                    >
+                        <v-icon>{{ icons.restart }}</v-icon>
+                        Restart
+                    </button>
+                    <button
+                        class="abcControls"
+                        :aria-pressed="String(looping)"
+                        :title="looping ? 'Loop on' : 'Loop off'"
+                        @click.stop="toggleLoop"
+                    >
+                        <v-icon>{{ icons.repeat }}</v-icon>
+                        Loop
+                    </button>
+                    <!-- One Follow, whoever plays: the app's own playback while there
+                         is any, otherwise the user, through the microphone. -->
+                    <button
+                        class="abcControls"
+                        :aria-pressed="String(followOn)"
+                        :aria-busy="String(listenStarting)"
+                        :title="followTitle"
+                        @click.stop="toggleFollow"
+                    >
+                        <v-icon>{{ icons.follow }}</v-icon>
+                        Follow
+                    </button>
+                    <button
+                        class="abcControls"
+                        :aria-expanded="String(panel === 'speed')"
+                        @click.stop="togglePanel('speed')"
+                    >
+                        <b>{{ tempoPercent }}%</b>
+                        Speed
+                    </button>
+                    <button
+                        class="abcControls"
+                        :class="{ changed: volumesChanged || countIn || soundAdjusted }"
+                        :aria-expanded="String(panel === 'sound')"
+                        title="Volumes and more"
+                        @click.stop="togglePanel('sound')"
+                    >
+                        <v-icon>{{ icons.volumes }}</v-icon>
+                        Sound
+                    </button>
+                    <button
+                        class="abcControls"
+                        :title="fullscreen ? 'Leave full screen' : 'Full screen'"
+                        @click.stop="toggleFullScreen"
+                    >
+                        <v-icon>{{ fullscreen ? icons.fullscreenExit : icons.fullscreen }}</v-icon>
+                        {{ fullscreen ? 'Exit' : 'Full' }}
+                    </button>
+                </div>
+            </template>
         </div>
         <v-alert
             v-if="playError && !hideControls"
@@ -199,13 +283,14 @@
 </template>
 
 <script>
-import { mdiArrowExpand, mdiArrowCollapse, mdiCrosshairsGps, mdiPause, mdiPlay, mdiStop, mdiMetronome, mdiRepeat, mdiTuneVertical } from '@mdi/js';
+import { mdiArrowExpand, mdiArrowCollapse, mdiChevronLeft, mdiChevronRight, mdiCrosshairsGps, mdiPause, mdiPlay, mdiMetronome, mdiRepeat, mdiSkipPrevious, mdiTuneVertical } from '@mdi/js';
 import store from '@/services/store.js';
 import ABCJS from 'abcjs';
 import eventBus from '@/eventBus';
 import { layoutOptionsFor } from '@/js/abcLayout.mjs';
 import { parseMeter } from '@/js/metronome.mjs';
 import { tuneClicks } from '@/js/tuneClicks.mjs';
+import { barsOf, cutTimings, makePass, markLength, moveMark, partsOf, playedBars, samePlace, tapBar } from '@/js/tuneParts.mjs';
 import { declarePlayback, prepareSynth, resumeContext, TuneLoop } from '@/js/tuneSynth.mjs';
 import micService from '@/services/mic.js';
 import practiceFollow from '@/services/practiceFollow.js';
@@ -270,6 +355,11 @@ export default {
             default: false,
         },
         hideScoreTitle: { type: Boolean, default: false },
+        // The page is about this one score: its controls belong to the screen.
+        docked: { type: Boolean, default: false },
+        // Something else than this score's own sound is played: the page's
+        // `recording` slot takes the place of the controls.
+        otherSource: { type: Boolean, default: false },
         // The staff line to mark as being played (0-based), or null. Set by
         // the Tune view's practice follow.
         followLine: {
@@ -284,6 +374,8 @@ export default {
         listening: { type: Boolean, default: false },
         listenStarting: { type: Boolean, default: false },
         followReadout: { type: String, default: '' },
+        // Something the page put under Sound is not as usual.
+        soundAdjusted: { type: Boolean, default: false },
         // Scroll the marked line to the middle of the screen when it moves.
         // Off while the user is scrolling by hand.
         followAutoScroll: {
@@ -306,6 +398,15 @@ export default {
             fullscreen: false,
             tempoPercent: 100,
             looping: false,
+            // What Loop repeats, { from, to } in written bars. Null is the whole tune.
+            mark: null,
+            markAnchor: null,
+            countIn: false,
+            tuneParts: [],
+            partsGuessed: false,
+            barBoxes: [],
+            // Open above the buttons, in place of what belongs to Loop: 'speed', 'sound'.
+            panel: null,
             // Most tunes have no chord symbols, and some no regular meter.
             hasChords: false,
             canClick: false,
@@ -323,11 +424,13 @@ export default {
             icons: {
                 fullscreen: mdiArrowExpand,
                 fullscreenExit: mdiArrowCollapse,
+                earlier: mdiChevronLeft,
+                later: mdiChevronRight,
+                restart: mdiSkipPrevious,
                 follow: mdiCrosshairsGps,
                 metronome: mdiMetronome,
                 pause: mdiPause,
                 play: mdiPlay,
-                stop: mdiStop,
                 repeat: mdiRepeat,
                 volumes: mdiTuneVertical,
             },
@@ -379,11 +482,19 @@ export default {
         // Paused, the page is the user's: they may be reading elsewhere on it.
         scrollsToLine() {
             if (!this.followAutoScroll) return false;
-            if (this.followLine !== null && this.followLine !== undefined) return true;
+            if (this.followLine !== null && this.followLine !== undefined) return !this.playScrollHeld;
             return !this.paused && !this.playScrollHeld;
         },
         parts() {
             return ['melody', ...(this.hasChords ? ['chords'] : []), ...(this.canClick ? ['metronome'] : [])];
+        },
+        markBars() {
+            return this.mark ? Math.max(1, Math.round(markLength(this._bars, this.mark, this._barLength))) : 0;
+        },
+        // Changes when something else is to be played.
+        passKey() {
+            if (!this.looping) return '';
+            return `${this.mark ? `${this.mark.from}-${this.mark.to}` : ''}${this.countIn && this.canClick ? ' count' : ''}`;
         },
         volumesChanged() {
             return this.parts.some(part => this.volumes[part] !== FULL_VOLUMES[part]);
@@ -419,6 +530,14 @@ export default {
             if (on) this._tuneLoop.queue();
             else this._tuneLoop.cancel();
         },
+        passKey() {
+            this._soundChanged();
+        },
+        docked() { this._placeControls(); },
+        otherSource() {
+            this.stopPlaying();
+            this._releasePlayScroll();
+        },
         instrumentShift() {
             // Notation only; playback is unchanged so keep it going.
             this.drawScore();
@@ -443,6 +562,7 @@ export default {
         };
         document.addEventListener('keydown', this._onKeyDown);
 
+        this._placeControls();
         this.drawScore();
         this.$emit('abcRendered');
 
@@ -457,6 +577,7 @@ export default {
         window.addEventListener('wheel', this._holdPlayScroll, { passive: true });
     },
     beforeDestroy() {
+        this._placeControls(false);
         this._clearFollowResize();
         clearTimeout(this._playHoldTimer);
         document.removeEventListener('keydown', this._onKeyDown);
@@ -472,6 +593,90 @@ export default {
         }
     },
     methods: {
+        toggleLoop() {
+            // Behind another panel it is asked for, not switched off.
+            if (this.looping && this.panel) { this.panel = null; return; }
+            this.looping = !this.looping;
+            this.panel = null;
+            this.setMark(null);
+        },
+        togglePanel(name) { this.panel = this.panel === name ? null : name; },
+        setMark(mark) {
+            this.markAnchor = null;
+            this.mark = mark;
+        },
+        tapBar(bar) {
+            const { anchor, mark } = tapBar(this.markAnchor, bar);
+            this.markAnchor = anchor;
+            this.mark = mark;
+        },
+        movedMark(end, by) { return moveMark(this.mark, end, by, this._bars.length); },
+        isMarked(bar) { return !!this.mark && bar >= this.mark.from && bar <= this.mark.to; },
+        // Reads the bars and parts out of the drawn score, and where the bars are.
+        _readBars() {
+            this._barLength = this.abcVisual.getBarLength();
+            this._bars = barsOf(this.abcVisual);
+            const { parts, guessed } = partsOf(this._bars, this._barLength);
+            this.tuneParts = parts;
+            this.partsGuessed = guessed;
+            const wholePerMs = this.abcVisual.getBeatLength() / 1000; // at 60 beats a minute
+            const timings = this._bars.length ? new ABCJS.TimingCallbacks(this.abcVisual, { qpm: 60 }).noteTimings || [] : [];
+            this._played = playedBars(timings, this._bars, wholePerMs);
+            // The bars of another tune or key may not be these.
+            if (this.mark && this.mark.to >= this._bars.length) this.setMark(null);
+            this._placeBars();
+        },
+        _placeBars() {
+            this.barBoxes = [];
+            const svg = this.$refs.abcTarget.querySelector('svg');
+            const timeline = this.followTimeline();
+            const page = svg && svg.viewBox && svg.viewBox.baseVal;
+            if (!timeline || !page || !page.width || !page.height) return;
+            const percent = (value, of) => `${value / of * 100}%`;
+            this.barBoxes = this._bars.flatMap((bar, i) => bar.pieces.map((piece, j) => {
+                const line = timeline.lines[piece.line];
+                if (!line) return null;
+                const { left, right, first, last } = piece;
+                const from = left ? left.abselem.x + left.abselem.w / 2 : first.abselem.x - 8;
+                const to = right ? right.abselem.x + right.abselem.w / 2 : last.abselem.x + last.abselem.w + 8;
+                const part = j ? null : this.tuneParts.find(p => p.from === i);
+                return {
+                    key: `${i}-${j}`, bar: i, part: part ? part.name : '', opens: !j, closes: j === bar.pieces.length - 1,
+                    style: { left: percent(from, page.width), width: percent(to - from, page.width),
+                             top: percent(line.top - 4, page.height), height: percent(line.height + 8, page.height) },
+                };
+            })).filter(Boolean);
+        },
+        // What is played now: the whole tune, or what Loop repeats.
+        _currentPass() {
+            return makePass(this._played, this._barLength, this.looping ? this.mark : null,
+                            this.looping && this.countIn && this.canClick);
+        },
+        // Everything prepareSynth() needs, at the tempo and for the pass given.
+        _soundOf(millisecondsPerMeasure, pass) {
+            const cut = this.passKey ? pass : null;
+            return {
+                visualObj: this.abcVisual,
+                audioContext: this.audioContext,
+                millisecondsPerMeasure,
+                pass: cut,
+                clicks: this._clicks(millisecondsPerMeasure, cut),
+                countIn: cut ? this._countInClicks(millisecondsPerMeasure, cut) : [],
+                volumes: this.volumes,
+                hasChords: this.hasChords,
+                // onEnded must be nested under options.options: ABCJS reads it as
+                // params = options.options and then params.onEnded. soundFontUrl
+                // points to the locally bundled FluidR3_GM subset, and
+                // soundFontVolumeMultiplier must be set because ABCJS only applies
+                // 3.0 by itself for the known remote CDN URL.
+                options: this._synthOptions(() => this._handlePlaybackEnded()),
+            };
+        },
+        _countInClicks(millisecondsPerMeasure, { leadIn }) {
+            const second = millisecondsPerMeasure / 1000 / this._barLength; // a whole note
+            return tuneClicks(this._clickMeter(), [0], this._barLength * second, second)
+                .filter(click => click.seconds < leadIn * second - 0.005);
+        },
         _readMarkLine() {
             this.markLine = !!(store.userSettings && store.userSettings.liveAutoCenter);
         },
@@ -488,7 +693,7 @@ export default {
             eventBus.$emit('markLineChanged');
         },
         _holdPlayScroll() {
-            if (this.playLine === null || this.paused) return;
+            if (this.otherSource ? this.followLine === null : this.playLine === null || this.paused) return;
             this.playScrollHeld = true;
             clearTimeout(this._playHoldTimer);
             this._playHoldTimer = setTimeout(() => this._releasePlayScroll(), MANUAL_SCROLL_HOLD_MS);
@@ -572,6 +777,7 @@ export default {
             })[0];
             this.hasChords = this._scoreHasChords();
             this.canClick = !!parseMeter(this._clickMeter());
+            this._readBars();
             // A redraw (transposing, the instrument) moves every line.
             if (this.markedLine !== null) {
                 this.$nextTick(() => this._placeFollowBand());
@@ -582,9 +788,9 @@ export default {
             const { num, den } = this.abcVisual.getMeterFraction();
             return `${num}/${den}`;
         },
-        _clicks(millisecondsPerMeasure) {
+        _clicks(millisecondsPerMeasure, pass = null) {
             if (!this.volumes.metronome) return [];
-            const timings = this._createPlaybackTimer(millisecondsPerMeasure).noteTimings || [];
+            const timings = this._createPlaybackTimer(millisecondsPerMeasure, pass).noteTimings || [];
             const starts = timings.filter(t => t.measureStart).map(t => t.milliseconds / 1000);
             const end = timings.length ? timings[timings.length - 1].milliseconds / 1000 : 0;
             return tuneClicks(this._clickMeter(), starts, end,
@@ -703,7 +909,7 @@ export default {
             noteEls.forEach(el => el.classList.add('abcjs-current-note'));
             this.highlightedNoteEls = noteEls;
         },
-        _createPlaybackTimer(millisecondsPerMeasure) {
+        _createPlaybackTimer(millisecondsPerMeasure, pass = null) {
             const qpm = this._msPerMeasureToQpm(millisecondsPerMeasure);
             // eventCallback intentionally omitted: ABCJS's setProgress() path
             // fires it with the NEXT upcoming event rather than the current
@@ -715,6 +921,7 @@ export default {
             // whole number, and scale.
             const timer = new ABCJS.TimingCallbacks(this.abcVisual, { qpm: 60 });
             for (const event of timer.noteTimings) event.milliseconds *= 60 / qpm;
+            if (pass) timer.noteTimings = cutTimings(timer.noteTimings, pass, this._barLength / millisecondsPerMeasure);
             return timer;
         },
         _findActiveNoteEvent(currentTimeMs) {
@@ -775,28 +982,17 @@ export default {
                 this.playbackSyncFrame = null;
             }
         },
-        _startPlaybackTimer(millisecondsPerMeasure, offset, units) {
+        _startPlaybackTimer(millisecondsPerMeasure, pass) {
             this._stopPlaybackSyncLoop();
             if (this.playbackTimer) {
                 this.playbackTimer.stop();
             }
-            this.playbackTimer = this._createPlaybackTimer(millisecondsPerMeasure);
-            if (offset !== undefined) {
-                this.playbackTimer.setProgress(offset, units);
-            } else {
-                this.playbackTimer.setProgress(0, 'seconds');
-            }
+            this.playbackTimer = this._createPlaybackTimer(millisecondsPerMeasure, pass);
             this._activeHighlightEvent = null;
             this._startPlaybackSyncLoop();
         },
         _pausePlaybackTimer() {
             this._stopPlaybackSyncLoop();
-            if (this.playbackTimer) {
-                const elapsedSec = this._audioElapsedSeconds();
-                if (elapsedSec !== null) {
-                    this.playbackTimer.setProgress(elapsedSec, 'seconds');
-                }
-            }
         },
         _resumePlaybackTimer() {
             this._startPlaybackSyncLoop();
@@ -942,26 +1138,15 @@ export default {
                 await resumed;
                 if (request !== this._playRequest) return;
                 const millisecondsPerMeasure = this._msPerMeasure();
-                const synth = await prepareSynth({
-                    visualObj: this.abcVisual,
-                    audioContext,
-                    millisecondsPerMeasure,
-                    clicks: this._clicks(millisecondsPerMeasure),
-                    volumes: this.volumes,
-                    hasChords: this.hasChords,
-                    // onEnded must be nested under options.options — ABCJS reads it as
-                    // params = options.options and then params.onEnded.
-                    // soundFontUrl points to the locally bundled FluidR3_GM subset;
-                    // soundFontVolumeMultiplier must be set explicitly because ABCJS
-                    // only auto-applies 3.0 for the known remote CDN URL.
-                    options: this._synthOptions(() => this._handlePlaybackEnded()),
-                });
+                const pass = this._currentPass();
+                const synth = await prepareSynth(this._soundOf(millisecondsPerMeasure, pass));
                 if (request !== this._playRequest) return;
                 await resumeContext(audioContext);
                 if (request !== this._playRequest) return;
                 this.preparing = false;
+                this._soundPass = pass;
                 this._startSynth(synth);
-                this._startPlaybackTimer(millisecondsPerMeasure);
+                this._startPlaybackTimer(millisecondsPerMeasure, this.passKey ? pass : null);
             } catch (error) {
                 if (request !== this._playRequest) return;
                 console.error('Could not play the tune', error);
@@ -1003,15 +1188,9 @@ export default {
             const msPerMeasure = this._msPerMeasure();
             this.playError = '';
             try {
-                const newBuffer = await prepareSynth({
-                    visualObj: this.abcVisual,
-                    audioContext: this.audioContext,
-                    millisecondsPerMeasure: msPerMeasure,
-                    clicks: this._clicks(msPerMeasure),
-                    volumes: this.volumes,
-                    hasChords: this.hasChords,
-                    options: this._synthOptions(() => this._handlePlaybackEnded()),
-                });
+                const pass = this._currentPass();
+                const sound = this._soundOf(msPerMeasure, pass);
+                const newBuffer = await prepareSynth(sound);
                 // Stopped, paused or changed again meanwhile. After a pause the
                 // next tap on play comes back here. The end of the tune leaves
                 // nothing to replace.
@@ -1021,19 +1200,28 @@ export default {
                 const old = this.midiBuffer;
                 old.onEnded = () => {};
                 const seconds = (old.isRunning ? this._tuneLoop.pause() : old.pausedTimeSec) || 0;
-                // By beats, not seconds: the speed may be another one.
-                const beats = seconds * 1000 * old.beatsPerMeasure / old.millisecondsPerMeasure;
-                if (beats) newBuffer.seek(beats, 'beats');
+                // By the place in the music, not by seconds: the speed may be
+                // another one, and so may what is played. From the top when the
+                // place is not in it.
+                const place = seconds * 1000 / old.millisecondsPerMeasure * this._barLength;
+                const there = samePlace(this._soundPass, place, pass);
+                if (there) newBuffer.seek(there / this._barLength * msPerMeasure / 1000, 'seconds');
+                this._soundPass = pass;
                 this._synthStale = false;
                 this._tuneLoop = null;
                 this._startSynth(newBuffer);
-                this._startPlaybackTimer(msPerMeasure, beats, 'beats');
+                this._startPlaybackTimer(msPerMeasure, sound.pass);
             } catch (error) {
                 if (!current()) return;
                 console.error('Could not change the sound', error);
                 this.playError = error.message;
                 if (this.midiBuffer && !this.midiBuffer.isRunning) this.paused = true;
             }
+        },
+        restart() {
+            const playing = !this.paused;
+            this.stopPlaying();
+            if (playing) this.startPlaying();
         },
         stopPlaying: function () {
             this._playRequest = (this._playRequest || 0) + 1;
@@ -1056,6 +1244,19 @@ export default {
             this.$emit('abcGoFullScreen');
             this.fullscreen = true;
         },
+        // Docked, they are moved out of the list of settings to the top of the
+        // app: `position: fixed` inside it was not shown in every browser.
+        _placeControls(docked = this.docked) {
+            const controls = this.$refs.controls;
+            const app = docked && document.querySelector('[data-app]');
+            if (!controls || (app ? controls.parentNode === app : controls.parentNode === this.$el)) return;
+            if (app) app.appendChild(controls);
+            else this.$el.appendChild(controls);
+        },
+        toggleFullScreen() {
+            if (this.fullscreen) this.exitFullScreen();
+            else this.goFullScreen();
+        },
         exitFullScreen: function () {
             this.$emit('abcExitFullScreen');
             this.fullscreen = false;
@@ -1064,6 +1265,7 @@ export default {
 };
 </script>
 
+<style scoped src="@/styles/playControls.css"></style>
 <style scoped>
 .abcTextView {
     font-family: Courier, serif;
@@ -1082,6 +1284,8 @@ export default {
     background: var(--ff-bg, white);
     color: var(--ff-text);
     overflow-y: scroll;
+    /* Room to scroll the last line clear of the controls. */
+    padding-bottom: 200px;
 
     /* TODO z index flicker here isn't great */
     z-index: 10;
@@ -1125,12 +1329,72 @@ export default {
     color: var(--ff-text, #1a1a1a);
 }
 
-.inlineControls {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    align-items: center;
-    padding: 8px;
+.scoreAndBars {
+    position: relative;
+    line-height: 0;
+}
+
+.scoreBar {
+    position: absolute;
+    z-index: 2;
+    padding: 0;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* A bar is a low target on a phone: it reaches halfway to the next line. */
+.scoreBar::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+}
+
+.scoreBar b {
+    position: absolute;
+    left: 0;
+    bottom: 100%;
+    font-size: 14px;
+    line-height: 1;
+    color: #00897b;
+}
+
+.scoreBar.marked {
+    background: rgba(0, 150, 136, 0.2);
+}
+
+.scoreBar.first { border-left: 3px solid #00897b; }
+.scoreBar.last { border-right: 3px solid #00897b; }
+
+@media (hover: hover) {
+    .scoreBar:not(.marked):hover { background: rgba(128, 128, 128, 0.15); }
+}
+
+.playControls {
+    position: sticky;
+    /* Above the small player of a session recording, when that is there. */
+    bottom: var(--ff-mini-player, 0px);
+    z-index: 4;
+    margin: 8px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--ff-surface, #fff);
+    border-top: 1px solid var(--ff-border, rgba(0, 0, 0, 0.12));
+}
+
+/* Always there, so that what opens above the buttons does not move them. */
+.playControls.docked {
+    position: fixed;
+    right: 0;
+    left: 0;
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* A phone's whole width, for buttons that fit a finger. */
+@media (max-width: 600px) {
+    .playControls:not(.fullScreenControls):not(.docked) {
+        width: 100vw;
+        margin-left: calc(50% - 50vw);
+    }
 }
 
 .fullScreenControls {
@@ -1138,22 +1402,10 @@ export default {
     bottom: 0;
     left: 0;
     right: 0;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    padding: 8px max(12px, env(safe-area-inset-right, 12px)) max(8px, env(safe-area-inset-bottom, 8px)) max(12px, env(safe-area-inset-left, 12px));
+    z-index: 11;
+    padding: 0 max(12px, env(safe-area-inset-right, 12px)) env(safe-area-inset-bottom, 0px) max(12px, env(safe-area-inset-left, 12px));
     background: var(--ff-overlay, rgba(255, 255, 255, 0.92));
     backdrop-filter: blur(6px);
-    z-index: 11;
-    border-top: 1px solid var(--ff-border, rgba(0, 0, 0, 0.08));
-}
-
-.followReadout {
-    font-size: 0.75rem;
-    color: var(--ff-text);
-    opacity: 0.7;
-    margin: 0 4px;
-    white-space: nowrap;
 }
 
 .followLabel {
@@ -1185,16 +1437,7 @@ export default {
     stroke: #d32f2f;
 }
 
-.abcControls {
-    min-width: 0 !important;
-}
-
-.partsMenu {
-    width: 320px;
-    max-width: 92vw;
-}
-
-.partsMenu ::v-deep .v-label {
+.partSlider ::v-deep .v-label {
     min-width: 5.5em;
 }
 
@@ -1207,10 +1450,4 @@ export default {
     margin-top: -4px;
 }
 
-
-.tempoLabel {
-    min-width: 3em;
-    text-align: right;
-    font-size: 0.85em;
-}
 </style>

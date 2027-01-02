@@ -2094,6 +2094,36 @@ await test('a loop never runs into a hole, and goes round at the end of what was
     assert.deepEqual(vm.playRequests, [95], 'back to the start, not on into the next stretch');
 });
 
+await test('a few marked bars loop, and a seek around them keeps them', async () => {
+    const vm = await mountPlayer(CONTINUOUS);
+    vm.detections = SET;
+    vm.playing = true;
+    vm.currentSeconds = 150;
+    assert.ok(vm.loopTune('b', { from: 160, to: 164 }));
+    atSecond(vm, 164.1);
+    assert.deepEqual(vm.playRequests, [160]);
+    await Promise.resolve(); await Promise.resolve();
+    // Listening on past the end, to mark a later one: no jump until the stretch ends.
+    await vm.__realPlayFrom(200, { autoplay: false });
+    assert.equal(vm.loop.to, 164);
+    atSecond(vm, 210);
+    assert.deepEqual(vm.playRequests, [160]);
+    atSecond(vm, vm.loop.within.to + 0.1);
+    assert.deepEqual(vm.playRequests, [160, 160]);
+    await Promise.resolve(); await Promise.resolve();
+    // Out of the tune altogether is somewhere else, as for any loop.
+    await vm.__realPlayFrom(vm.loop.within.to + 30, { autoplay: false });
+    assert.ok(!vm.loop || vm.loop.detectionId !== 'b');
+    assert.equal(vm.loopTune('b', { from: 160, to: 160.4 }), false, 'too short to hear');
+});
+
+await test('the stretch around a tune never reaches into a hole', async () => {
+    const vm = await mountPlayer(GAPPY);
+    vm.detections = [{ id: 'x', title: 'X', audioStartSeconds: 100, audioAnchorSeconds: 95, audioEndSeconds: 200 }];
+    const range = vm.recordedRanges.find(r => r.to === 180);
+    assert.deepEqual(vm.stretchAround(vm.detections[0]), { from: Math.max(range.from, 80), to: 180 });
+});
+
 console.log('\nSessionAudioPlayer — volume and normalize');
 
 // A player with a clip loaded and nothing wrong with its channels.
