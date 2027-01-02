@@ -84,6 +84,16 @@
                 Live view
             </v-btn>
         </v-row>
+        <!-- One line, until the News page is opened or this is closed. Hidden
+             while the microphone is in use: that is not the time to read. -->
+        <div v-if="news.unseen.length && searchState === 'ready'" class="newsLine">
+            <router-link to="/news">
+                <b>New:</b> {{ news.unseen[0].title }}
+            </router-link>
+            <v-btn icon small aria-label="Hide this news" @click="hideNews">
+                <v-icon small>{{ icons.close }}</v-icon>
+            </v-btn>
+        </div>
         <input
             id="audio-upload"
             ref="fileUpload"
@@ -164,7 +174,8 @@ import ffBackend from '@/services/backend';
 import audioService from '@/services/audio';
 import store from '@/services/store';
 import eventBus from '@/eventBus';
-import { mdiMagnify, mdiMicrophone, mdiMicrophoneOff, mdiWaveform, mdiMusicClefTreble } from '@mdi/js';
+import { markNewsSeen, newsState } from '@/services/news.js';
+import { mdiClose, mdiMagnify, mdiMicrophone, mdiMicrophoneOff, mdiWaveform, mdiMusicClefTreble } from '@mdi/js';
 import micService from '@/services/mic';
 import liveAnalysisService from '@/services/liveAnalysis.js';
 import { liveView, openLiveView } from '@/services/liveView.js';
@@ -180,6 +191,7 @@ export default {
     data: function () {
         return {
             liveView,
+            news: newsState,
             snackbar: null,
             snackbarText: null,
 
@@ -197,6 +209,7 @@ export default {
             datasetManifests: {},
 
             icons: {
+                close: mdiClose,
                 magnify: mdiMagnify,
                 microphone: mdiMicrophone,
                 microphoneOff: mdiMicrophoneOff,
@@ -291,6 +304,7 @@ export default {
         eventBus.$off('micRecovered', this._onMicRecovered);
     },
     methods: {
+        hideNews() { markNewsSeen(); },
         openLive() {
             return openLiveView();
         },
@@ -421,6 +435,18 @@ export default {
 </script>
 
 <style scoped>
+.newsLine {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 8px 16px 0;
+    font-size: 0.875rem;
+}
+
+.newsLine a {
+    text-decoration: none;
+}
+
 .tuneProgress {
     max-width: 50%;
     opacity: 1;
