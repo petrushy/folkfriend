@@ -426,7 +426,7 @@ import { formatSecondsAsDuration } from '@/js/sessionAnalysis.js';
 import {
     VOLUME_MIN, VOLUME_MAX, VOLUME_STEP, clampVolume, rmsOf, nextLevel, levelStageGain,
 } from '@/js/playbackLevel.mjs';
-import { firstSound, fromShown, removablePieces, removedSilence, toShown } from '@/js/mutedAudio.mjs';
+import { firstSound, fromShown, hasSound, removablePieces, removedSilence, toShown } from '@/js/mutedAudio.mjs';
 import { removeMuted } from '@/services/removeMuted.js';
 import { sealedRecording, clipWindow, segmentAfter, clipCutoff, PREFETCH_RETRY_MS } from '@/js/clipWindow.mjs';
 import {
@@ -760,6 +760,11 @@ export default {
             // "the tune under the playhead" can change without the user
             // asking for a different loop.
             loop: null,
+            // The set being played, `{ id, detectionIds, from, to, loop }` in
+            // session-audio seconds, or null: at its end playback stops, or with
+            // `loop` goes back to its start. `id` is the saved set it is,
+            // or ''. Kept while paused; a seek out of it lets go of it.
+            set: null,
             icons: {
                 play: mdiPlay, pause: mdiPause, rewind: mdiRewind15, forward: mdiFastForward15,
                 loop: mdiRepeat, loopOff: mdiRepeatOff,
@@ -1025,6 +1030,7 @@ export default {
                 inTune: !!this.currentDetection,
                 ended: this.ended,
                 loading: this.showLoading,
+                set: this.set,
             };
         },
     },
@@ -1123,6 +1129,7 @@ export default {
             this.currentSeconds = 0;
             this.ended = false;
             this.loop = null;
+            this.set = null;
             this._loopJumping = false;
             // A different recording is a different question, and the repair
             // graph (if one was built) is reconfigured rather than torn down —
@@ -1157,10 +1164,11 @@ export default {
         async reloadInPlace() {
             const { seconds, autoplay } = this._loadingFor ||
                 { seconds: this.currentSeconds, autoplay: this.playing };
-            const { loop, sessionId } = this;
+            const { loop, set, sessionId } = this;
             await this.reload();
             if (sessionId !== this.sessionId || !this.manifest || !(seconds > 0 || autoplay)) return;
             this.loop = loop;
+            this.set = set;
             await this.playFrom(Math.min(seconds, Math.max(0, this.totalSeconds - 0.1)), { autoplay });
         },
 
@@ -1259,6 +1267,7 @@ export default {
                 const there = this._detectionAt(target);
                 this.loop = there ? this._loopFor(there) : null;
             }
+            if (this.set && !(target >= this.set.from && target < this.set.to)) this.set = null;
             const segment = this._segmentFor(target);
             if (!segment) {
                 const pruned = this.prunedRanges.some(r => target >= r.from && target < r.to);
@@ -1432,6 +1441,45 @@ export default {
             return this.playFrom(from);
         },
 
+        // Public: the ▶ on a set. Plays its tunes in the order they were played,
+        // from the first that has sound to the end of the last, and stops there.
+        // Like playTuneLooped(), it may be called right after a change of session.
+        // `first` is a tune to begin with instead, and `loop` is 'set' or 'tune'.
+        async playSet(detectionIds, { setID = '', first = null, loop = null } = {}) {
+            this._prepareAudioGraph();
+            if (this._reloading) await this._reloading;
+            if (!this.manifest) {
+                if (!this.error) this.error = 'This recording is not available on this device.';
+                return false;
+            }
+            const tunes = this.playableDetections
+                .filter(d => detectionIds.includes(d.id) && hasSound(d, this.recordedRanges, this.manifest.mutedRanges))
+                .sort((a, b) => this.audioSpan(a).from - this.audioSpan(b).from);
+            if (!tunes.length) {
+                this.error = 'There is no sound for this set in the recording.';
+                return false;
+            }
+            const begin = tunes.find(d => d.id === first) || tunes[0];
+            const from = this._anchorFor(tunes[0]);
+            const end = Math.max(...tunes.map(d => this.audioSpan(d).to));
+            const lastFrom = this.audioSpan(tunes[tunes.length - 1]).from;
+            // The detector can be late at the end, but what comes next is not the set.
+            const next = Math.min(...this.playableDetections.filter(d => !detectionIds.includes(d.id))
+                .map(d => this.audioSpan(d).from).filter(at => at > lastFrom));
+            this.error = '';
+            this.loop = loop === 'tune' ? this._loopFor(begin) : null;
+            this.set = { id: setID, detectionIds, loop: loop === 'set', from, to: Math.min(end + LOOP_MARGIN_SECONDS, Math.max(end, next)) };
+            await this.playTune(begin);
+            if (this.error) this.set = null;
+            return !this.error;
+        },
+
+        // Public.
+        loopSet(on) { if (this.set) this.set = { ...this.set, loop: on }; },
+
+        // Public. What is playing then plays on as an ordinary recording.
+        leaveSet() { this.set = null; },
+
         // Public: a favourite's ▶. Plays one tune of the current session with
         // the loop already on, from a page where the player is not on screen.
         //
@@ -1456,6 +1504,7 @@ export default {
             // Set before the seek, so playFrom() finds its target inside the
             // loop. A hearing too short to loop still plays, unlooped.
             this.loop = this._loopFor(detection);
+            this.set = null;
             await this.playTune(detection);
             return !this.error;
         },
@@ -1502,6 +1551,7 @@ export default {
             if (loop.to - loop.from < MIN_MARK_SECONDS) return false;
             this._pastLoop = false;
             this.loop = loop;
+            this.set = null;
             return true;
         },
 
@@ -1555,7 +1605,10 @@ export default {
         // `autoplay` defaults to carrying on as things were; onEnded passes
         // true, since by then the element has paused itself.
         _jumpToLoopStart(autoplay = this.playing) {
-            if (!this.loop || this._loopJumping) return;
+            if (this.loop) this._backTo(this.loop.from, autoplay);
+        },
+        _backTo(seconds, autoplay = this.playing) {
+            if (this._loopJumping) return;
             // One jump at a time. Over Dropbox a jump into another segment is
             // a download, and the old clip keeps playing — and firing
             // timeupdate past the loop's end — until it lands.
@@ -1564,7 +1617,7 @@ export default {
                 this._loopJumping = false;
                 if (this.error) this._handoverFailed();
             };
-            Promise.resolve(this.playFrom(this.loop.from, { autoplay }))
+            Promise.resolve(this.playFrom(seconds, { autoplay }))
                 .then(done, done);
         },
 
@@ -2559,6 +2612,14 @@ export default {
                 audio.currentTime / this.driftRatio;
             if (this.loop && this.playing && this.currentSeconds >= this._loopEnd()) {
                 this._jumpToLoopStart();
+            } else if (this.set && !this.loop && this.playing && this.currentSeconds >= this.set.to &&
+                !this._building && this.pendingSeekSeconds === null) {
+                // Not while the set's own clip is still on its way: until then
+                // this is whatever was playing before it.
+                if (this.set.loop) { this._backTo(this.set.from); return; }
+                this.pause();
+                this.set = null;
+                return;
             }
             if (this.playing) this._prefetchNext();
             // The card's scrubber extrapolates on its own between updates, so
@@ -2633,6 +2694,18 @@ export default {
                 return;
             }
             const next = segmentAfter(this.manifest.segments, this.segmentIndex, this._clipEndSeconds);
+            if (this.set && !this.loop && (!next || next.startSeconds >= this.set.to)) {
+                if (this.set.loop) {
+                    this.waitingForAudio = true;
+                    this._pauseRequested = false;
+                    this._backTo(this.set.from, true);
+                    return;
+                }
+                this.set = null;
+                this.playing = false;
+                this.ended = !next;
+                return;
+            }
             if (next || this.loop) {
                 this.waitingForAudio = true;
                 this._pauseRequested = false;
@@ -2689,7 +2762,7 @@ export default {
         onPause() {
             const audio = this.$refs.audio;
             if (audio && audio.ended && this.manifest && this.segmentIndex !== null &&
-                (this.loop || segmentAfter(this.manifest.segments, this.segmentIndex, this._clipEndSeconds))) {
+                (this.loop || (this.set && this.set.loop) || segmentAfter(this.manifest.segments, this.segmentIndex, this._clipEndSeconds))) {
                 return;
             }
             this.playing = false;

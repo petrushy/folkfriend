@@ -2000,7 +2000,7 @@ console.log('\nlooping a tune');
 
 // A playing element at a given session second, as onTimeUpdate reads it.
 function atSecond(vm, seconds) {
-    vm.$refs.audio = { currentTime: seconds };
+    vm.$refs.audio = { currentTime: seconds, pause() { vm.playing = false; } };
     vm.segmentIndex = 0;
     vm.clipOriginSeconds = 0;
     vm.driftRatio = 1;
@@ -2853,6 +2853,92 @@ await test('silence while the element is stalled (media time not moving) is not 
     const { vm } = await mountGraphPlaying({ peak: 0 });
     for (let i = 0; i < 20; i++) vm._checkGraphSilence();
     assert.equal(vm.processingFellBack, false);
+});
+
+// ---- a whole set (the ▶ on a set's heading) ----
+
+const SET_IDS = ['a', 'b'];
+async function mountSet(options) {
+    const vm = await mountPlayer(CONTINUOUS);
+    vm.detections = SET;
+    vm._building = false;
+    assert.equal(await vm.playSet(SET_IDS, options), true);
+    vm.playing = true;
+    return vm;
+}
+
+await test('a set plays from its first tune through to its last, and stops there', async () => {
+    const vm = await mountSet({ setID: 'saved' });
+    assert.deepEqual(vm.playRequests, [20]);
+    assert.equal(vm.playbackState.set.id, 'saved');
+    atSecond(vm, 125);                         // past the first tune
+    atSecond(vm, 200);
+    assert.equal(vm.playing, true);
+    const { to } = vm.set;
+    assert.ok(to >= 260 && to <= 275, `a little after the last tune, not ${to}`);
+    atSecond(vm, to + 0.1);
+    assert.equal(vm.playing, false);
+    assert.equal(vm.set, null);
+    assert.deepEqual(vm.playRequests, [20]);
+});
+
+await test('a set never runs on into the tune after it', async () => {
+    const vm = await mountPlayer(CONTINUOUS);
+    vm.detections = [...SET.slice(0, 2), { ...SET[2], audioAnchorSeconds: 262, audioStartSeconds: 266 }];
+    await vm.playSet(SET_IDS);
+    assert.equal(vm.set.to, 262);
+});
+
+await test('what played before a set was tapped cannot end it', async () => {
+    const vm = await mountSet();
+    vm._building = true;                       // the set's clip is on its way
+    atSecond(vm, 400);
+    assert.ok(vm.set);
+});
+
+await test('a looped set goes round', async () => {
+    const vm = await mountSet({ loop: 'set' });
+    atSecond(vm, vm.set.to + 0.1);
+    assert.deepEqual(vm.playRequests, [20, 20]);
+    assert.ok(vm.set);
+});
+
+await test('looping one tune of a set holds that tune, and the set goes on after', async () => {
+    const vm = await mountSet({ loop: 'tune', first: 'b' });
+    assert.deepEqual(vm.playRequests, [140]);
+    atSecond(vm, 261);
+    assert.deepEqual(vm.playRequests, [140, 140]);
+    vm.toggleLoop();
+    await Promise.resolve(); await Promise.resolve();
+    atSecond(vm, vm.set.to + 0.1);
+    assert.equal(vm.set, null);
+});
+
+await test('a seek out of the set lets go of it, one inside does not', async () => {
+    const vm = await mountSet();
+    vm._segmentFor = () => null;               // as far as this test goes
+    await vm.__realPlayFrom(150);
+    assert.ok(vm.set);
+    await vm.__realPlayFrom(310);
+    assert.equal(vm.set, null);
+});
+
+await test('the end of a clip ends the set when the next clip is past it', async () => {
+    const vm = await mountSet();
+    vm.manifest = { ...CONTINUOUS, segments: [{ index: 0, trackIndex: 0, startSeconds: 0, durationSeconds: 262 },
+        { index: 1, trackIndex: 0, startSeconds: 400, durationSeconds: 100 }] };
+    vm.segmentIndex = 0; vm._clipEndSeconds = 262;
+    await vm.onEnded();
+    assert.equal(vm.playing, false);
+    assert.equal(vm.set, null);
+});
+
+await test('a set that was muted throughout says so', async () => {
+    const vm = await mountPlayer({ ...CONTINUOUS, mutedRanges: [{ from: 0, to: 280 }] });
+    vm.detections = SET;
+    assert.equal(await vm.playSet(SET_IDS), false);
+    assert.match(vm.error, /no sound/);
+    assert.deepEqual(vm.playRequests, []);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

@@ -59,3 +59,76 @@ assert.match(failure.states.at(-1).error, /Tune 2: sample unavailable/);
 const stopped = harness([1, 1]); await stopped.player.start(); await settle(); stopped.player.stop();
 assert.ok(stopped.handles.every(handle => handle.disposed === 1), 'stopping also disposes the primed next tune');
 console.log('Whole-set MIDI playback counts runs, advances in order, pauses, cancels stale work and bounds primed buffers.');
+
+// ---- looping, jumping and changing the sound while it plays ----
+const starts = run => run.events.filter(e => e[0] === 'start').map(e => e[1]);
+const round = harness([1, 1]);
+round.player.setLoop('set'); await round.player.start(); await settle();
+round.handles[0].callback(); await settle();
+round.handles[1].callback(); await settle();
+assert.deepEqual(starts(round), [0, 1, 0], 'a looped set goes back to its first tune');
+round.player.setLoop(null);
+round.handles[0].callback(); await settle(); round.handles[1].callback(); await settle();
+assert.equal(round.player.status, 'complete', 'and ends once Loop is off');
+
+const alone = harness([2]);
+alone.player.setLoop('set'); await alone.player.start();
+for (let i = 0; i < 4; i++) { alone.handles[0].callback(); await settle(); }
+assert.deepEqual(starts(alone), [0, 0, 0, 0, 0]);
+assert.equal(alone.handles[0].disposed, 0);
+
+const one = harness([2, 1]);
+await one.player.start(); await settle(); one.player.setLoop('tune');
+for (let i = 0; i < 4; i++) { one.handles[0].callback(); await settle(); }
+assert.deepEqual(starts(one), [0, 0, 0, 0, 0], 'one tune, more often than its times played');
+
+const jumped = harness([2, 1, 1]);
+await jumped.player.start(); await settle();
+const left = jumped.handles[0];
+await jumped.player.jump(2);
+assert.equal(left.disposed, 1); assert.equal(jumped.player.index, 2); assert.deepEqual(starts(jumped), [0, 2]);
+
+// Each handle remembers where it was started.
+function soundHarness(wait = () => null) {
+    const made = [];
+    const player = new SetMidiPlayer({ entries: [{ repetitions: 1 }, { repetitions: 1 }], prepare: async index => {
+        const nth = made.length;
+        const handle = { index, disposed: 0, startedAt: null, start(cb, place = 0) { this.cb = cb; this.startedAt = place; }, pause() {},
+            resume(cb) { this.cb = cb; this.resumed = true; }, place: () => 0.4, dispose() { this.disposed++; }, progress: () => null };
+        made.push(handle);
+        await wait(nth);
+        return handle;
+    } });
+    return { player, made };
+}
+const sound = soundHarness();
+await sound.player.start(); await settle();
+await sound.player.refresh(); await settle();
+assert.deepEqual(sound.made.map(h => [h.index, h.disposed, h.startedAt]), [[0, 1, 0], [1, 1, null], [0, 0, 0.4], [1, 0, null]],
+    'a new speed goes on from the same place, and the next tune is prepared again');
+sound.player.pause(); await sound.player.refresh();
+assert.equal(sound.made.at(-1).startedAt, null, 'silent while paused');
+sound.player.resume();
+assert.equal(sound.made.at(-1).startedAt, 0.4);
+sound.player.stop();
+assert.ok(sound.made.every(h => h.disposed === 1));
+
+// The tune ends while its new sound is being prepared.
+let ready;
+const overtaken = soundHarness(nth => (nth === 2 ? new Promise(r => { ready = r; }) : null));
+await overtaken.player.start(); await settle();
+const refreshing = overtaken.player.refresh();
+overtaken.made[0].cb(); await settle(); ready(); await refreshing; await settle();
+assert.equal(overtaken.player.index, 1);
+assert.equal(overtaken.made[2].startedAt, null); assert.equal(overtaken.made[2].disposed, 1);
+
+// A prefetch under way when the sound changes may not come back as the next tune.
+let lateNext;
+const outdated = soundHarness(nth => (nth === 1 ? new Promise(r => { lateNext = r; }) : null));
+await outdated.player.start(); await settle();
+await outdated.player.refresh(); await settle();
+lateNext(); await settle();
+assert.equal(outdated.made[1].disposed, 1);
+outdated.player.stop();
+assert.ok(outdated.made.every(h => h.disposed === 1), 'nothing is left sounding');
+console.log('Looping, jumping and changing speed keep one sound at a time.');

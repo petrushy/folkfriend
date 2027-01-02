@@ -112,6 +112,7 @@
                 :matched-tags="tags"
                 :all-tags="allTags"
                 @view="openSet(set)"
+                @play="play(set)"
                 @edit="edit(set)"
                 @duplicate="duplicate(set)"
                 @add-to-session="addToSession(set)"
@@ -189,8 +190,11 @@
                 This set has no tunes yet. Choose Edit set to add tunes.
             </p>
             <SetScoreView
+                ref="scores"
                 :set="viewedSet"
                 :instrument-shift="instrumentShift"
+                :recordings="(recordings && recordings.bySet.get(viewedSet.id)) || []"
+                :start-recording="(entry, how) => startRecording(viewedSet, entry, how)"
             />
         </template>
         <v-card
@@ -359,11 +363,52 @@
                 </v-list-item>
             </v-list>
         </v-card>
+        <!-- Only for a set that a saved session has a recording of. -->
+        <v-dialog
+            v-model="player.open"
+            max-width="400"
+        >
+            <v-card v-if="player.set">
+                <v-card-title class="text-h6">
+                    Play {{ player.set.name }}
+                </v-card-title>
+                <v-list>
+                    <v-list-item @click="playScore(player.set)">
+                        <v-list-item-content>
+                            <v-list-item-title>Score (MIDI)</v-list-item-title>
+                        </v-list-item-content>
+                    </v-list-item>
+                    <v-list-item
+                        v-for="entry in player.entries"
+                        :key="entry.sessionId"
+                        @click="playRecording(player.set, entry)"
+                    >
+                        <v-list-item-content>
+                            <v-list-item-title>{{ entry.sessionName }}</v-list-item-title>
+                            <v-list-item-subtitle>Recording · {{ formatSessionDate(entry.startedAt) }}</v-list-item-subtitle>
+                        </v-list-item-content>
+                    </v-list-item>
+                </v-list>
+                <v-card-actions>
+                    <v-spacer />
+                    <v-btn
+                        text
+                        @click="player.open = false"
+                    >
+                        Cancel
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
     </v-container>
 </template>
 <script>
 import '@/assets/sets.css';
 import { searchSetSettings } from '@/services/setSearch.mjs';
+import { loadSetRecordings, playSetRecording } from '@/services/setRecordings.js';
+import { declarePlayback } from '@/js/tuneSynth.mjs';
+import micService from '@/services/mic.js';
+import { formatSessionDate } from '@/js/tuneRecordings.mjs';
 import { matchSets, indexFavouriteTags } from '@/js/setFilter.mjs';
 import store from '@/services/store';
 import ffBackend from '@/services/backend';
@@ -394,6 +439,8 @@ export default {
     },
     data: () => ({
         viewID: null, activeTags: [],
+        recordings: null,
+        player: { open: false, set: null, entries: [] },
         sets: [], favouriteTags: null, loading: true, filter: '', draft: null, original: '', version: null,
         query: '', results: [], searching: false, searched: false, expanded: {},
         busy: false, error: '', signedIn: !!store.currentUser,
@@ -424,12 +471,15 @@ export default {
         this._favouritesChanged = () => this.refreshFavouriteTags();
         eventBus.$on('tuneSetsChanged', this._changed);
         eventBus.$on('syncComplete', this._favouritesChanged);
+        this._recordingsChanged = () => this.refreshRecordings();
+        eventBus.$on('liveSessionsChanged', this._recordingsChanged);
         eventBus.$on('authStateChanged', this._auth);
         window.addEventListener('beforeunload', this._unload);
     },
     beforeDestroy() {
         eventBus.$off('tuneSetsChanged', this._changed);
         eventBus.$off('syncComplete', this._favouritesChanged);
+        eventBus.$off('liveSessionsChanged', this._recordingsChanged);
         eventBus.$off('authStateChanged', this._auth);
         window.removeEventListener('beforeunload', this._unload);
     },
@@ -453,7 +503,50 @@ export default {
             catch (e) { this.error = 'Could not read sets from this device. ' + e.message; }
             finally { this.loading = false; }
             this._syncDraftToRoute();
+            this.refreshRecordings();
         },
+        // Read ahead: a tap on ▶ must reach the sound without waiting. Without
+        // them a set still plays from its scores.
+        async refreshRecordings() {
+            try { this.recordings = Object.freeze(await loadSetRecordings(this.sets)); }
+            catch (e) { this.recordings = null; }
+        },
+        play(set) {
+            const entries = (this.recordings && this.recordings.bySet.get(set.id)) || [];
+            if (entries.length) this.player = { open: true, set, entries };
+            else this.playScore(set);
+        },
+        // Both open the set, to show what is played. Sound starts in the tap
+        // itself, before the page changes: iOS allows it only there.
+        async playScore(set) {
+            this.player.open = false;
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            declarePlayback(micService.inUse);
+            const context = AudioContextClass ? new AudioContextClass() : null;
+            if (context) context.resume().catch(() => {});
+            await this._showScores(set);
+            if (this.$refs.scores && this.viewID === set.id) this.$refs.scores.playSet({ context });
+            else if (context) context.close().catch(() => {});
+        },
+        async playRecording(set, entry) {
+            this.player.open = false;
+            const playing = this.startRecording(set, entry);
+            this._showScores(set);
+            await playing;
+        },
+        // Resolves whether it plays.
+        async startRecording(set, entry, how = {}) {
+            this.error = '';
+            const session = this.recordings && this.recordings.sessions.get(entry.sessionId);
+            if (!session) { this.error = 'That session is no longer saved.'; return false; }
+            this.error = await playSetRecording(entry, session, { setID: set.id, ...how }, message => { this.error = message; });
+            return !this.error;
+        },
+        async _showScores(set) {
+            if (this.viewID !== set.id) await this.openSet(set);
+            await this.$nextTick();
+        },
+        formatSessionDate,
         _editsDraft(query) {
             if (!this.draft || !query.edit) return false;
             return query.edit === 'new' ? this._draftIsNew : query.setID === this.draft.id;

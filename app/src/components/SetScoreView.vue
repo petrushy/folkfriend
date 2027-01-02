@@ -1,132 +1,97 @@
 <template>
-    <div class="set-score-view">
-        <div class="set-follow-bar pa-2 mb-3">
-            <div
-                class="d-flex flex-wrap align-center"
-                style="gap:8px"
-            >
+    <div
+        class="set-score-view"
+        :class="{ 'set-score-view--full': fullscreen }"
+    >
+        <v-alert
+            v-if="shownError"
+            dense
+            type="error"
+        >
+            {{ shownError }}
+        </v-alert>
+        <SetControls
+            :recordings="recordings"
+            :recording="recording"
+            :playing="playing"
+            :preparing="midiStatus === 'preparing'"
+            :disabled="!set.entries.length || starting"
+            :can-next="performanceActive && activeIndex < set.entries.length - 1"
+            :loop="loop || ''"
+            :following="running || (markLine && (playbackActive || !!recording))"
+            :follow-starting="starting"
+            :follow-title="followTitle"
+            :speed="speed"
+            :volumes="shownVolumes"
+            :sound-adjusted="soundAdjusted"
+            :status="status"
+            :fullscreen="fullscreen"
+            @source="chooseSource"
+            @play="playButton"
+            @restart="restart"
+            @next="nextTune"
+            @loop="setLoop"
+            @follow="toggleFollow"
+            @speed="setSpeed"
+            @volume="setVolume"
+            @sound-changed="soundChanged"
+            @fullscreen="fullscreen = !fullscreen"
+        >
+            <template #status>
                 <v-btn
-                    v-if="!midiActive"
-                    color="primary"
-                    :disabled="!set.entries.length || starting"
-                    @click="playSet"
-                >
-                    Play set
-                </v-btn>
-                <template v-else>
-                    <v-btn
-                        outlined
-                        :disabled="midiStatus === 'preparing'"
-                        @click="toggleMidiPause"
-                    >
-                        {{ midiStatus === 'paused' ? 'Resume set' : 'Pause set' }}
-                    </v-btn>
-                    <v-btn
-                        text
-                        @click="stopSetPlayback"
-                    >
-                        Stop set
-                    </v-btn>
-                </template>
-                <v-text-field
-                    v-model.number="midiTempo"
-                    label="Playback speed (%)"
-                    type="number"
-                    min="25"
-                    max="200"
-                    step="5"
-                    dense
-                    hide-details
-                    :disabled="midiActive"
-                    style="max-width:145px"
-                />
-                <v-btn
-                    outlined
-                    :color="running ? 'primary' : ''"
-                    :loading="starting"
-                    :aria-pressed="String(running)"
-                    :disabled="!set.entries.length"
-                    @click="running ? stopFollow() : startFollow(0)"
-                >
-                    <v-icon
-                        small
-                        left
-                    >
-                        {{ icon }}
-                    </v-icon>{{ running ? 'Stop following' : 'Follow my playing' }}
-                </v-btn>
-                <v-checkbox
-                    v-if="!running && !midiActive"
-                    v-model="captureEnabled"
-                    label="Save the run for diagnosis"
-                    dense
-                    hide-details
-                    class="mt-0 pt-0"
-                />
-                <v-btn
-                    v-if="!running && captureSummary"
+                    v-if="held && performanceActive"
                     small
-                    outlined
-                    :loading="sharingCapture"
-                    @click="shareCapture"
+                    text
+                    @click="resumeScroll"
                 >
-                    Share diagnosis ({{ captureSummary }})
+                    Resume scrolling
                 </v-btn>
-                <template v-if="performanceActive">
+            </template>
+            <template #sound>
+                <v-switch
+                    v-if="recording"
+                    :input-value="recordingSound.normalize"
+                    dense
+                    hide-details
+                    class="mt-1 mb-2"
+                    label="Even out the loudness"
+                    @change="setNormalize"
+                />
+                <router-link
+                    v-if="recording"
+                    :to="{ name: 'session-analysis', query: { session: recording.sessionId } }"
+                >
+                    Open the whole session
+                </router-link>
+                <template v-if="!recording">
                     <v-switch
                         v-model="autoScroll"
-                        label="Auto-scroll"
                         dense
                         hide-details
-                        class="mt-0 pt-0"
+                        class="mt-1"
+                        label="Scroll to what is played"
                     />
-                    <v-btn
-                        small
-                        text
-                        :disabled="midiActive || activeIndex >= set.entries.length - 1"
-                        @click="selectEntry(activeIndex + 1)"
-                    >
-                        Next tune
-                    </v-btn>
-                    <v-btn
-                        v-if="held"
-                        small
-                        text
-                        @click="resumeScroll"
-                    >
-                        Resume scrolling
-                    </v-btn>
+                    <v-checkbox
+                        v-model="captureEnabled"
+                        :disabled="running"
+                        label="Save my own playing for diagnosis when following"
+                        dense
+                        hide-details
+                        class="mt-2 mb-2"
+                    />
                 </template>
-            </div>
-            <p
-                v-if="midiActive"
-                class="score-meta mb-0 mt-2"
-                aria-live="polite"
-            >
-                {{ midiStatus === 'preparing' ? 'Preparing audio…' : midiStatus === 'paused' ? 'Paused' : 'Playing' }} · Tune {{ midiIndex + 1 }}/{{ set.entries.length }} · {{ title(set.entries[midiIndex].result.displayName) }} · {{ midiRepetition }}/{{ repetitions(set.entries[midiIndex]) }}
-            </p>
-            <p
-                v-else-if="running"
-                class="score-meta mb-0 mt-2"
-                aria-live="polite"
-            >
-                Tune {{ activeIndex + 1 }}/{{ set.entries.length }} · {{ title(set.entries[activeIndex].result.displayName) }} · {{ held ? 'Scrolling paused while you browse' : readout || 'Listening…' }}
-            </p>
-            <p
-                v-else
-                class="score-meta mb-0 mt-2"
-            >
-                Follow listens across all tunes in this set and keeps the matching score row in view.
-            </p>
-            <v-alert
-                v-if="error"
-                dense
-                type="error"
-                class="mt-2 mb-0"
-            >
-                {{ error }}
-            </v-alert>
-        </div>
+            </template>
+        </SetControls>
+        <v-btn
+            v-if="!running && captureSummary"
+            small
+            outlined
+            class="mb-3"
+            :loading="sharingCapture"
+            @click="shareCapture"
+        >
+            Share diagnosis ({{ captureSummary }})
+        </v-btn>
         <div
             v-for="(entry, i) in set.entries"
             :key="entry.id"
@@ -141,6 +106,15 @@
                 >
                     {{ i + 1 }}. {{ title(entry.result.displayName) }}
                 </router-link>
+                <v-btn
+                    icon
+                    :aria-label="'Play from tune ' + (i + 1)"
+                    title="Play from here"
+                    :disabled="starting"
+                    @click="playFromEntry(i)"
+                >
+                    <v-icon>{{ playIcon }}</v-icon>
+                </v-btn>
             </div>
             <p class="score-meta mb-2">
                 {{ key(entry.result.setting.mode) }} · {{ type(entry.result.setting.dance) }} · {{ repetitions(entry) }}×
@@ -153,20 +127,28 @@
                 :meter="entry.result.setting.meter"
                 :instrument-shift="instrumentShift"
                 hide-score-title
-                :hide-controls="performanceActive"
+                hide-controls
                 :follow-line="performanceActive && activeIndex === i ? line : null"
-                :follow-auto-scroll="performanceActive && autoScroll && !held"
-                @abcRendered="updateFollow()"
+                :follow-auto-scroll="scrolls && !held"
+                @abcRendered="scoreDrawn"
             />
         </div>
     </div>
 </template>
 <script>
-import { mdiCrosshairsGps } from '@mdi/js';
+import { mdiPlay } from '@mdi/js';
 import AbcDisplay from '@/components/AbcDisplay';
+import SetControls from '@/components/SetControls.vue';
+import store from '@/services/store.js';
+import recordingPosition from '@/services/recordingPosition.js';
+import { liveView } from '@/services/liveView.js';
+import { ScoreFollower } from '@/js/scoreFollower.mjs';
+import { declarePlayback } from '@/js/tuneSynth.mjs';
 import practiceFollow from '@/services/practiceFollow.js';
+import { playerHost, sessionPlayer } from '@/services/sessionPlayerHost.js';
 import eventBus from '@/eventBus';
 import { SetMidiPlayer, repetitionsFor } from '@/js/setMidiPlayer.mjs';
+import { setPulse } from '@/js/setTempo.mjs';
 import { SetScoreFollower, SET_SWITCH_SCORE, SET_SWITCH_MARGIN, SET_SWITCH_WINDOWS } from '@/js/setScoreFollower.mjs';
 import { MIN_QUERY_LENGTH, RELOCK_MIN_SCORE, TRACK_MIN_SCORE } from '@/js/scorePosition.mjs';
 import { keyLabel, typeLabel } from '@/js/favouriteFacets.mjs';
@@ -180,18 +162,111 @@ const CAPTURE_SETTING_KEY = 'setFollowCapture';
 function readCaptureSetting() { try { return localStorage.getItem(CAPTURE_SETTING_KEY) === '1'; } catch (_) { return false; } }
 
 const MANUAL_HOLD_MS = 8000;
+const RECORDING_TICK_MS = 500;
+const FULL_VOLUMES = Object.freeze({ melody: 100, chords: 100, metronome: 0 });
+const PART_NAMES = Object.freeze({ melody: 'Melody', chords: 'Chords', metronome: 'Metronome' });
+function readMarkLine() { return !!(store.userSettings && store.userSettings.liveAutoCenter); }
 export default {
     name: 'SetScoreView',
-    components: { AbcDisplay },
-    props: { set: { type: Object, required: true }, instrumentShift: { type: Number, default: 0 } },
-    data: () => ({ captureEnabled: readCaptureSetting(), captureSummary: '', sharingCapture: false, midiStatus: 'idle', midiIndex: 0, midiRepetition: 1, midiTempo: 100, running: false, starting: false, activeIndex: 0, line: null, readout: '', autoScroll: true, held: false, error: '', icon: mdiCrosshairsGps }),
+    components: { AbcDisplay, SetControls },
+    props: {
+        set: { type: Object, required: true },
+        instrumentShift: { type: Number, default: 0 },
+        // Saved sessions with a recording of the set: js/setRecordings.mjs.
+        recordings: { type: Array, default: () => [] },
+        // Loads and plays one of them; resolves whether it plays.
+        startRecording: { type: Function, required: true },
+    },
+    data: () => ({ host: playerHost, liveView, chosen: null, loopWanted: null, volumes: { ...FULL_VOLUMES }, parts: ['melody'], markLine: readMarkLine(), recordingNote: '', fullscreen: false, playIcon: mdiPlay, captureEnabled: readCaptureSetting(), captureSummary: '', sharingCapture: false, midiStatus: 'idle', midiIndex: 0, midiRepetition: 1, midiTempo: 100, running: false, starting: false, activeIndex: 0, line: null, readout: '', autoScroll: true, held: false, error: '' }),
     computed: {
         midiActive() { return ['preparing', 'playing', 'paused'].includes(this.midiStatus); },
-        performanceActive() { return this.running || this.midiActive; },
+        // A recording of this set, started here or on its session's page. The
+        // app's one session player plays it, also after this page is left.
+        recordingActive() { return !!this.host.playback.set && this.host.playback.set.id === this.set.id; },
+        recordingPlaying() { return this.recordingActive && this.host.playback.playing; },
+        recordedTuneID() {
+            const row = this.recordingActive && (this.host.detections || []).find(d => d.id === this.host.playback.detectionId);
+            return row ? String(row.selectedTuneId || row.tuneId) : '';
+        },
+        // What Play plays: a recording, or null for the score. One that is
+        // playing already, started on its session's page, comes first.
+        recording() {
+            const { sessionId, sessionName, playback } = this.host;
+            const entry = this.recordingActive ? { sessionId, sessionName, detectionIds: playback.set.detectionIds } : this.chosen;
+            // The list may have been read after it was chosen.
+            return entry && (this.recordings.find(r => r.sessionId === entry.sessionId) || entry);
+        },
+        // The app's session player. Looked up again whenever it reports
+        // something: on the first page opened it is not there yet.
+        player() { return this.host.playback && this.recording ? sessionPlayer() : null; },
+        ownsPlayer() { return !!this.recording && this.recording.sessionId === this.host.sessionId; },
+        playbackActive() { return this.midiActive || this.recordingActive; },
+        playing() { return this.recordingPlaying || ['preparing', 'playing'].includes(this.midiStatus); },
+        loop() {
+            if (!this.recordingActive || !this.player) return this.loopWanted;
+            return this.player.loop ? 'tune' : this.host.playback.set.loop ? 'set' : null;
+        },
+        speed() {
+            const player = this.player;
+            if (!player) return { percent: this.midiTempo, min: 25, max: 200, key: 'score' };
+            return { percent: player.speedPercent, min: player.PLAYBACK_RATE_MIN * 100, max: player.PLAYBACK_RATE_MAX * 100, key: 'recording-' + player.speedSliderKey };
+        },
+        recordingSound() { return { normalize: !!this.player && this.player.normalize }; },
+        shownVolumes() {
+            const player = this.player;
+            if (!this.recording) return this.parts.map(id => ({ id, name: PART_NAMES[id], percent: this.volumes[id] }));
+            return player ? [{ id: 'recording', name: 'Volume', percent: player.volumePercent, min: player.VOLUME_MIN * 100, max: player.VOLUME_MAX * 100 }] : [];
+        },
+        soundAdjusted() {
+            if (this.recording) return !!this.player && (this.player.volume !== 1 || this.player.normalize);
+            return this.parts.some(part => this.volumes[part] !== FULL_VOLUMES[part]);
+        },
+        shownError() { return this.error || (this.recordingActive && this.player && this.player.error) || ''; },
+        followTitle() {
+            if (this.running) return 'Stop following';
+            return this.playbackActive || this.recording ? 'Mark the line being played and keep it in view'
+                : 'Follow me: listen while you play and keep the line you are on in view';
+        },
+        status() {
+            const entry = this.set.entries[this.activeIndex];
+            if (!entry || !this.performanceActive) return '';
+            const where = `${this.activeIndex + 1}/${this.set.entries.length} · ${this.title(entry.result.displayName)}`;
+            if (this.recordingActive) {
+                const note = this.host.playback.loading ? 'Loading…' : this.markLine && this.recordingPlaying ? this.recordingNote : '';
+                return where + (note ? ` · ${note}` : '');
+            }
+            if (this.midiStatus === 'preparing') return `${where} · Preparing…`;
+            if (this.midiActive) return `${where} · ${this.loop === 'tune' ? 'looped' : `${this.midiRepetition}/${repetitionsFor(entry)}`}`;
+            return `${where} · ${this.held ? 'Scrolling paused' : this.readout || 'Listening…'}`;
+        },
+        // Playing in a recording: where, is read from its sound.
+        readsPosition() {
+            return this.recordingPlaying && this.markLine && !this.liveView.open && this.followable(this.set.entries[this.activeIndex]);
+        },
+        // Paused, the page is the user's.
+        scrolls() { return this.autoScroll && (this.running || this.playing); },
+        performanceActive() { return this.running || this.playbackActive; },
         scoreSignature() { return JSON.stringify([this.set.id, this.set.entries]); },
     },
     watch: {
-        scoreSignature() { this.stopSetPlayback(); this.stopFollow(); this.activeIndex = 0; },
+        scoreSignature() { this.chosen = null; this.stopSetPlayback(); this.stopFollow(); this.activeIndex = 0; },
+        recordingActive: { immediate: true, handler(on) {
+            // Kept as the source once it has played to its end.
+            if (on) this.chosen = this.recording;
+            else if (!this.midiActive && !this.running) this.releaseManualScroll();
+        } },
+        ownsPlayer: { immediate: true, handler(on) { this._showRecording(on); } },
+        // Two things sounding at once, or the microphone hearing the speaker.
+        recordingPlaying: { immediate: true, handler(on) {
+            if (!on) return;
+            eventBus.$emit('stopSynthPlayback');
+            this.stopSetPlayback();
+            this.stopFollow();
+            this._listenForScroll();
+        } },
+        readsPosition: { immediate: true, handler(on) { this._readPosition(on); } },
+        activeIndex() { if (this._follower) { this._follower.reset(); this.line = null; } },
+        recordedTuneID: { immediate: true, handler() { this._showRecordedTune(); } },
         autoScroll(on) { if (on) this.resumeScroll(); },
         captureEnabled(on) { try { localStorage.setItem(CAPTURE_SETTING_KEY, on ? '1' : '0'); } catch (_) { /* per-device convenience only */ } },
     },
@@ -204,9 +279,17 @@ export default {
         eventBus.$on('stopSynthPlayback', this._stopSynth);
         eventBus.$on('practiceFollowPosition', this._position);
         eventBus.$on('practiceFollowState', this._state);
+        this._markLine = () => { this.markLine = readMarkLine(); if (!this.markLine && !this.running) this.line = null; };
+        eventBus.$on('markLineChanged', this._markLine);
+        this._key = e => { if (e.key === 'Escape') this.fullscreen = false; };
+        document.addEventListener('keydown', this._key);
     },
     beforeDestroy() {
         this._destroyed = true;
+        this._showRecording(false);
+        this._readPosition(false);
+        eventBus.$off('markLineChanged', this._markLine);
+        document.removeEventListener('keydown', this._key);
         this.stopSetPlayback();
         eventBus.$off('stopSynthPlayback', this._stopSynth);
         if (this._midiContext) this._midiContext.close().catch(() => {});
@@ -216,8 +299,19 @@ export default {
     },
     methods: {
         repetitions: repetitionsFor,
-        async playSet() {
+        _score(index) {
+            const ref = this.$refs['score-' + this.set.entries[index].id];
+            return Array.isArray(ref) ? ref[0] : ref;
+        },
+        _pulse(index) {
+            return setPulse(this.set.entries.map((entry, i) => ({ dance: entry.result.setting.dance, ...this._score(i).ownPulse() })), index);
+        },
+        // `context` is one the tap has already started, from the list of sets.
+        async playSet({ context = null, index = 0 } = {}) {
+            if (context && !this._midiContext) this._midiContext = context;
+            this.chosen = null;
             if (this.midiActive) return;
+            this._leaveRecording();
             this.error = '';
             if (!Number.isFinite(this.midiTempo) || this.midiTempo < 25 || this.midiTempo > 200) { this.error = 'Playback speed must be between 25% and 200%.'; return; }
             try { this.set.entries.forEach(repetitionsFor); }
@@ -229,21 +323,21 @@ export default {
             eventBus.$emit('stopSynthPlayback');
             const request = (this._midiRequest || 0) + 1;
             this._midiRequest = request; this._midiStarting = true;
-            this.midiStatus = 'preparing'; this.midiIndex = 0; this.midiRepetition = 1;
+            this.midiStatus = 'preparing'; this.midiIndex = this.activeIndex = index; this.midiRepetition = 1;
             try {
+                // BEFORE the context exists, so it is created in the right session.
+                declarePlayback(micService.inUse);
                 if (!this._midiContext || this._midiContext.state === 'closed') this._midiContext = new AudioContextClass();
                 const resumed = this._midiContext.resume();
                 await this.stopFollow();
                 await resumed;
                 if (this._destroyed || request !== this._midiRequest) return;
                 const context = this._midiContext;
-                const tempo = this.midiTempo;
                 this._midiPlayer = new SetMidiPlayer({ entries: this.set.entries,
                                                        prepare: async index => {
-                                                           const ref = this.$refs['score-' + this.set.entries[index].id];
-                                                           const display = Array.isArray(ref) ? ref[0] : ref;
+                                                           const display = this._score(index);
                                                            if (!display) throw new Error('The score is not ready to play.');
-                                                           return display.prepareSetPlayback(context, tempo);
+                                                           return display.prepareSetPlayback(context, { pulse: this._pulse(index), tempoPercent: this.midiTempo }, this.volumes);
                                                        },
                                                        onState: state => {
                                                            this.midiStatus = state.status; this.midiIndex = state.index; this.midiRepetition = state.repetition;
@@ -262,11 +356,10 @@ export default {
                                                            }
                                                        },
                 });
-                await this._midiPlayer.start();
+                this._midiPlayer.setLoop(this.loopWanted);
+                await this._midiPlayer.start(index);
                 if (request !== this._midiRequest || this._destroyed || !this.midiActive) return;
-                this._manual = () => this.onManualScroll();
-                window.addEventListener('wheel', this._manual, { passive: true });
-                window.addEventListener('touchstart', this._manual, { passive: true });
+                this._listenForScroll();
             } catch (e) { if (request === this._midiRequest) { this.stopSetPlayback(); if (!this._destroyed) this.error = `Could not play the set: ${e.message || 'audio playback failed'}`; } }
             finally { if (request === this._midiRequest) this._midiStarting = false; }
         },
@@ -274,12 +367,165 @@ export default {
             this._midiFrame = null;
             if (this.midiStatus !== 'playing') return;
             const progress = this._midiPlayer?.progress();
-            if (progress) this.line = progress.line;
+            if (progress) this.line = this.markLine ? progress.line : null;
             this._midiFrame = requestAnimationFrame(() => this.midiTick());
         },
         clearMidiFrame() {
             if (this._midiFrame) cancelAnimationFrame(this._midiFrame);
             this._midiFrame = null;
+        },
+        _listenForScroll() {
+            if (this._manual) return;
+            this._manual = () => this.onManualScroll();
+            window.addEventListener('wheel', this._manual, { passive: true });
+            window.addEventListener('touchstart', this._manual, { passive: true });
+        },
+        // ---- a recording of the set ----
+        // While it is this set's, the row of controls is its, so the small
+        // player at the bottom stays away.
+        _showRecording(on) {
+            if (on) this.host.onTune = this._uid;
+            else if (this.host.onTune === this._uid) this.host.onTune = false;
+        },
+        _showRecordedTune() {
+            if (!this.recordedTuneID) return;
+            const holds = entry => String(entry.result.setting.tune_id) === this.recordedTuneID;
+            // A tune that is in the set twice: the next one on, then any.
+            const ahead = this.set.entries.findIndex((entry, i) => i >= this.activeIndex && holds(entry));
+            const index = ahead >= 0 ? ahead : this.set.entries.findIndex(holds);
+            if (index < 0) return;
+            this.activeIndex = index; this.line = null;
+            this.revealEntry();
+        },
+        // Something else is to be heard, or listened for.
+        _leaveRecording() {
+            const player = sessionPlayer();
+            if (!player) return;
+            if (player.playing) player.pause();
+            if (this.recordingActive) player.leaveSet();
+        },
+        // Called straight from the tap. `index` is the tune to begin with.
+        async playRecording(entry, index = null) {
+            this.error = '';
+            this.chosen = entry;
+            const tuneID = index === null ? '' : String(this.set.entries[index].result.setting.tune_id);
+            await this.startRecording(entry, { loop: this.loopWanted, first: (entry.firstOf || {})[tuneID] || null });
+        },
+        _playRecorded(index) {
+            const tuneID = String(this.set.entries[index].result.setting.tune_id);
+            const ids = this.host.playback.set.detectionIds;
+            const row = (this.host.detections || []).find(d => ids.includes(d.id) && String(d.selectedTuneId || d.tuneId) === tuneID);
+            // A loop of one tune moves with it.
+            if (row) sessionPlayer().playTune(row);
+        },
+        _loopRecording(loop) {
+            const player = sessionPlayer();
+            player.loopSet(loop === 'set');
+            if (loop !== 'tune') player.stopLooping();
+            else if (!player.loop) player.toggleLoop();
+        },
+        // ---- the controls ----
+        chooseSource(entry) {
+            if (!entry) { this._leaveRecording(); this.chosen = null; return; }
+            this.stopSetPlayback();
+            this.stopFollow();
+            if (this.recordingActive) this._leaveRecording();
+            this.chosen = entry;
+        },
+        playButton() {
+            if (this.recordingActive) sessionPlayer().togglePlay();
+            else if (this.recording) this.playRecording(this.recording);
+            else if (this.midiStatus === 'preparing') this.stopSetPlayback();
+            else if (this.midiActive) this.toggleMidiPause();
+            else this.playSet();
+        },
+        playFromEntry(index) {
+            if (this.recordingActive) this._playRecorded(index);
+            else if (this.recording) this.playRecording(this.recording, index);
+            else if (this.midiActive && this._midiPlayer) this._jump(index);
+            else this.playSet({ index });
+        },
+        _jump(index) {
+            this.line = null;
+            this._midiPlayer.jump(index);
+        },
+        nextTune() {
+            if (this.running) this.selectEntry(this.activeIndex + 1);
+            else this.playFromEntry(this.activeIndex + 1);
+        },
+        // Back to what is played: the set, or the one tune when it is looped.
+        restart() {
+            const index = this.loop === 'tune' ? this.activeIndex : 0;
+            if (this.recordingActive) {
+                const player = sessionPlayer();
+                player.playFrom(player.loop ? player.loop.from : this.host.playback.set.from, { autoplay: player.playing });
+            } else if (this.midiStatus === 'playing') this._jump(index);
+            else {
+                this.stopSetPlayback();
+                if (this.running) this.selectEntry(index);
+                else this.activeIndex = index;
+            }
+        },
+        setLoop(loop) {
+            this.loopWanted = loop || null;
+            if (this._midiPlayer) this._midiPlayer.setLoop(this.loopWanted);
+            if (this.recordingActive) this._loopRecording(this.loopWanted);
+        },
+        // One Follow, whoever plays, as for a tune: the line the app is on, or
+        // the user through the microphone.
+        toggleFollow() {
+            if (this.running) this.stopFollow();
+            else if (this.playbackActive || this.recording) {
+                store.userSettings.liveAutoCenter = !this.markLine;
+                store.updateUserSettings(store.userSettings);
+                eventBus.$emit('markLineChanged');
+                this.resumeScroll();
+            } else this.startFollow(this.activeIndex);
+        },
+        setSpeed(percent) {
+            if (this.recording) { if (this.player) this.player.setPlaybackRate(percent / 100); } else this.midiTempo = percent;
+        },
+        setVolume(part, percent) {
+            if (this.recording) { if (this.player) this.player.setVolume(percent / 100); } else this.volumes[part] = percent;
+        },
+        setNormalize(on) { if (this.player) this.player.setNormalize(!!on); },
+        // The slider was let go: what is prepared is out of date.
+        soundChanged() { if (!this.recording && this._midiPlayer) this._midiPlayer.refresh(); },
+        scoreDrawn() {
+            const displays = this.set.entries.map(entry => this.$refs['score-' + entry.id]).flat().filter(Boolean);
+            this.parts = ['melody', ...(displays.some(d => d.hasChords) ? ['chords'] : []), ...(displays.some(d => d.canClick) ? ['metronome'] : [])];
+            this.updateFollow();
+        },
+        // ---- the line a recording is on, as on a tune's page ----
+        _readPosition(on) {
+            clearInterval(this._positionTimer);
+            if (on) {
+                this._follower = new ScoreFollower();
+                this._epoch = null;
+                this._positionTimer = setInterval(() => this._updateRecordedLine(), RECORDING_TICK_MS);
+                recordingPosition.start();
+            } else if (this._follower) {
+                this._follower = null;
+                // The live view reads the same recording, with the same reader.
+                if (!this.liveView.open) recordingPosition.stop();
+            }
+        },
+        _updateRecordedLine() {
+            if (recordingPosition.epoch !== this._epoch) {
+                this._epoch = recordingPosition.epoch;
+                this._follower.reset();
+            }
+            const entry = this.set.entries[this.activeIndex];
+            const ref = this.$refs['score-' + entry.id];
+            const display = Array.isArray(ref) ? ref[0] : ref;
+            this.line = this._follower.update({
+                position: recordingPosition.position,
+                storedContour: entry.result.setting.contour,
+                timeline: display ? display.followTimeline() : null,
+                nowMs: recordingPosition.nowMs(),
+                readAhead: true,
+            }).line;
+            this.recordingNote = recordingPosition.note;
         },
         toggleMidiPause() {
             if (!this._midiPlayer) return;
@@ -304,6 +550,7 @@ export default {
             if (!this.followable(this.set.entries[index])) index = this.set.entries.findIndex(entry => this.followable(entry));
             if (index < 0) { this.error = 'No listening contours are saved in this set. Add the tune settings again to enable Follow.'; return; }
             this.stopSetPlayback();
+            this._leaveRecording();
             await this.stopFollow();
             if (this._destroyed) return;
             eventBus.$emit('stopSynthPlayback');
@@ -439,9 +686,9 @@ export default {
             this.$nextTick(() => { if (this.line === null) this.revealEntry(); });
         },
         revealEntry() {
-            if (!this.performanceActive || !this.autoScroll || this.held) return;
+            if (!this.scrolls || this.held) return;
             this.$nextTick(() => {
-                if (!this.performanceActive || !this.autoScroll || this.held) return;
+                if (!this.scrolls || this.held) return;
                 const ref = this.$refs['entry-' + this.set.entries[this.activeIndex].id];
                 const element = Array.isArray(ref) ? ref[0] : ref;
                 element?.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -451,12 +698,13 @@ export default {
 };
 </script>
 <style scoped>
-.set-follow-bar { position: sticky; top: 64px; z-index: 4; background: var(--ff-surface2, #f8fafb); border: 1px solid var(--ff-border, #dce3e7); border-radius: 6px; }
-.set-score { scroll-margin-top: 210px; padding-top: 16px; border-top: 1px solid var(--ff-border, #eceff1); }
+/* Room for the controls at the bottom of the screen. */
+.set-score-view { padding-bottom: calc(240px + var(--ff-mini-player, 0px)); }
+.set-score-view--full { position: fixed; inset: 0; z-index: 10; overflow-y: auto; padding: max(16px, env(safe-area-inset-top, 16px)) 16px 240px; background: var(--ff-bg, white); }
+.set-score { scroll-margin-top: 80px; padding-top: 16px; border-top: 1px solid var(--ff-border, #eceff1); }
 .score-meta { font-size: .875rem; line-height: 1.5; color: #616161; }
 .set-tune-title { font-size: 1.125rem; font-weight: 600; line-height: 1.4; color: inherit; text-decoration: none; }
 .set-tune-title:hover { color: #055581; text-decoration: underline; }
 .set-score-view ::v-deep .abcSheetMusic svg text { font-family: Roboto, Arial, sans-serif; }
 .set-score-active .set-tune-title { color: #055581; }
-@media (max-width: 600px) { .set-follow-bar { top: 56px; } }
 </style>

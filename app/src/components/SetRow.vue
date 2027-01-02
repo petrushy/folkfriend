@@ -48,6 +48,15 @@
             :width="previewWidth"
             @click.native="$emit('view')"
         />
+        <v-btn
+            v-if="set.entries.length"
+            icon
+            title="Play set"
+            :aria-label="'Play ' + set.name"
+            @click="$emit('play')"
+        >
+            <v-icon>{{ icons.play }}</v-icon>
+        </v-btn>
         <v-menu
             v-model="tagMenu"
             :close-on-content-click="false"
@@ -119,7 +128,7 @@
     </v-card>
 </template>
 <script>
-import { mdiTagPlusOutline, mdiDotsVertical } from '@mdi/js';
+import { mdiTagPlusOutline, mdiDotsVertical, mdiPlay } from '@mdi/js';
 import SetScorePreview from './SetScorePreview.vue';
 import { keyLabel, typeLabel } from '@/js/favouriteFacets.mjs';
 import utils from '@/js/utils.js';
@@ -133,7 +142,7 @@ export default {
         matchedTunes: { type: Array, default: () => [] },
         matchedTags: { type: Array, default: () => [] },
     },
-    data: () => ({ tagMenu: false, tagInput: null, rowWidth: 0, icons: { tag: mdiTagPlusOutline, more: mdiDotsVertical } }),
+    data: () => ({ tagMenu: false, tagInput: null, rowWidth: 0, icons: { tag: mdiTagPlusOutline, more: mdiDotsVertical, play: mdiPlay } }),
     computed: {
         sequence() { return this.set.entries.map(e => `${utils.parseDisplayableName(e.result.displayName)} (${keyLabel(e.result.setting.mode || '')}, ${typeLabel(e.result.setting.dance || '')})`).join(' → '); },
         // Set tags already show as chips below, so only name the tags that
