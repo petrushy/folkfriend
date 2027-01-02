@@ -1,6 +1,6 @@
 {
     "appId": "io.github.petrushy.folkfriend",
-    "appName": "FolkFriend Forked",
+    "appName": "FolkFriend Fork",
     "webDir": "dist-ios",
     "ios": {
         "contentInset": "always"
