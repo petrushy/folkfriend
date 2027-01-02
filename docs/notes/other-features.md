@@ -463,7 +463,10 @@ a change of speed does, and goes on from the same note when it is inside.
 - Docked, the element is **moved to the top of the app** (`_placeControls`). Petrus
   saw no bar on a tune with many settings until a second was opened, while Chromium
   and WebKitGTK showed it: fixed inside the expansion panels is not to be relied on.
-  Only the one open setting docks; a closed one keeps its (hidden) row.
+  A closed setting keeps its (hidden) row.
+- **One setting is open at a time**, or nothing says which one the row plays (Petrus
+  asked for it). Opening another closes the first and stops its sound and its
+  Follow; a recording is the tune's and plays on.
 - They keep clear of the mini player through `--ff-mini-player` (App.vue).
 - Restart took over from Stop; while paused it does what Stop did.
 - With Speed or Sound open over a loop, Loop goes back to the loop's settings; the next

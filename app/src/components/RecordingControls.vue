@@ -278,7 +278,7 @@ export default {
         'player.currentSeconds'(at, before) {
             if (this.here && this.player.playing && !this.player.loop && reachedEnd(before, at, this.stretch.to)) this.player.pause();
         },
-        here: { immediate: true, handler(here) { this.playerHost.onTune = here; } },
+        here: { immediate: true, handler(here) { this._claimPlayer(here); } },
         // One from another page has no stretch to seek in yet.
         loop: { immediate: true, handler(loop) { if (loop && !loop.within) this.player.loopTune(this.entry.detectionId); } },
         entry() { this.panel = null; },
@@ -286,10 +286,15 @@ export default {
         following(on) { if (!on) this._showLine(null); },
     },
     beforeDestroy() {
-        this.playerHost.onTune = false;
+        this._claimPlayer(false);
         this._readPosition(false);
     },
     methods: {
+        // By id: opening another setting makes its row before this one is gone.
+        _claimPlayer(on) {
+            if (on) this.playerHost.onTune = this._uid;
+            else if (this.playerHost.onTune === this._uid) this.playerHost.onTune = false;
+        },
         clock(seconds) { return formatSecondsAsDuration(seconds); },
         togglePanel(name) { if (this.player) this.panel = this.panel === name ? null : name; },
         // Everything up to the player's own call is synchronous: iOS starts
@@ -350,6 +355,7 @@ export default {
             }
         },
         _updateLine() {
+            recordingPosition.start(); // another setting's row may have stopped it
             if (recordingPosition.epoch !== this._epoch) {
                 this._epoch = recordingPosition.epoch;
                 this._follower.reset();

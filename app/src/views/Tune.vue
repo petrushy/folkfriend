@@ -279,7 +279,7 @@
                                 :followReadout="followReadout"
                                 :soundAdjusted="scoreAdjusted(settingData)"
                                 :otherSource="!!recordingEntry"
-                                :docked="expandedIndex.length === 1 && expandedIndex[0] === i"
+                                :docked="expandedIndex[0] === i"
                                 @listen="toggleFollow(settingData)"
                                 :ref="`abcDisplay-${settingData.setting_id}`"
                                 @abcGoFullScreen="abcGoFullScreen" @abcExitFullScreen="abcExitFullScreen"
@@ -297,7 +297,7 @@
                             </div>
                         </template>
                         <template #recording="controls">
-                            <RecordingControls :entry="recordingEntry" :start="playRecordingEntry"
+                            <RecordingControls v-if="recordingEntry && expandedIndex[0] === i" :entry="recordingEntry" :start="playRecordingEntry"
                                                :contour="settingData.contour || ''" v-bind="controls"
                                                @line="recordingLine = $event" />
                         </template>
@@ -594,6 +594,25 @@ export default {
             return this.settings[0];
         },
     },
+    watch: {
+        // One setting open at a time: the row of controls at the bottom of the
+        // screen belongs to it. What closes falls silent, as nothing would
+        // show which setting is heard. A recording is the tune's, and goes on.
+        expandedIndex(open) {
+            if (open.length > 1) { this.expandedIndex = [open[open.length - 1]]; return; }
+            (this.settings || []).forEach((setting, i) => {
+                if (i === open[0]) return;
+                const [display] = [].concat(this.$refs[`abcDisplay-${setting.setting_id}`] || []);
+                if (display) display.stopPlaying();
+                if (this.followSettingId === setting.setting_id) {
+                    this._clearFollow();
+                    practiceFollow.stop();
+                }
+            });
+            clearTimeout(this._openedTimer);
+            if (open.length) this._openedTimer = setTimeout(() => this._showOpened(open[0]), 350);
+        },
+    },
     created: async function () {
         eventBus.$emit('childViewActivated');
         this.loadTuneSets();
@@ -711,6 +730,7 @@ export default {
         eventBus.$on('practiceFollowState', this._onPracticeState);
     },
     beforeDestroy: function () {
+        clearTimeout(this._openedTimer);
         // Practising this tune ends with the page.
         if (this.followSettingId !== null) {
             this._clearFollow();
@@ -1147,6 +1167,11 @@ export default {
         },
         abcExitFullScreen: function () {
             this.abcFullScreen = false;
+        },
+        // A taller one closing above moves the one just opened off the top.
+        _showOpened(index) {
+            const panel = this.$refs.expansionPanels && this.$refs.expansionPanels.$children[index];
+            if (panel && panel.$el.getBoundingClientRect().top < 60) panel.$el.scrollIntoView();
         },
         scrollIntoView: function () {
             // If it's a couple of tunes down then help the user by scrolling

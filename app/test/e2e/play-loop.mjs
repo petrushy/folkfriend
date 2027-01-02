@@ -258,14 +258,23 @@ try {
     const head = n => evaluate(`document.querySelectorAll('.expansionPanel .v-expansion-panel-header')[${n}].click()`);
     await sleep(500);
     assert.deepEqual(await rows(), [{ inList: false, atBottom: true }]);
-    await head(7); await sleep(800);
-    assert.deepEqual((await rows()).map(r => r.inList), [true, true], 'two open: each its own, in place');
-    await head(7); await sleep(800);
+    // Opening another closes the first, and what it played.
+    const open = () => evaluate(`[...document.querySelectorAll('.expansionPanel')].map((e, i) => e.classList.contains('v-expansion-panel--active') ? i : -1).filter(i => i >= 0)`);
+    const first = await open();
+    await findScore(); await press('Play');
+    await until(() => evaluate(`!window.score.paused && !window.score.preparing`), 'the first setting to play');
+    await head(7); await sleep(1000);
+    assert.equal(first.length, 1);
+    assert.deepEqual(await open(), [7]);
     assert.deepEqual(await rows(), [{ inList: false, atBottom: true }]);
+    assert.equal(await evaluate(`window.score.paused`), true, 'a closed setting is silent');
+    assert.ok(await evaluate(`document.querySelectorAll('.expansionPanel')[7].getBoundingClientRect().top >= 0`));
+    await head(7); await sleep(800);
+    assert.deepEqual(await rows(), [], 'none open, nothing to control');
     await evaluate(`document.querySelector('#app').__vue__.$router.push('/settings').then(() => true)`);
     await sleep(500);
     assert.deepEqual(await rows(), [], 'it goes with the page');
-    console.log('✓ One of several settings: the row stays at the bottom, and leaves with the page');
+    console.log('✓ One setting is open at a time, and the row at the bottom is its own');
     assert.deepEqual(errors, []);
 } finally {
     if (ws) ws.close();
