@@ -38,7 +38,8 @@ const LEAD_SECONDS = 0.05;
 
 // The meters of the tune databases, leaving out the handful of one-off ones.
 // A tune in another meter still works: the panel adds it to the list.
-export const METERS = ['4/4', '2/2', '3/4', '2/4', '6/8', '9/8', '12/8', '3/2', '3/8',
+// 1/4 is the plain tick: every click the same.
+export const METERS = ['1/4', '4/4', '2/2', '3/4', '2/4', '6/8', '9/8', '12/8', '3/2', '3/8',
     '5/4', '6/4', '5/8', '7/8', '2+2+3/16', '2+2+2+3/16', '2+2+3+2+2/16'];
 
 const UNIT_NAMES = { 1: 'whole note', 2: 'half note', 4: 'quarter note', 8: 'eighth note', 16: 'sixteenth note' };
@@ -126,7 +127,7 @@ export function clickTimes(meter, bpm, bars, sampleRate = SAMPLE_RATE) {
     let units = 0;
     for (let bar = 0; bar < bars; bar++) {
         meter.beats.forEach((length, i) => {
-            clicks.push({ sample: Math.round(units * samplesPerUnit), accent: i === 0 });
+            clicks.push({ sample: Math.round(units * samplesPerUnit), accent: i === 0 && meter.beats.length > 1 });
             units += length;
         });
     }

@@ -106,11 +106,6 @@ export default {
         open: false,
         min: BPM_MIN,
         max: BPM_MAX,
-        rampFields: [
-            { name: 'step', label: 'Faster by', min: 1, max: RAMP_STEP_MAX },
-            { name: 'bars', label: 'Every (bars)', min: 1, max: RAMP_BARS_MAX },
-            { name: 'max', label: 'Up to', min: BPM_MIN, max: BPM_MAX },
-        ],
         // Counts up to redraw the fields, so one that was typed out of range
         // shows the value that is really used.
         redraw: 0,
@@ -125,6 +120,14 @@ export default {
             const { playing, bpm, nowBpm, meter } = this.metronome;
             const notes = `${beatName(parseMeter(meter))}s a minute`;
             return playing && nowBpm !== bpm ? `Now ${nowBpm} ${notes}` : notes;
+        },
+        rampFields() {
+            const bars = parseMeter(this.metronome.meter).beats.length > 1 ? 'bars' : 'ticks';
+            return [
+                { name: 'step', label: 'Faster by', min: 1, max: RAMP_STEP_MAX },
+                { name: 'bars', label: `Every (${bars})`, min: 1, max: RAMP_BARS_MAX },
+                { name: 'max', label: 'Up to', min: BPM_MIN, max: BPM_MAX },
+            ];
         },
         rampHint() {
             const { bpm, ramp } = this.metronome;

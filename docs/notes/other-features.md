@@ -278,6 +278,7 @@ and the speed the score plays at.
   rise can last hours, so it is split into files of about an hour that
   end where the tempo changes, each started by the `ended` event of the one
   before. Stopping and starting, or changing a setting, begins it again.
+- 1/4 is the plain tick, with no accent; there **Speed up** counts ticks.
 - 6/8, 9/8 and 12/8 count dotted quarters. Additive meters (`2+2+3/16`) click
   each group, and the tempo counts the short one. Other odd meters click every
   note, because the data does not say how they divide.

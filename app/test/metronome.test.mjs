@@ -145,6 +145,16 @@ await test('only the first beat of the bar is accented', () => {
     assert.equal(loudness[0], loudness[3]);
 });
 
+await test('1/4 is an even tick: every click is the same sound, equally far apart', () => {
+    const block = renderBars(parseMeter('1/4'), 97, 40);
+    const at = onsets(block);
+    assert.equal(at.length, 40);
+    for (let i = 1; i < 40; i++) {
+        assert.ok(Math.abs(at[i] - at[i - 1] - SAMPLE_RATE * 60 / 97) < 1);
+        assert.deepEqual(block.slice(at[i], at[i] + 400), block.slice(at[0], at[0] + 400));
+    }
+});
+
 await test('encodeWav still writes a whole file', async () => {
     const bytes = await encodeWav(new Float32Array([0, 1, -1]), 8000).arrayBuffer();
     assert.equal(bytes.byteLength, 50);
