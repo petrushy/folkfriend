@@ -121,7 +121,7 @@ cd ../rust && cargo test --release
 | Dropbox | `dropbox.md` |
 | Places and the map | `places.md` |
 | AI background notes | `ai-notes.md` |
-| Favourites page, set partners, themes, install page, older features | `other-features.md` |
+| Favourites page, set partners, metronome, tuner, themes, install page, older features | `other-features.md` |
 | The iPhone app | `ios-app.md`, and `docs/ios-plan.md` |
 
 Designs, not history: `docs/system-architecture.md`, `docs/session-audio.md`,
