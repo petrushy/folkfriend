@@ -44,7 +44,7 @@ final class SessionCapture: @unchecked Sendable {
         case denied, noMicrophone, notCapturing, storage, badSession
         var errorDescription: String? {
             switch self {
-            case .denied: return "Allow FolkFriend to use the microphone in the Settings app."
+            case .denied: return "Allow FolkFriend Forked to use the microphone in the Settings app."
             case .noMicrophone: return "The microphone could not be opened."
             case .notCapturing: return "No session is being captured."
             case .storage: return "Not enough free storage to record audio."

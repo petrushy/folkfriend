@@ -33,7 +33,7 @@ separate tests once integrated.
 
 ### Native recognition test
 
-On the Home Screen, long-press FolkFriend and choose **Live recording test**.
+On the Home Screen, long-press FolkFriend Forked and choose **Live recording test**.
 Alternatively, launch the Debug build with `--live-test`. The first run
 downloads The Session index. The test reuses the validated cached copy while
 available, including offline. This cache is separate from the web catalogue
@@ -347,6 +347,10 @@ From master, the same build goes to TestFlight once this is set up:
   (HTTPS), or every build would wait for that question to be answered.
 - `PrivacyInfo.xcprivacy` names the system calls Apple wants explained. A new use
   of file dates, free disk space, uptime or UserDefaults in Swift belongs there.
+
+The iPhone app is called **FolkFriend Forked**, in App Store Connect too, because
+it is not Tom Wyllie's original. The bundle ID keeps `folkfriend`: users do not
+see it, and another ID would be another app, without the recordings.
 
 What a simulator cannot show: the microphone, the screen lock, calls, silent
 mode, Bluetooth and battery.
