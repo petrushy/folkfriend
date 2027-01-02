@@ -20,6 +20,8 @@ export const NEWS = Object.freeze([{
         { name: 'Metronome', text: 'Tap its icon at the top of any page. It knows the meters in the tune databases, and can speed up by itself while you practise.' },
         { name: 'Filter by source and chords', to: '/favourites', text: 'Show only the favourites from one tune database, or only those with chords. A chord symbol marks them in the list.' },
         { name: 'Preferred source', to: '/settings', text: 'With more than one tune database turned on, choose which one comes first when two tunes match almost equally well.' },
+        { name: 'Back arrow', text: 'Goes to the page you came from, and never out of the app. The menu is now on every page.' },
+        { name: 'Favourites', to: '/favourites', text: 'A favourite opens with its own version at the top of the screen, and going back returns to the same place in the list.' },
     ],
 }, {
     id: 10,

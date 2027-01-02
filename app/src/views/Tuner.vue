@@ -99,7 +99,6 @@
 
 <script>
 import { mdiMinus, mdiPlus } from '@mdi/js';
-import eventBus from '@/eventBus.js';
 import MicSilenceNotice from '@/components/MicSilenceNotice.vue';
 import {
     A4_MAX, A4_MIN, INSTRUMENTS, KEYS, TEMPERAMENTS, cleanTunerSettings, display, instrumentById, targets, temperamentById,
@@ -157,7 +156,6 @@ export default {
         },
     },
     created() {
-        eventBus.$emit('parentViewActivated');
         this._listener = createTunerListener({
             onPitch: tracked => this.onPitch(tracked),
             onStatus: (status, error) => {

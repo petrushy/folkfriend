@@ -38,7 +38,6 @@
 
 <script>
 import { mdiHeart } from '@mdi/js';
-import eventBus from '@/eventBus.js';
 
 // A page before the donation link, so it is clear where the money goes: to
 // the original app's author, not to the people who developed this version.
@@ -46,7 +45,6 @@ export default {
     name: 'DonateView',
     data: () => ({ icons: { heart: mdiHeart } }),
     created() {
-        eventBus.$emit('parentViewActivated');
     },
 };
 </script>

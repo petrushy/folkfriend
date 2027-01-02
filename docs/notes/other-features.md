@@ -482,3 +482,39 @@ clears all three.
   requests, dated by when the last feature in them went live.
 
 Tests: `news.test.mjs`.
+
+### Back, the menu and scrolling (January 2027)
+
+One rule for every page, in `js/navigation.mjs` (made in `router/index.js`):
+
+- **The menu is on every page.** On a phone it used to be replaced by the arrow
+  on a tune, so the menu could not be reached from there.
+- **The arrow shows when there is a page of the app to go back to**, or when the
+  page has a parent (`parentOf`). With nothing behind it, as for a tune from a
+  shared link, it goes to the parent. It never leaves the app. It used to be a
+  plain `router.back()`, which did nothing in a new tab and went to the other
+  web site when the visit started there.
+- **A page opened from the menu, or Search from the magnifier, is a new start**:
+  no arrow.
+
+Each history entry carries `ffDepth` and `ffPrev` in `history.state`, so this
+survives a reload. Pages no longer say which kind they are: the old
+`childViewActivated` / `parentViewActivated` events were missing from Sets,
+Results, Notes and Install, which then showed whatever the last page had left.
+
+- Use `navigation.goUpTo(location)` for a button such as "All sets". Pushing the
+  list instead makes Back bounce between the list and the set.
+- Back from the browser or phone closes an open live view (`LiveViewHost`) and
+  keeps the page under it. Dialogs do not do this.
+- `scrollBehavior`: a page that is opened starts at its top; one returned to gets
+  its scroll back. Without it a tune opened from far down Favourites kept that
+  scroll. Lists build rows as they are scrolled, so restoring works its way down.
+- **A tune holds the version asked for at the top** for two seconds while names,
+  places and scores above it load (`_revealOpened` in `Tune.vue`), until the
+  page is touched. Before, only the fourth version and later were scrolled to,
+  and opening any other version scrolled back to the first one.
+
+Not covered: in Sessions, opening a session from the list and "Import recording"
+do not change the address, so Back leaves Sessions instead of closing them.
+
+Tests: `test/navigation.test.mjs`, `test/e2e/navigation.mjs`.

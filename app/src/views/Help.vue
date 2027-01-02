@@ -77,7 +77,6 @@ import store from '@/services/store.js';
 import ffConfig from '@/ffConfig.js';
 import { datasetDisplayName } from '@/js/source.mjs';
 import ffBackend from '@/services/backend';
-import eventBus from '@/eventBus';
 
 import {
     mdiCellphoneArrowDown,
@@ -153,7 +152,6 @@ export default {
         },
     },
     created: function () {
-        eventBus.$emit('parentViewActivated');
         this._loadDatasetManifests();
     },
     mounted: function () {

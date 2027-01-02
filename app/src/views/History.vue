@@ -28,7 +28,6 @@
 
 <script>
 import {mdiDelete} from '@mdi/js';
-import eventBus from '@/eventBus';
 import store from '@/services/store';
 import HistoryRow from '@/components/HistoryRow';
 import utils from '@/js/utils';
@@ -49,7 +48,6 @@ export default {
         };
     },
     created: function () {
-        eventBus.$emit('parentViewActivated');
         store.getHistoryItems().then((historyItems) => {
             this.historyItems = historyItems;
             this.historyRowsProps = historyItems.map((historyItem) => {
@@ -86,7 +84,6 @@ export default {
                         router.push({
                             name: 'notes'
                         });
-                        eventBus.$emit('childViewActivated');
                     } else {
                         router.push({
                             name: 'tune',

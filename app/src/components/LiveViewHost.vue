@@ -25,6 +25,7 @@
 
 <script>
 import eventBus from '@/eventBus.js';
+import { navigation } from '@/router/index.js';
 import liveAnalysisService from '@/services/liveAnalysis.js';
 import LiveScoreFollow from '@/components/LiveScoreFollow.vue';
 import {
@@ -106,10 +107,18 @@ export default {
         this._onListeningStopped = () => { if (liveView.source === 'mic') liveView.open = false; };
         eventBus.$on('liveViewUpdate', this._onUpdate);
         eventBus.$on('liveListeningStopped', this._onListeningStopped);
+        // The phone's or the browser's Back closes the view, rather than
+        // changing the page hidden under it.
+        this._removeGuard = this.$router.beforeEach((to, from, next) => {
+            if (!liveView.open || !navigation.isPopping()) { next(); return; }
+            closeLiveView();
+            next(false);
+        });
     },
     beforeDestroy() {
         eventBus.$off('liveViewUpdate', this._onUpdate);
         eventBus.$off('liveListeningStopped', this._onListeningStopped);
+        this._removeGuard();
     },
     methods: {
         _refresh(detections) {

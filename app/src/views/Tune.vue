@@ -279,8 +279,7 @@
                                 :followReadout="followReadout"
                                 @listen="toggleFollow(settingData)"
                                 :ref="`abcDisplay-${settingData.setting_id}`"
-                                @abcGoFullScreen="abcGoFullScreen" @abcExitFullScreen="abcExitFullScreen"
-                                @abcRendered="scrollIntoView">
+                                @abcGoFullScreen="abcGoFullScreen" @abcExitFullScreen="abcExitFullScreen">
                         <!-- Session recording ▶ — only when a saved session recorded this tune -->
                         <template #controls>
                             <v-menu v-model="settingsMenus[settingData.setting_id]" :close-on-content-click="false"
@@ -374,6 +373,7 @@ import TunePlaceDialog from '@/components/TunePlaceDialog.vue';
 import AbcDisplay from '@/components/AbcDisplay';
 import ffBackend from '@/services/backend.js';
 import eventBus from '@/eventBus';
+import { navigation } from '@/router';
 
 import {
     mdiOpenInNew,
@@ -395,6 +395,8 @@ import practiceFollow from '@/services/practiceFollow.js';
 import { ScoreFollower } from '@/js/scoreFollower.mjs';
 import { transposeContour } from '@/js/scorePosition.mjs';
 
+// How long the opened version is held at the top while the page fills in.
+const REVEAL_HOLD_MS = 2000;
 // How long a touch or scroll of the page holds the practice follow's
 // auto-scroll, as in the live view; the band keeps moving meanwhile.
 const FOLLOW_MANUAL_HOLD_MS = 8000;
@@ -605,7 +607,6 @@ export default {
         },
     },
     created: async function () {
-        eventBus.$emit('childViewActivated');
         this.loadTuneSets();
         eventBus.$on('tuneSetsChanged', this.loadTuneSets);
 
@@ -695,6 +696,7 @@ export default {
                 this.expandedIndex = [favouritedIndex >= 0 ? favouritedIndex : 0];
             }
             this._preferChords();
+            this.$nextTick(() => this._revealOpened());
         } catch (e) {
             console.error('Failed to load tune', e);
             this.loadError = 'Could not load tune. Please go back and try again.';
@@ -722,6 +724,7 @@ export default {
         eventBus.$on('practiceFollowState', this._onPracticeState);
     },
     beforeDestroy: function () {
+        if (this._stopReveal) this._stopReveal();
         // Practising this tune ends with the page.
         if (this.followSettingId !== null) {
             this._clearFollow();
@@ -1133,14 +1136,37 @@ export default {
         abcExitFullScreen: function () {
             this.abcFullScreen = false;
         },
-        scrollIntoView: function () {
-            // If it's a couple of tunes down then help the user by scrolling
-            //  the setting into view.
-            let expandedIndex = this.expandedIndex[0];
-            if (expandedIndex && expandedIndex >= 3) {
-                let panels = this.$refs.expansionPanels;
-                panels.$children[expandedIndex].$el.scrollIntoView();
-            }
+        // Opens the page with the version asked for at the top of the screen.
+        // The first version is there already, under the tune's name.
+        //
+        // The names, places and scores above it arrive one by one and push it
+        // down, so it is held in place for a moment, until the user touches
+        // the page. Returning to the page restores its own scroll instead.
+        _revealOpened() {
+            const index = this.expandedIndex[0];
+            if (!index || this._destroyed || navigation.wasReturnedTo()) return;
+            const align = () => {
+                const panel = this.$refs.expansionPanels && this.$refs.expansionPanels.$children[index];
+                if (!panel) return;
+                // What stays on top of the page: the app bar, and the session
+                // bar while there is a session.
+                const covers = ['.v-app-bar', '.session-status-bar']
+                    .map(selector => document.querySelector(selector))
+                    .reduce((sum, el) => sum + (el ? el.offsetHeight : 0), 0);
+                window.scrollTo(0, window.scrollY + panel.$el.getBoundingClientRect().top - covers);
+            };
+            const touches = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+            const observer = new ResizeObserver(align);
+            const timer = setTimeout(() => this._stopReveal(), REVEAL_HOLD_MS);
+            this._stopReveal = () => {
+                clearTimeout(timer);
+                observer.disconnect();
+                touches.forEach(t => window.removeEventListener(t, this._stopReveal));
+                this._stopReveal = null;
+            };
+            touches.forEach(t => window.addEventListener(t, this._stopReveal, { passive: true }));
+            observer.observe(this.$el);
+            align();
         },
         toggleFavourite: function (settingData) {
             const sid = settingData.setting_id;
@@ -1248,10 +1274,6 @@ export default {
 
 h1 {
     font-size: x-large;
-}
-
-.expansionPanel {
-    scroll-margin-top: 60px;
 }
 
 .sourceChip {
