@@ -237,7 +237,6 @@ export default {
         },
     },
     created() {
-        eventBus.$emit('parentViewActivated');
         this.enabled = !!store.userSettings.geoTagDetections;
         this._onSightingsChanged = () => this.load();
         eventBus.$on('sightingsChanged', this._onSightingsChanged);

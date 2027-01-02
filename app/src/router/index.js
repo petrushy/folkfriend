@@ -1,5 +1,6 @@
 import Vue from 'vue';
 import VueRouter from 'vue-router';
+import { createNavigation } from '@/js/navigation.mjs';
 import Search from '@/views/Search.vue';
 import Donate from '@/views/Donate.vue';
 import Notes from '@/views/Notes.vue';
@@ -86,16 +87,17 @@ const routes = [{
     component: Donate
 }];
 
-/* From both of "results" and "history" we can load a tune from the table
-   which will be on its own page but can't be loaded directly. When viewing
-   a tune the hamburger will change to a back arrow which will return the
-   user to whichever page they came from. */
+// What the app bar's back arrow goes by; see js/navigation.mjs.
+export const backState = Vue.observable({ canGoBack: false, previous: '' });
 
 const router = new VueRouter({
     mode: process.env.VUE_APP_IOS === 'true' ? 'hash' : 'history',
     // eslint-disable-next-line no-undef
     base: process.env.BASE_URL,
-    routes
+    routes,
+    scrollBehavior: (to, from, saved) => navigation.scrollBehavior(to, from, saved),
 });
+
+export const navigation = createNavigation({ router, state: backState });
 
 export default router;

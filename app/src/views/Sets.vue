@@ -129,7 +129,7 @@
                     text
                     @click="showList"
                 >
-                    Back to sets
+                    All sets
                 </v-btn>
                 <h2 class="set-name flex-grow-1">
                     {{ viewedSet.name }}
@@ -368,6 +368,7 @@ import { matchSets, indexFavouriteTags } from '@/js/setFilter.mjs';
 import store from '@/services/store';
 import ffBackend from '@/services/backend';
 import eventBus from '@/eventBus';
+import { navigation } from '@/router';
 import { keyLabel, typeLabel } from '@/js/favouriteFacets.mjs';
 import utils from '@/js/utils';
 import AbcDisplay from '@/components/AbcDisplay';
@@ -487,7 +488,7 @@ export default {
         toggleTagFilter(tag) { this.activeTags = this.activeTags.includes(tag) ? this.activeTags.filter(t => t !== tag) : [...this.activeTags, tag]; },
         tagCount(tag) { return this.sets.filter(s => s.tags.includes(tag)).length; },
         openSet(set) { return this.$router.push({ name: 'sets', query: { setID: set.id } }).catch(() => {}); },
-        showList() { this.viewID = null; return this.$router.push({ name: 'sets' }).catch(() => {}); },
+        showList() { return navigation.goUpTo({ name: 'sets' }); },
         async updateSetTags(set, tags) {
             try { await store.saveTuneSet({ ...set, tags }, set.updatedAt); await this.refresh(); }
             catch (e) { this.error = e.message; }

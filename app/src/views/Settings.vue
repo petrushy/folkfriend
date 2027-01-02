@@ -1165,17 +1165,6 @@ function formatBytes(bytes) {
 export default {
     name: 'SettingsView',
     components: { DropboxBackup },
-    beforeRouteEnter(_, from, next) {
-        // This becomes a parent view, unless it's come from the search,
-        //  in which case the hamburger state isn't changed. This enables
-        //  it to stay as a parent view if the settings were opened through
-        //  the navigation drawer, or to become a child view if the top-right
-        //  settings shortcut was clicked from the search page.
-        if(from.name !== 'search') {
-            eventBus.$emit('parentViewActivated');
-        }        
-        next();
-    },
     data: () => ({
         installState,
         // What the device actually applied the last time capture opened.

@@ -1256,7 +1256,6 @@ export default {
         collapsedPlaceGroups() { this._persistFilterState(); },
     },
     created() {
-        eventBus.$emit('parentViewActivated');
         this.loadFavourites();
         this.loadTuneSets();
         eventBus.$on('tuneSetsChanged', this.loadTuneSets);
@@ -1662,7 +1661,6 @@ export default {
                         displayName: item.result.displayName,
                     }
                 });
-                eventBus.$emit('childViewActivated');
             }
         },
         removeFavourite(settingID) {
