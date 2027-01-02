@@ -321,6 +321,8 @@
         <AddToSessionDialog />
         <!-- The live view (follow score), openable from any page. -->
         <LiveViewHost />
+        <!-- On the first launch, and from Settings. -->
+        <IntroDialog />
     </v-app>
 </template>
 
@@ -367,6 +369,8 @@ import SetPartnersDialog from '@/components/SetPartnersDialog.vue';
 import SessionStatusBar from '@/components/SessionStatusBar.vue';
 import liveAnalysisService from '@/services/liveAnalysis.js';
 import LiveViewHost from '@/components/LiveViewHost.vue';
+import IntroDialog from '@/components/IntroDialog.vue';
+import { checkIntro } from '@/services/intro.js';
 import { liveView, openLiveView } from '@/services/liveView.js';
 import { newsState } from '@/services/news.js';
 import { installState } from '@/services/installPrompt.js';
@@ -376,7 +380,7 @@ import { playerHost, registerPlayer } from '@/services/sessionPlayerHost.js';
 
 export default {
     name: 'App',
-    components: { TuneBackgroundDialog, SetPartnersDialog, AddToSetDialog, AddToSessionDialog, SessionStatusBar, SessionAudioPlayer, LiveViewHost, MetronomeButton },
+    components: { TuneBackgroundDialog, SetPartnersDialog, AddToSetDialog, AddToSessionDialog, SessionStatusBar, SessionAudioPlayer, LiveViewHost, IntroDialog, MetronomeButton },
     data: () => ({
         drawer: null,
         menu: null,
@@ -435,6 +439,10 @@ export default {
         },
         // Another session's recording has not been played yet.
         'playerHost.sessionId'() { this.playerHost.engaged = false; },
+    },
+    created() {
+        // First of all: it asks whether the app has stored anything here yet.
+        checkIntro();
     },
     mounted: function () {
         registerPlayer(this.$refs.sessionPlayer, this.$refs.playerHome);

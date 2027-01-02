@@ -465,6 +465,28 @@ chords, or what it is called there. Looked up only when tapped.
   and key. A name search returns no setting id, so the worker must label those
   results by tune id, or an imported database would be shown as Folkwiki.
 
+### Introduction on the first launch (January 2027)
+
+`components/IntroDialog.vue`: six steps (find a tune, live view, favourites, tags,
+sessions, tune databases), shown once on a new device and again from Settings →
+Introduction. The texts are in `js/intro.mjs`.
+
+- **Only a device never used before gets it unasked.** `checkIntro`
+  (`services/intro.js`) runs in App's `created`, before this launch stores
+  anything, and looks for saved settings, a seen News post or any IndexedDB key.
+  If that cannot be read, nothing is shown.
+- `localStorage.intro` is `due` until it is finished or skipped, then `seen`. So
+  closing the app halfway shows it again next time.
+- It opens by itself only on the Search page. A shared link to a tune shows the
+  tune first.
+- The pictures are drawn with the app's icons, not screenshots, so a redesigned
+  page does not make them wrong. The texts name buttons: check them when one of
+  those moves.
+- A browser test with a fresh profile and no seeded data has the introduction on
+  screen. Seed `userSettings`, or set `intro` to `seen`.
+
+Tests: `intro.test.mjs`, and `npm run test:intro` on the built app.
+
 ### News page (January 2027)
 
 `/news` (`views/News.vue`) lists dated posts, newest first. Petrus wanted users to

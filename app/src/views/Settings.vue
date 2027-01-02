@@ -33,6 +33,14 @@
             </v-radio-group>
         </v-card>
 
+        <v-card class="pa-5 my-2">
+            <h1 class="pb-3">
+                Introduction
+            </h1>
+            <p>The main features in six short steps, as shown the first time the app is opened.</p>
+            <v-btn class="showIntro" @click="openIntro">Show the introduction</v-btn>
+        </v-card>
+
         <v-card
             class="pa-5 my-2"
         >
@@ -1120,6 +1128,7 @@ import {
     reclaimOrphans,
 } from '@/services/sessionAudioStore.js';
 import eventBus from '@/eventBus.js';
+import { openIntro } from '@/services/intro.js';
 import { instrumentItems } from '@/js/instruments.mjs';
 import utils from '@/js/utils.js';
 import { fetchDatasetsManifest } from '@/services/tuneIndexNetwork.js';
@@ -1563,6 +1572,7 @@ export default {
         eventBus.$off('indexStatusChanged', this._onIndexStatus);
     },
     methods: {
+        openIntro,
         formatBytes: formatAudioBytes,
 
         _refreshFavouritesSync() {
