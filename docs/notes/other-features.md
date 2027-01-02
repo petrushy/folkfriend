@@ -278,6 +278,8 @@ and the speed the score plays at.
   rise can last hours, so it is split into files of about an hour that
   end where the tempo changes, each started by the `ended` event of the one
   before. Stopping and starting, or changing a setting, begins it again.
+- The icon flashes on the beat, more on the first of the bar. Every frame it
+  reads the sound's own position (`beatLight`) and writes a CSS variable, past Vue.
 - 1/4 is the plain tick, with no accent; there **Speed up** counts ticks.
 - 6/8, 9/8 and 12/8 count dotted quarters. Additive meters (`2+2+3/16`) click
   each group, and the tempo counts the short one. Other odd meters click every
@@ -292,3 +294,28 @@ and the speed the score plays at.
 
 Tests: `metronome.test.mjs`, and `npm run test:metronome` on the built app,
 which records what Chrome really plays and measures the clicks.
+
+### Tune playback without sound (January 2027)
+
+On an iPad no tune made a sound, though ▶ changed to ⏸, while recordings and the
+metronome played. Those two use an `<audio>` element; tunes use Web Audio.
+
+- **The cause: in the iPhone app no note could load.** Capacitor's
+  `WebViewAssetHandler` answers media files (`.mp3`, `.wav`, `.m4a`…) with a
+  plain `URLResponse`, which a page sees as status 0, and abcjs accepts only
+  200. `js/tuneSynth.mjs` loads the notes itself, accepts 0 when there are
+  bytes, and puts them in abcjs's cache. The web app was never affected, and a
+  test over HTTP cannot show it. **Any media file the app fetches from its own
+  bundle has this.**
+- **The audio session was never declared** either, so iOS would play tunes as
+  "ambient" sound, which silent mode mutes (see "the iPhone's silent switch" in
+  `session-audio.md`). `declarePlayback` does it now, for a score and for a set,
+  but not while `micService.inUse`: `playback` does not allow capture.
+- **abcjs remembers failed notes.** Its cache holds promises, rejected ones
+  too, so one note that did not load once silenced every tune with that note
+  until a restart. Reproduced in WebKit. `prepareSynth` forgets failed notes
+  and tries once more. The cache is not exported, so it is imported from
+  `abcjs/src/synth/sounds-cache.js`; `tuneSynth.test.mjs` fails if it moves.
+- A failure was only logged, and the button still said ⏸. It is now shown under
+  the score, and the button goes back to ▶. A tap while a tune is being
+  prepared cancels it.

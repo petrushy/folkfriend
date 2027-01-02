@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {
     METERS, SAMPLE_RATE, FILE_SECONDS, parseMeter, beatName, bpmForBar, clampBpm, cleanSettings,
-    clickTimes, renderBars, metronomeFile, tempos, bpmAt, DEFAULT_SETTINGS,
+    clickTimes, renderBars, metronomeFile, tempos, bpmAt, lastClick, DEFAULT_SETTINGS,
 } from '../src/js/metronome.mjs';
 import { encodeWav } from '../src/js/wav.mjs';
 
@@ -152,6 +152,20 @@ await test('1/4 is an even tick: every click is the same sound, equally far apar
     for (let i = 1; i < 40; i++) {
         assert.ok(Math.abs(at[i] - at[i - 1] - SAMPLE_RATE * 60 / 97) < 1);
         assert.deepEqual(block.slice(at[i], at[i] + 400), block.slice(at[0], at[0] + 400));
+    }
+});
+
+await test('the flash is on the clicks of the file, across tempo changes', async () => {
+    for (const name of ['4/4', '6/8', '2+2+3/16', '1/4']) {
+        const meter = parseMeter(name);
+        const { wav, sections } = metronomeFile(speedUp(97, 13, 3, 150, name));
+        const found = onsets(new Uint8Array(await wav.arrayBuffer(), 44)).slice(0, 80);
+        assert.equal(lastClick(meter, sections, 0), null);
+        found.forEach((sample, i) => {
+            const { ago, accent } = lastClick(meter, sections, sample / SAMPLE_RATE + 0.01);
+            assert.ok(Math.abs(ago - 0.01) < 0.001, `${name} click ${i}: ${ago}`);
+            assert.equal(accent, name !== '1/4' && i % meter.beats.length === 0);
+        });
     }
 });
 

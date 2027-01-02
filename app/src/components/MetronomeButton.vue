@@ -96,7 +96,7 @@ import { mdiMetronome, mdiMinus, mdiPlay, mdiPlus, mdiStop } from '@mdi/js';
 import eventBus from '@/eventBus.js';
 import { BPM_MAX, BPM_MIN, METERS, RAMP_BARS_MAX, RAMP_STEP_MAX, beatName, parseMeter } from '@/js/metronome.mjs';
 import {
-    metronome, releaseMetronomeCard, setMetronome, setMetronomeForTune, toggleMetronome,
+    beatLight, metronome, releaseMetronomeCard, setMetronome, setMetronomeForTune, toggleMetronome,
 } from '@/services/metronome.js';
 
 export default {
@@ -136,10 +136,20 @@ export default {
     },
     watch: {
         open(open) { if (!open) releaseMetronomeCard(); },
+        'metronome.playing'() { this.flash(); },
     },
     created() { eventBus.$on('showMetronome', this.showForTune); },
-    beforeDestroy() { eventBus.$off('showMetronome', this.showForTune); },
+    beforeDestroy() {
+        eventBus.$off('showMetronome', this.showForTune);
+        cancelAnimationFrame(this._frame);
+    },
     methods: {
+        // Straight to the style, past Vue: this runs on every frame.
+        flash() {
+            cancelAnimationFrame(this._frame);
+            this.$el.style.setProperty('--beat', beatLight().toFixed(2));
+            if (this.metronome.playing) this._frame = requestAnimationFrame(() => this.flash());
+        },
         toggle() { return toggleMetronome(); },
         setBpm(bpm) { setMetronome({ bpm }); },
         setMeter(meter) { setMetronome({ meter }); },
@@ -165,9 +175,20 @@ export default {
 <style scoped>
 /* Drawn outside the icon, so that nothing moves when it starts. */
 .metronomeButton--on {
+    position: relative;
     border-radius: 50%;
     background: var(--ff-surface2, #e3eef4);
     box-shadow: 0 0 0 6px var(--ff-surface2, #e3eef4);
+}
+/* The beat: a soft disc behind the icon. --beat is set by flash(). */
+.metronomeButton--on::before {
+    content: '';
+    position: absolute;
+    inset: -6px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: calc(var(--beat, 0) * 0.35);
+    pointer-events: none;
 }
 .metronomeRow {
     display: flex;

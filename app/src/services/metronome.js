@@ -3,7 +3,7 @@
 // several files, one after the other. js/metronome.mjs makes
 // the file and explains why it is one.
 import Vue from 'vue';
-import { bpmAt, bpmForBar, cleanSettings, metronomeFile, parseMeter } from '@/js/metronome.mjs';
+import { bpmAt, bpmForBar, cleanSettings, lastClick, metronomeFile, parseMeter } from '@/js/metronome.mjs';
 import { applyActionHandlers, applyMetadata, applyPlaybackState, clearMediaSession, MEDIA_ACTIONS } from '@/js/mediaSession.mjs';
 import { playerHost } from '@/services/sessionPlayerHost.js';
 
@@ -48,6 +48,17 @@ function element() {
 
 function showTempo() {
     metronome.nowBpm = bpmAt(file.sections, audio.currentTime);
+}
+
+// How brightly the beat shows right now, 0 to 1: full on the first beat of the
+// bar, less on the others, gone within FLASH_SECONDS. Read from where the sound
+// is, so it cannot drift from it.
+const FLASH_SECONDS = 0.18;
+export function beatLight() {
+    if (!metronome.playing || !file) return 0;
+    const click = lastClick(parseMeter(metronome.meter), file.sections, audio.currentTime);
+    if (!click) return 0;
+    return Math.max(0, 1 - click.ago / FLASH_SECONDS) * (click.accent ? 1 : 0.6);
 }
 
 // The lock screen's card. A session recording that is playing keeps it.

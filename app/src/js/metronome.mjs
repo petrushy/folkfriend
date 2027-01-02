@@ -205,3 +205,16 @@ export function metronomeFile(settings, index = 0) {
 export function bpmAt(sections, seconds) {
     return sections.filter(s => s.at <= Math.max(0, seconds)).pop().bpm;
 }
+
+// The click last heard at `seconds` into a file: { ago, accent }, `ago` in
+// seconds, or null before the first one.
+export function lastClick(meter, sections, seconds) {
+    const time = seconds - LEAD_SECONDS;
+    if (time < 0) return null;
+    const { at, bpm } = sections.filter(s => s.at <= time).pop();
+    const unit = 60 / bpm / meter.beatUnits;
+    let ago = (time - at) % (meter.beats.reduce((a, b) => a + b, 0) * unit);
+    let beat = 0;
+    while (beat < meter.beats.length - 1 && ago >= meter.beats[beat] * unit) ago -= meter.beats[beat++] * unit;
+    return { ago, accent: beat === 0 && meter.beats.length > 1 };
+}

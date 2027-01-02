@@ -116,6 +116,16 @@ try {
     await send('Page.captureScreenshot', { format: 'png' }).then(({ data }) =>
         writeFileSync(path.join(tmpdir(), 'folkfriend-metronome.png'), Buffer.from(data, 'base64')));
 
+    // The icon's light against the sound, frame by frame, over three seconds.
+    const light = await evaluate(`(async () => { const icon = document.querySelector('.metronomeButton'), out = [];
+        for (const end = performance.now() + 3000; performance.now() < end;) { await new Promise(requestAnimationFrame);
+            out.push([(window.__metronome.currentTime - 0.05) % 0.5, +getComputedStyle(icon, '::before').opacity]); }
+        return out; })()`);
+    const near = light.filter(([ago]) => ago > 0.02 && ago < 0.06), between = light.filter(([ago]) => ago > 0.25 && ago < 0.47);
+    assert.ok(near.length && near.every(([, o]) => o > 0.1), JSON.stringify(near));
+    assert.ok(between.length && between.every(([, o]) => o === 0), JSON.stringify(between));
+    console.log('✓ The icon lights up on the beat, and is dark between');
+
     // Everything the element plays, from here on, as samples.
     await evaluate(`(async () => {
         const ctx = new AudioContext();
@@ -196,6 +206,8 @@ try {
     await evaluate('window.__metronome.pause()');
     await until(() => exists('.metronomeButton[aria-label="Metronome"]'), 'the button to follow an outside pause');
     console.log('✓ Stopped from outside the app, the button says so');
+    await sleep(100);
+    assert.equal(await evaluate(`document.querySelector('.metronomeButton').parentElement.style.getPropertyValue('--beat')`), '0.00');
     assert.deepEqual(errors, []);
 } finally {
     if (ws) ws.close();
