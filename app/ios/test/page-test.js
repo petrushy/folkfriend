@@ -108,6 +108,8 @@ await step('The set is saved and plays as MIDI, one tune after the other', async
     await sleep(1000);
     await go('/sets');
     await press('.set-row button[title="Play set"]');
+    // Its session has a recording of it, so it asks which to play.
+    await press('.v-dialog--active .v-list-item', 'Score (MIDI)');
     const view = await until(() => component('SetScoreView'), 'the scores');
     await until(() => view.error || view.midiStatus === 'playing', 'the sound', 60);
     if (view.error) throw new Error(view.error);
@@ -149,8 +151,12 @@ await step('Two bars of the score loop, each time exactly when the last one ends
 
 await step('The tune loops in the session\'s recording', async () => {
     await press('.sourceSwitch button', 'Recording');
-    await press('.playButtons button', 'Play');
     const player = component('SessionAudioPlayer');
+    await sleep(500);
+    // The player is still near this tune, and would go on from there, unlooped.
+    if (button('Loop').getAttribute('aria-pressed') !== 'true') await press('.playButtons button', 'Loop');
+    if (!button('Restart').disabled) await press('.playButtons button', 'Restart');
+    await press('.playButtons button', 'Play');
     await until(() => player.playing && player.currentSeconds > 0 && player.loop, 'the recording', 30);
     await sleep(1500);
     await press('.loopChoices button', 'Start here');
