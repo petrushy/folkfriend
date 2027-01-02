@@ -539,6 +539,13 @@ class FFBackend {
         });
     }
 
+    async otherLibraryMatches(tune) {
+        return new Promise((resolve, reject) => {
+            this.folkfriendWorker.otherLibraryMatches(tune, Comlink.proxy(resolve))
+                .catch(reject);
+        });
+    }
+
     async aliasesFromTuneID(tuneID) {
         return new Promise((resolve, reject) => {
             this.folkfriendWorker.aliasesFromTuneID(tuneID, Comlink.proxy(resolve))

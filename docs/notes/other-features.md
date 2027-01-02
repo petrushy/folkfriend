@@ -413,3 +413,36 @@ bar. A meter without a regular bar has no clicks, and no slider.
 **abcjs's `TimingCallbacks` takes only whole tempos** (`parseInt`), so at any other
 its times drift from the sound: the highlighted note lagged by the end of a tune.
 `_createPlaybackTimer` asks for 60 and scales the times.
+
+### Other libraries: a tune in the other databases (January 2027)
+
+An **"Other libraries"** chip on the Tune view (`OtherLibrariesButton.vue`) lists
+the same tune as the OTHER loaded datasets have it: another setting, one with
+chords, or what it is called there. Looked up only when tapped.
+
+- **Names are not enough.** Of 7,235 folkwiki names, 123 also occur in
+  thesession, and some of those are two tunes with one name. So it goes by
+  melody too: Brännvinsdans is The Bristol, Näckens vals is Näcken Valsen.
+- **The recogniser is not used for it.** `query/similar.rs` is a separate
+  comparison, because written collections differ in what audio does not: it
+  ignores the key and the rhythm, and compares phrase by phrase so parts may be
+  repeated or ordered differently. It changes nothing in detection, so `VERSION`
+  was not bumped.
+- **The dataset filter is the caller's.** Rust does not know which dataset a tune
+  is from; `worker.otherLibraryMatches` passes the candidate tune ids.
+- **The thresholds are measured** (`cargo run --release --example
+  similar_tunes`, about a minute). The chance column searches thesession for
+  608 folkwiki tunes played backwards, which nobody has written down:
+
+  | score | two settings of one tune | folkwiki tune has a match | chance |
+  |---|---|---|---|
+  | 0.55 | 82 % | 14.4 % | 8.1 % |
+  | 0.60 "similar melody" | 77 % | 7.5 % | 3.0 % |
+  | 0.70 "same melody" | 64 % | 3.1 % | 0.7 % |
+
+  So "similar melody" is a suggestion to listen to, and a true match with very
+  different ornaments can be missed.
+- A name carried by more than five tunes there ("gan ainm") is not used.
+- Only datasets in use are searched. The list says which ones, so an empty answer
+  is not read as "nobody has it".
+- It compares the setting that is open, so another setting can find more.
