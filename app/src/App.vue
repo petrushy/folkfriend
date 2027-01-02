@@ -7,7 +7,7 @@
             <!-- By the way the @click="0" thing adds the ripple animation.
                   Guess otherwise vuetify thinks it's not clickable?
                   The 0 is insignificant I just needed any valid javascript-->
-            <v-list dense>
+            <v-list dense @click.native.capture="menuClicked">
                 <!-- An action, not a page: the live view opens over whatever
                      page is showing (the same as the app-bar button). -->
                 <v-list-item class="navLiveView" @click="drawer = false; openLiveView()">
@@ -180,36 +180,43 @@
             :color="$vuetify.theme.dark ? undefined : 'white'"
             elevate-on-scroll
         >
-            <!-- The dot: there is a News post this device has not seen. -->
-            <v-badge
-                v-if="hamburgerState === hamburgerStates.hamburger"
-                :value="news.unseen.length > 0"
-                dot
-                overlap
-                color="secondary"
-            >
-                <v-icon
-                    color="primary"
-                    :aria-label="news.unseen.length ? 'Menu, with news' : 'Menu'"
-                    @click.stop="drawer = !drawer"
-                >
-                    {{ icons.menu }}
-                </v-icon>
-            </v-badge>
             <v-icon
-                v-else-if="hamburgerState === hamburgerStates.back"
+                v-if="searchBusy"
                 color="primary"
-                @click="hamburgerBack"
-            >
-                {{ icons.chevronLeft }}
-            </v-icon>
-            <v-icon
-                v-else-if="hamburgerState === hamburgerStates.cancel"
-                color="primary"
+                aria-label="Cancel this search"
                 @click="hamburgerCancel"
             >
                 {{ icons.close }}
             </v-icon>
+            <template v-else>
+                <!-- The menu is on every page. The arrow joins it when there is
+                     a page of the app to go back to (js/navigation.mjs). -->
+                <!-- The dot: there is a News post this device has not seen. -->
+                <v-badge
+                    :value="news.unseen.length > 0"
+                    dot
+                    overlap
+                    color="secondary"
+                >
+                    <v-icon
+                        color="primary"
+                        :aria-label="news.unseen.length ? 'Menu, with news' : 'Menu'"
+                        @click.stop="drawer = !drawer"
+                    >
+                        {{ icons.menu }}
+                    </v-icon>
+                </v-badge>
+                <v-icon
+                    v-if="backState.canGoBack"
+                    class="ml-3 appBack"
+                    color="primary"
+                    aria-label="Back"
+                    title="Back"
+                    @click="hamburgerBack"
+                >
+                    {{ icons.arrowLeft }}
+                </v-icon>
+            </template>
 
             <!-- The chip marks this as a fork of the original app, centred
                  under the logo. -->
@@ -336,10 +343,10 @@ import firebaseApp, { firebaseAuth } from '@/services/firebase.js';
 import ffBackend from '@/services/backend.js';
 import store from '@/services/store.js';
 import eventBus from '@/eventBus.js';
-import router from '@/router/index.js';
+import router, { backState, navigation } from '@/router/index.js';
 import {
     mdiCellphoneArrowDown,
-    mdiChevronLeft,
+    mdiArrowLeft,
     mdiCog,
     mdiClose,
     mdiDownload,
@@ -384,12 +391,10 @@ export default {
     data: () => ({
         drawer: null,
         menu: null,
-        hamburgerStates: {
-            hamburger: 'hamburger',
-            back: 'back',
-            cancel: 'cancel',
-        },
-        hamburgerState: 'hamburger',
+        // A search is recording or working: the menu and the back arrow give
+        // way to a cross.
+        searchBusy: false,
+        backState,
         updateBanner: false,
         // ServiceWorkerRegistration carrying the waiting worker, so Reload can
         // actually apply the update (see reloadApp).
@@ -407,7 +412,7 @@ export default {
         miniPlayerOpen: false,
         icons: {
             cellphoneArrowDown: mdiCellphoneArrowDown,
-            chevronLeft: mdiChevronLeft,
+            arrowLeft: mdiArrowLeft,
             clef: mdiMusicClefTreble,
             cog: mdiCog,
             close: mdiClose,
@@ -460,35 +465,10 @@ export default {
         //  which refreshes the page in case recording / working hangs completely.
         eventBus.$on('setSearchState', () => {
             if (store.isReady() || store.isListening()) {
-                if (this.hamburgerState === this.hamburgerStates.cancel) {
-                    this.hamburgerState = this.hamburgerStates.hamburger;
-                }
+                this.searchBusy = false;
             } else {
-                this.hamburgerState = this.hamburgerStates.cancel;
+                this.searchBusy = true;
             }
-        });
-
-        // When clicking on a link in a table, which is
-        //  1.  Results table from audio query
-        //  2.  Results table from name query
-        //  3.  History of transcriptions / viewed tunes
-        //  we navigate the user to a new page, without them having used
-        //  the navbar directly. In these cases we smooth UX by having the
-        //  hamburger convert to a back arrow which returns to the previous
-        //  screen. For example when looking through tune results the user
-        //  wants to check if an entry is the right tune, and if not then
-        //  return to the results and try the next one down. This introduces
-        //  a hierarchy for which hamburger navigation on its own becomes
-        //  unintuitive and cumbersome.
-        eventBus.$on('childViewActivated', () => {
-            this.hamburgerState = this.hamburgerStates.back;
-        });
-
-        // Make sure hamburger is in the right state if we navigate back
-        //  from a child view WITHOUT pressing the back button in app
-        //  (e.g. physical back button on phone, alt + left shortcut on PC)
-        eventBus.$on('parentViewActivated', () => {
-            this.hamburgerState = this.hamburgerStates.hamburger;
         });
 
         // NB: store.state.indexLoaded / indexStatus are maintained centrally by
@@ -506,6 +486,7 @@ export default {
     },
     methods: {
         openLiveView() { return openLiveView(); },
+        menuClicked() { navigation.fromMenu(); },
         // An unfinished session is restored at launch, not only when Session
         // Tools opens, so the session bar offers it on whatever page the app
         // reopens on. If iOS discarded the app mid-capture (a phone left
@@ -564,7 +545,7 @@ export default {
             waiting.postMessage({ type: 'SKIP_WAITING' });
         },
         hamburgerBack() {
-            router.back();
+            navigation.back();
         },
         hamburgerCancel() {
             let result = window.confirm('Cancel this search?');
@@ -575,19 +556,8 @@ export default {
         clickSearch(e) {
             if (e && e.currentTarget) e.currentTarget.blur();
             if (this.$route.name !== 'search') {
+                navigation.fromMenu();
                 router.push({ name: 'search' });
-                eventBus.$emit('parentViewActivated');
-            }
-        },
-        clickSettings() {
-            if(this.$route.name != 'settings') {
-                // User can shortcut back to search if they tap the settings from there.
-                //  If tapped from anywhere else just goes back to a normal hamburger state.
-                if(this.$route.name == 'search') {
-                    eventBus.$emit('childViewActivated');
-                }
-
-                router.push({ name: 'settings' });
             }
         },
     },

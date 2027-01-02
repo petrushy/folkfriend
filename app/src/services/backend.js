@@ -382,7 +382,6 @@ class FFBackend {
             router.push({
                 name: 'results'
             });
-            eventBus.$emit('childViewActivated');
         }
 
         store.state.lastContour = contour;
@@ -396,7 +395,6 @@ class FFBackend {
             router.push({
                 name: 'notes'
             });
-            eventBus.$emit('childViewActivated');
         }
 
         store.setSearchState(store.searchStates.READY);
