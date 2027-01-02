@@ -42,3 +42,14 @@ changing shared code:
 - A mute is also shown on the Lock Screen and written to the engine's log.
 - Google and Dropbox sign in through the system's login page
   (`services/iosLogin.js`), never a popup.
+
+### Icon and App Store screenshots (January 2027)
+
+- The icon is Tom Wyllie's two notes with the "FORK" label from the app bar,
+  drawn in `resources/ios-app-icon.svg`. It is for test builds: Apple's rule
+  4.1(c) asks for the original developer's approval of a name or icon that is
+  theirs, so a public release waits for Tom's. The launch screen shows the same.
+- The icon PNG must be 1024 x 1024 without an alpha channel, or Apple refuses it.
+- `bash ios/store/screenshots.sh` takes the App Store screenshots in simulators.
+  `ios/store/screens.js` fills an empty app with traditional tunes and prints
+  `SHOT <name>` when each screen is ready.
