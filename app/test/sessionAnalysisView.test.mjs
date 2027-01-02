@@ -247,7 +247,13 @@ export default service;
 `;
 
 const FAKE_BACKEND = `
-export default { async settingsFromTuneID() { return []; } };
+export const __dances = {};
+export default {
+    async settingsFromTuneID() { return []; },
+    async dancesFromTuneIDs(ids) {
+        return Object.fromEntries(ids.filter(id => __dances[id]).map(id => [id, __dances[id]]));
+    },
+};
 `;
 
 const FAKE_MDI = `
@@ -1734,6 +1740,40 @@ await test('a run is named by a set only when it played every tune of that set',
     assert.deepEqual(second.includes, []);
     assert.equal(first.number, null, 'a saved run is called by its set name, not a number');
     assert.equal(second.number, 1, 'so the unnamed runs are numbered without a gap');
+});
+
+await test('the list is split by tune type, and a correction to another type splits it again', async () => {
+    const { __dances } = await import(path.join(tmpDir, 'fake-backend.mjs'));
+    Object.assign(__dances, { 1: 'jig', 2: 'reel', 3: 'slip jig' });
+    const { vm, settle, store, component } = await mountView({ indexLoaded: true });
+    await settle();
+    // Not in the index, so its type comes from the favourite.
+    store.__favourites.push({ result: { settingID: '40', setting: { tune_id: 4, dance: 'slip jig', abc: 'X:1' } } });
+    store.__liveSessions.push(pausedEvening());
+    await vm.refreshPastSessions();
+    vm.selectSession('eve');
+    await component.watch.detectedTuneIDs.call(vm);
+    await settle();
+    assert.deepEqual(vm.detectionRuns.map(r => r.rows.length), [1, 1, 2]);
+    vm.activeDetections[1].selectedTuneId = 1;
+    assert.deepEqual(vm.detectionRuns.map(r => r.rows.length), [2, 2]);
+    for (const id of Object.keys(__dances)) delete __dances[id];
+});
+
+await test('types not known before the index loaded are asked for again when it has', async () => {
+    const { __dances } = await import(path.join(tmpDir, 'fake-backend.mjs'));
+    const { vm, settle, store, bus } = await mountView({ indexLoaded: false });
+    await settle();
+    store.__liveSessions.push(pausedEvening());
+    await vm.refreshPastSessions();
+    vm.selectSession('eve');
+    await vm.loadTuneTypes();
+    assert.deepEqual(vm.detectionRuns.map(r => r.rows.length), [2, 2]);
+    Object.assign(__dances, { 1: 'jig', 2: 'reel' });
+    bus.__fire('indexLoaded');
+    await settle();
+    assert.deepEqual(vm.detectionRuns.map(r => r.rows.length), [1, 1, 2]);
+    for (const id of Object.keys(__dances)) delete __dances[id];
 });
 
 await rm(tmpDir, { recursive: true, force: true });

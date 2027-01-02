@@ -1752,6 +1752,19 @@ class FolkFriendWASMWrapper {
         cb(partners);
     }
 
+    // tune id -> the source's label of its type, for the tunes it is known for.
+    // Empty when the index is unavailable, like every other index call.
+    async dancesFromTuneIDs(tuneIDs, cb) {
+        await this.loadedWASM;
+        const dances = {};
+        if (await this._indexIsUsable()) {
+            for (const id of tuneIDs) {
+                if (this.danceByTune[id]) dances[id] = this.danceByTune[id];
+            }
+        }
+        cb(dances);
+    }
+
     // The tune on screen in the OTHER loaded datasets, by melody and by name
     // (js/otherLibraries.mjs). `dataset` is the tune's own, `contour` and
     // `names` are passed in because a favourite can be on screen while its own

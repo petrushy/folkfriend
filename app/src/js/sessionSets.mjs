@@ -2,9 +2,11 @@
 //
 // A session already falls into the sets it was played in — tunes back to back,
 // separated by breaks — so the list is split into RUNS wherever the gap
-// between one tune and the next is long enough to be a break. A run is only a
-// suggestion: an unrecognised tune in the middle of a set leaves a gap just
-// like a break does, and the user can always tick rows across runs instead.
+// between one tune and the next is long enough to be a break, and wherever the
+// tune type changes: a set is nearly always reels, or jigs, or polskor
+// throughout. A run is only a suggestion: an unrecognised tune in the middle
+// of a set leaves a gap just like a break does, and the user can always tick
+// rows across runs instead.
 
 // How long a gap between two tunes counts as a break between sets. Inside a
 // set the next tune is recognised within a window or so of the last one ending
@@ -12,6 +14,14 @@
 // search does not know is also minutes, and will split a run — that is the
 // cost of not guessing, and ticking across runs is the way round it.
 export const SET_BREAK_SECONDS = 45;
+
+// Some breaks are shorter than that, and two sets of reels then look like one
+// long one. A run of more tunes than a set usually has is therefore split at
+// its longest pause, provided there is one: gaps inside a set measured at most
+// 14 s on the two tagged sessions, unless a tune was missed. With no such pause
+// the music never stopped, and the run stays whole however long it is.
+export const USUAL_SET_TUNES = 4;
+export const SHORT_BREAK_SECONDS = 15;
 
 // A row's identity for SELECTION, which has to survive a live re-cluster. The
 // detection id carries the row's position in the list, so it changes whenever
@@ -40,16 +50,116 @@ export function gapSeconds(previous, next, { windowSeconds = 10 } = {}) {
     return listening;
 }
 
+// The tune types a source's own label can mean. The sources name the same type
+// differently (waltz, vals, stilla vals), and folkwiki's field is free text that
+// may hold two of them, so a label gives a LIST. One that names no type here
+// ("visa", "låt", nothing at all) gives an empty list, which means "not known"
+// and never splits a run.
+//
+// Polska, slängpolska, pols, springlek and polonäs count as one type: which of
+// them a tune is filed under varies between sources, and even between
+// transcriptions of one tune.
+//
+// In order: what one type matched is taken out before the next is tried, so
+// that a slip jig is not also a jig. (No lookbehind: older iPhones refuse to
+// load a file that has one.)
+const TUNE_TYPES = [
+    ['slip jig', /slip ?jig|hop jig/],
+    ['jig', /jig|gigue/],
+    ['reel', /\breel|\bril\b/],
+    ['slide', /\bslide/],
+    ['hornpipe', /hornpipe/],
+    ['strathspey', /strathspey/],
+    ['barndance', /barn ?dance/],
+    ['three-two', /three-two/],
+    ['set dance', /set dance/],
+    ['highland', /highland|\bfling/],
+    ['air', /\bair\b/],
+    ['totakt-pols', /totakt-pols/],
+    ['hambo', /hambo(?!polsk)/],
+    ['polska', /polsk|pols\b|springlek|springar|polon[äe]/],
+    ['polka', /polka|polkett/],
+    ['waltz', /vals|waltz/],
+    ['mazurka', /ma[sz]urka/],
+    ['schottis', /sc?hottis|rh?ei?nl[äæe]n/],
+    ['march', /mars[cj]|march/],
+    ['gånglåt', /gånglåt/],
+    ['skänklåt', /skänklåt/],
+    ['engelska', /engelsk|anglais/],
+    ['kadrilj', /kadrilj|quadrille/],
+    ['långdans', /långdans/],
+    ['menuett', /menuet/],
+    ['halling', /halling/],
+    ['snoa', /snoa/],
+    ['svingedans', /svingedans/],
+    ['galopp', /galop/],
+];
+export function tuneTypes(label) {
+    let text = String(label || '').normalize('NFC').toLowerCase();
+    const found = [];
+    for (const [type, pattern] of TUNE_TYPES) {
+        if (!pattern.test(text)) continue;
+        found.push(type);
+        text = text.replace(pattern, ' ');
+    }
+    return found;
+}
+
+const tuneIDOf = row => String(row.selectedTuneId || row.tuneId);
+
+// The rows that must stay with the row before them, because the two were played
+// as part of a set the user has saved. Sets of mixed types and very long ones
+// are unlikely, not wrong, and one the user has made is not to be taken apart.
+function joinedBySavedSets(rows, savedSets) {
+    const joined = new Set();
+    for (const tunes of savedSets) {
+        for (let start = 0; start < rows.length; start++) {
+            const seen = new Set();
+            let end = start;
+            while (end < rows.length && tunes.has(tuneIDOf(rows[end]))) seen.add(tuneIDOf(rows[end++]));
+            if (seen.size === tunes.size) for (let i = start + 1; i < end; i++) joined.add(i);
+            if (end > start) start = end;
+        }
+    }
+    return joined;
+}
+
 // Splits rows (in played order) into runs: [{ start, end }] with `end`
 // inclusive, covering every row exactly once.
-export function groupIntoRuns(rows, { breakSeconds = SET_BREAK_SECONDS, windowSeconds = 10 } = {}) {
+//
+//   typeOf(row)  the source's label of the row's tune type, '' if not known
+//   savedSets    the user's sets, each as a Set of tune ids (setTuneIDs)
+export function groupIntoRuns(rows, {
+    breakSeconds = SET_BREAK_SECONDS, windowSeconds = 10, typeOf = () => '', savedSets = [],
+} = {}) {
+    const gaps = rows.map((row, i) => (i ? gapSeconds(rows[i - 1], row, { windowSeconds }) : Infinity));
+    const joined = joinedBySavedSets(rows, savedSets);
+
     const runs = [];
+    let types = [];   // what the current run can still be; empty: not known yet
     rows.forEach((row, index) => {
-        const run = runs[runs.length - 1];
-        if (run && gapSeconds(rows[index - 1], row, { windowSeconds }) < breakSeconds) run.end = index;
-        else runs.push({ start: index, end: index });
+        const own = tuneTypes(typeOf(row));
+        const shared = types.filter(type => own.includes(type));
+        const sameType = !types.length || !own.length || shared.length > 0;
+        if (gaps[index] < breakSeconds && (sameType || joined.has(index))) {
+            runs[runs.length - 1].end = index;
+            if (own.length) types = shared.length ? shared : own;
+        } else {
+            runs.push({ start: index, end: index });
+            types = own;
+        }
     });
-    return runs;
+
+    const splitLong = ({ start, end }) => {
+        if (end - start + 1 <= USUAL_SET_TUNES) return [{ start, end }];
+        let at = -1;
+        for (let i = start + 1; i <= end; i++) {
+            if (!joined.has(i) && gaps[i] >= SHORT_BREAK_SECONDS && (at < 0 || gaps[i] > gaps[at])) at = i;
+        }
+        if (at < 0) return [{ start, end }];
+        return [...splitLong({ start, end: at - 1 }), ...splitLong({ start: at, end })];
+    };
+    return runs.flatMap(splitLong);
 }
 
 // Which setting of a tune goes into a set. `candidates` is what

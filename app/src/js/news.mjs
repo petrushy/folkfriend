@@ -26,6 +26,7 @@ export const NEWS = Object.freeze([{
         { name: 'Preferred source', to: '/settings', text: 'With more than one tune database turned on, choose which one comes first when two tunes match almost equally well.' },
         { name: 'Back arrow', text: 'Goes to the page you came from, and never out of the app. The menu is now on every page.' },
         { name: 'Favourites', to: '/favourites', text: 'A favourite opens with its own version at the top of the screen, and going back returns to the same place in the list.' },
+        { name: 'Sets in a session', to: '/session-analysis', text: 'The sets suggested from a session\'s tune list now hold one type of tune each, and long ones are split at the longest pause. Sets you have saved are not changed.' },
         { name: 'Introduction', to: '/settings', text: 'The main features in short steps. Shown on a new device, and opened from Settings.' },
     ],
 }, {

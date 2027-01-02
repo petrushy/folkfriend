@@ -36,6 +36,20 @@ export function indexSetsByTune(sets) {
     return result;
 }
 
+// The distinct tune ids of a saved set, or null when the set says nothing about
+// what was played together: deleted, fewer than two tunes, or an entry whose
+// tune cannot be told.
+export function setTuneIDs(set) {
+    if (!set || set.deleted || !Array.isArray(set.entries)) return null;
+    const tunes = new Set();
+    for (const entry of set.entries) {
+        const tuneID = entry && entry.result && entry.result.setting && entry.result.setting.tune_id;
+        if (tuneID == null) return null;
+        tunes.add(String(tuneID));
+    }
+    return tunes.size < 2 ? null : tunes;
+}
+
 // The saved sets a run of the session played IN FULL: every tune of the set
 // is among the run's tunes. A set with fewer than two distinct tunes says
 // nothing about a run and is never matched, nor is one with an entry whose
@@ -46,15 +60,8 @@ export function setsPlayedInRun(sets, tuneIDs) {
     const run = new Set(tuneIDs.map(String));
     const result = [];
     for (const set of sets || []) {
-        if (!set || set.deleted || !Array.isArray(set.entries)) continue;
-        const tunes = new Set();
-        let unknown = false;
-        for (const entry of set.entries) {
-            const tuneID = entry && entry.result && entry.result.setting && entry.result.setting.tune_id;
-            if (tuneID == null) { unknown = true; break; }
-            tunes.add(String(tuneID));
-        }
-        if (unknown || tunes.size < 2) continue;
+        const tunes = setTuneIDs(set);
+        if (!tunes) continue;
         if (![...tunes].every(id => run.has(id))) continue;
         result.push({ id: set.id, name: set.name, exact: tunes.size === run.size });
     }

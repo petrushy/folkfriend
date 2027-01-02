@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import {
     SET_BREAK_SECONDS, selectionKey, gapSeconds, groupIntoRuns, pickSetting, setNameFromSession,
+    tuneTypes, USUAL_SET_TUNES, SHORT_BREAK_SECONDS,
 } from '../src/js/sessionSets.mjs';
 
 let passed = 0;
@@ -56,6 +57,72 @@ test('a row with no wall-clock stamps falls back to the listening clock', () => 
     const a = row(0, 130, { startedAtMs: T, endedAtMs: T + 120000 });
     const b = row(131, 260);
     assert.equal(gapSeconds(a, b), 1);
+});
+
+console.log('\none tune type to a set');
+
+// Tunes back to back (or after `gap`), each [type, gap before it].
+const play = list => {
+    let at = 0;
+    return list.map(([dance, gap = 0], i) => {
+        const r = row(at + gap, at + gap + 100, { tuneId: i + 1, dance });
+        at += gap + 100;
+        return r;
+    });
+};
+const sizes = (rows, options = {}) =>
+    groupIntoRuns(rows, { typeOf: r => r.dance, ...options }).map(r => r.end - r.start + 1);
+
+test('a change of type starts the next set, with no break at all', () => {
+    assert.deepEqual(sizes(play([['jig'], ['jig'], ['jig'], ['reel'], ['reel']])), [3, 2]);
+    assert.deepEqual(sizes(play([['jig'], ['slip jig']])), [1, 1]);
+});
+
+test('a tune whose type is not known never splits a set, nor hides a change', () => {
+    assert.deepEqual(sizes(play([['reel'], [''], ['reel'], ['visa'], [undefined]])), [5]);
+    assert.deepEqual(sizes(play([['reel'], [''], ['jig']])), [2, 1]);
+});
+
+test('the sources\' different names for one type are one type', () => {
+    assert.deepEqual(sizes(play([['waltz'], ['vals'], ['stilla vals']])), [3]);
+    assert.deepEqual(sizes(play([['polska'], ['slängpolska'], ['rörospols'], ['polonäs']])), [4]);
+    assert.deepEqual(tuneTypes('slip jig'), ['slip jig']);
+    assert.deepEqual(tuneTypes('hambopolska'), ['polska']);
+    assert.deepEqual(tuneTypes('totakt-pols'), ['totakt-pols'], 'in two, not a polska');
+    assert.deepEqual(tuneTypes('hamburgerpolka'), ['polka']);
+    assert.deepEqual(tuneTypes('[[!polska]] ([[!visa]])'), ['polska']);
+    assert.deepEqual(tuneTypes('Rheinlænder'), tuneTypes('schottis'));
+    assert.deepEqual(tuneTypes('visa'), []);
+});
+
+test('a label with two types joins either, but does not bridge them', () => {
+    assert.deepEqual(sizes(play([['engelska'], ['engelska / gigue'], ['engelska']])), [3]);
+    assert.deepEqual(sizes(play([['engelska'], ['engelska / gigue'], ['jig']])), [2, 1]);
+});
+
+test('a mixed set the user has saved stays together', () => {
+    const rows = play([['jig'], ['jig'], ['reel'], ['reel']]);
+    assert.deepEqual(sizes(rows), [2, 2]);
+    assert.deepEqual(sizes(rows, { savedSets: [new Set(['1', '2', '3', '4'])] }), [4]);
+    assert.deepEqual(sizes(rows, { savedSets: [new Set(['2', '3', '9'])] }), [2, 2], 'not played in full');
+});
+
+console.log('\nsets too long to be one');
+
+test('a long run is split at its longest pause', () => {
+    const reels = gaps => play(gaps.map(g => ['reel', g]));
+    assert.deepEqual(sizes(reels([0, 0, 0, 0, 20, 0, 0])), [4, 3]);
+    assert.deepEqual(sizes(reels([0, 0, 16, 0, 30, 0, 0])), [4, 3], 'the longest, not the first');
+    assert.deepEqual(sizes(reels([0, 0, 0, 20, 0, 0, 20, 0, 0])), [3, 3, 3]);
+});
+
+test('a run of the usual length keeps its pauses, and one without a pause stays whole', () => {
+    const reels = gaps => play(gaps.map(g => ['reel', g]));
+    assert.equal(USUAL_SET_TUNES, 4);
+    assert.deepEqual(sizes(reels([0, 0, 30, 0])), [4]);
+    assert.deepEqual(sizes(reels([0, 0, 0, SHORT_BREAK_SECONDS - 1, 0, 0, 0])), [7]);
+    const all = new Set(['1', '2', '3', '4', '5', '6']);
+    assert.deepEqual(sizes(reels([0, 0, 0, 30, 0, 0]), { savedSets: [all] }), [6], 'a saved long set');
 });
 
 console.log('\nselection');

@@ -129,6 +129,15 @@ the tune. Remove is an × icon now, to make room. Pure rules in
   accept any tune list, so no rules deploy is needed.
 - **An unrecognised tune mid-set leaves a gap like a break and splits the run.**
   Runs are a suggestion; ticking across runs is the way round it.
+- **A run holds one tune type, and a long run is split at its longest pause**
+  (January 2027, both asked for by Petrus: mixed sets and sets of seven are very
+  unlikely). Types come from the worker (`dancesFromTuneIDs`), else from a
+  favourite; `tuneTypes` brings the sources' names together, and a tune whose
+  type is not known never splits a run. A run of more than four tunes is split
+  at its longest gap of at least 15 s; with no such gap it stays whole. A saved
+  set played in full is exempt from both, so a mixed set made by hand stays
+  together. A tune wrongly recognised as another type does split the set;
+  correcting it joins the set again.
 
 Tests: `sessionSets.test.mjs` (10), `addToSetDialog.test.mjs` (6), 7 cases in
 `sessionAnalysisView.test.mjs`, wall-clock merges in `sessionAnalysis.test.mjs`,
@@ -136,8 +145,17 @@ Tests: `sessionSets.test.mjs` (10), `addToSetDialog.test.mjs` (6), 7 cases in
 `e2e/session-workspace.mjs`. Verified by mutation: no favourite priority,
 listening clock only, keying ticks by row id, `savedTunes` dropping the span,
 either merge dropping it, no tick pruning, and adding a scoreless tune as a
-stub each fail. ⚠️ The 45 s is a guess, not measured on the tagged sessions;
-`scoreTaggedSession.mjs` has the break tags to calibrate it against.
+stub each fail.
+
+Measured January 2027 on the two tagged sessions (97 detected rows, 34 tagged
+sets, one of them of more than four tunes): inside a set the gap is -8 to 14 s,
+and 34 s or more where a tune was missed; between sets it is 6 s and up. So no
+single limit separates them. On the gap alone, 8 neighbouring sets were joined
+and 3 split, with runs of 6, 7, 7 and 8 tunes in the first session; with the
+type and length rules 1 is joined, 9 are split, and no run is over four tunes.
+The new splits are mostly a tune filed or recognised as another type (a
+barndance among hornpipes) and one set that really was mixed. Lowering the limit
+to 15 s as well removes the last join and costs two more splits.
 
 ⚠️ `e2e/session-workspace.mjs` (not in `test:e2e`) fails at its Dropbox step,
 independently of this: its fixture caches audio as `blob`, which

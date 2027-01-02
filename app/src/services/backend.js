@@ -539,6 +539,13 @@ class FFBackend {
         });
     }
 
+    async dancesFromTuneIDs(tuneIDs) {
+        return new Promise((resolve, reject) => {
+            this.folkfriendWorker.dancesFromTuneIDs(tuneIDs, Comlink.proxy(resolve))
+                .catch(reject);
+        });
+    }
+
     async otherLibraryMatches(tune) {
         return new Promise((resolve, reject) => {
             this.folkfriendWorker.otherLibraryMatches(tune, Comlink.proxy(resolve))

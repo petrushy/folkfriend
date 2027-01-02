@@ -1015,7 +1015,7 @@ import { largestMp3Bytes } from '@/js/mp3Convert.mjs';
 import { conversion, isHeavyHere } from '@/services/mp3Conversion.js';
 import { hasSound } from '@/js/mutedAudio.mjs';
 import { groupIntoRuns, selectionKey, setNameFromSession } from '@/js/sessionSets.mjs';
-import { setsPlayedInRun } from '@/js/setMembership.mjs';
+import { setsPlayedInRun, setTuneIDs } from '@/js/setMembership.mjs';
 import {
     defaultImportStart, fromDateTimeLocal, nameFromFileName, shouldImportAsMp3, toDateTimeLocal,
 } from '@/js/sessionImport.mjs';
@@ -1138,6 +1138,9 @@ export default {
             // re-cluster, where a row's id does not.
             selectedRowKeys: [],
             tuneSets: [],
+            // tune id -> the source's label of its type ('' once asked for and
+            // not known), which is what splits the list by type.
+            tuneTypeLabels: {},
             icons: {
                 plan: mdiCalendarPlus,
                 more: mdiDotsVertical,
@@ -1223,6 +1226,7 @@ export default {
         // figure and offers ▶ on rows whose audio is not there.
         audioSessionId() { this.refreshAudioSessions(); this.storagePanel = undefined; },
         sessionNeedsReview(value) { if (value) this.storagePanel = 0; },
+        detectedTuneIDs() { this.loadTuneTypes(); },
         // A ticked row that has gone (removed, merged into its neighbour by a
         // re-cluster) is dropped rather than resurfacing later.
         activeDetections(rows) {
@@ -1245,13 +1249,22 @@ export default {
             if (this.viewMode === 'history') return this.savedDetections;
             return this.viewMode === 'file' ? this.file.detections : this.live.detections;
         },
+        // As one string, so that the watcher fires when a tune is new or
+        // corrected and not on every live update.
+        detectedTuneIDs() {
+            return [...new Set(this.activeDetections.map(r => r.selectedTuneId || r.tuneId).filter(Boolean))].join(',');
+        },
         // The list split into the sets it was played in. Runs of one tune
         // get no header and no number.
         detectionRuns() {
             const rows = this.activeDetections;
             const windowSeconds = this.viewMode === 'history' ? 10 : (Number(this.analysisSettings.windowSeconds) || 10);
             let number = 0;
-            return groupIntoRuns(rows, { windowSeconds }).map(run => {
+            return groupIntoRuns(rows, {
+                windowSeconds,
+                typeOf: r => this.tuneTypeLabels[r.selectedTuneId || r.tuneId],
+                savedSets: this.tuneSets.map(setTuneIDs).filter(Boolean),
+            }).map(run => {
                 const runRows = rows.slice(run.start, run.end + 1);
                 const played = setsPlayedInRun(this.tuneSets, runRows.map(r => r.selectedTuneId || r.tuneId));
                 // A run that IS a saved set is called by its name; one that
@@ -1452,6 +1465,7 @@ export default {
         eventBus.$on('openCurrentSession', this._onOpenCurrent);
         this._onIndexLoaded = () => {
             this.indexLoaded = true;
+            this.loadTuneTypes({ again: true });
         };
 
         // Live analysis events
@@ -2608,6 +2622,25 @@ export default {
         async loadTuneSets() {
             try { this.tuneSets = await store.getTuneSets(); }
             catch (e) { this.tuneSets = []; }
+        },
+        // The types of the tunes in the list: from the loaded index, else from
+        // a favourite, which carries its own. `again` also asks for those not
+        // known last time, when a different index has been loaded.
+        async loadTuneTypes({ again = false } = {}) {
+            const ids = this.detectedTuneIDs.split(',')
+                .filter(id => id && (again ? !this.tuneTypeLabels[id] : this.tuneTypeLabels[id] === undefined));
+            if (!ids.length) return;
+            let found = {};
+            try { found = await ffBackend.dancesFromTuneIDs(ids); }
+            catch (e) { console.warn('Tune types not available', e); }
+            const favourites = await store.getFavourites();
+            for (const { result } of favourites) {
+                const setting = result && result.setting;
+                if (setting && setting.dance && !found[setting.tune_id]) found[setting.tune_id] = setting.dance;
+            }
+            const labels = { ...this.tuneTypeLabels };
+            for (const id of ids) labels[id] = found[id] || labels[id] || '';
+            this.tuneTypeLabels = labels;
         },
         _setSourceLabel() {
             if (this.viewMode === 'file') {

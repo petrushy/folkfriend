@@ -177,15 +177,16 @@ try {
     // Making sets from a session. Two sets, the second after a break the
     // session was PAUSED through — invisible on the listening clock, seen on
     // the wall clock. No tune database is loaded, so the tunes are starred:
-    // a favourite carries the score a set entry needs.
+    // a favourite carries the score a set entry needs, and its type. The fifth
+    // follows straight on, but is a jig after reels, so it is in neither set.
     await evaluate(`(async () => {
         const T = 1757000000000;
         const tune = (n, start, at) => ({ tuneId: 900 + n, settingId: String(9000 + n), title: 'Set tune ' + n,
             startSeconds: start, endSeconds: start + 130, startedAtMs: at, endedAtMs: at + 120000, bestScore: 0.9 });
         const evening = { id: 'set-evening', name: 'Set evening', customName: true, startedAt: T, listenedSeconds: 520,
-            endedAt: T + 1200000, tunes: [tune(1, 0, T), tune(2, 131, T + 131000), tune(3, 262, T + 900000), tune(4, 393, T + 1031000)] };
-        const favourites = [1, 2, 3, 4].map(n => ({ timestamp: T, result: { settingID: 9000 + n, displayName: 'Set tune ' + n,
-            setting: { tune_id: 900 + n, setting_id: 9000 + n, mode: 'Dmajor', dance: 'reel', abc: 'X:1\\nK:D\\nABcd|' } } }));
+            endedAt: T + 1200000, tunes: [tune(1, 0, T), tune(2, 131, T + 131000), tune(3, 262, T + 900000), tune(4, 393, T + 1031000), tune(5, 524, T + 1162000)] };
+        const favourites = [1, 2, 3, 4, 5].map(n => ({ timestamp: T, result: { settingID: 9000 + n, displayName: 'Set tune ' + n,
+            setting: { tune_id: 900 + n, setting_id: 9000 + n, mode: 'Dmajor', dance: n === 5 ? 'jig' : 'reel', abc: 'X:1\\nK:D\\nABcd|' } } }));
         await new Promise((resolve, reject) => {
             const r = indexedDB.open('keyval-store');
             r.onsuccess = () => { const db = r.result; const tx = db.transaction('keyval', 'readwrite'); const st = tx.objectStore('keyval');
