@@ -49,6 +49,13 @@
             </v-chip>
             <TuneBackgroundButton class="ma-1" :tuneID="tuneID" :displayName="name || displayName" :sourceUrl="folkwikiSourceUrl" />
             <SetPartnersButton class="ma-1" chip :tuneID="tuneID" :title="name || displayName" />
+            <OtherLibrariesButton
+                class="ma-1"
+                :title="name"
+                :names="[name, ...displayableAliases, tuneCustomName]"
+                :contour="currentSettingForSource ? currentSettingForSource.contour : ''"
+                :dataset="ownDataset"
+            />
         </v-container>
 
         <v-container v-if="geoTaggingOn" class="heardAt py-1">
@@ -393,6 +400,7 @@ import liveAnalysisService from '@/services/liveAnalysis.js';
 import TuneBackgroundButton from '@/components/TuneBackgroundButton.vue';
 import { indexSetsBySetting } from '@/js/setMembership.mjs';
 import SetPartnersButton from '@/components/SetPartnersButton.vue';
+import OtherLibrariesButton from '@/components/OtherLibrariesButton.vue';
 import { formatDate } from '@/js/dateFormat.mjs';
 import { fallbackReason } from '@/js/fallbackReason.mjs';
 import { hasChords, preferChordedVersion } from '@/js/chordVersion.mjs';
@@ -406,7 +414,7 @@ const TUNE_INDEX_WAIT_MS = 20000;
 
 export default {
     name: 'TuneView',
-    components: { AbcDisplay, TuneBackgroundButton, SetPartnersButton, TunePlaceDialog },
+    components: { AbcDisplay, TuneBackgroundButton, SetPartnersButton, OtherLibrariesButton, TunePlaceDialog },
     props: {
         tuneID: {
             type: String,
@@ -550,6 +558,9 @@ export default {
         dataset() {
             const selectedSetting = this.currentSettingForSource;
             return (selectedSetting && selectedSetting.dataset) || '';
+        },
+        ownDataset() {
+            return datasetForTuneID(this.tuneID, this.dataset);
         },
         sourceName() {
             return sourceNameForTuneID(this.tuneID, this.dataset);

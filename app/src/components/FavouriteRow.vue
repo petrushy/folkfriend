@@ -25,6 +25,19 @@
                 <v-row class="pb-0 pt-0">
                     <v-col class="py-0 tune-meta">
                         {{ descriptor }}
+                        <!-- On this line it takes no width from the buttons, so
+                             phones get it too. -->
+                        <v-icon
+                            v-if="hasChords"
+                            x-small
+                            class="favourite-chords ml-1"
+                            role="img"
+                            aria-hidden="false"
+                            aria-label="Has chords"
+                            title="Has chords"
+                        >
+                            $vuetify.icons.tabChord
+                        </v-icon>
                     </v-col>
                 </v-row>
             </v-container>
@@ -217,6 +230,8 @@ export default {
         sets: { type: Array, default: () => [] },
         allTags: { type: Array, default: () => [] },
         setting: { type: Object, default: null },
+        // Passed in because the grouped lists do not bind `setting`.
+        hasChords: { type: Boolean, default: false },
         // How many saved sessions hold a playable recording of this TUNE (any
         // setting of it). Zero hides the ▶.
         recordingCount: { type: Number, default: 0 },

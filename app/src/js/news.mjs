@@ -9,23 +9,20 @@
 //   items: { name, text, to }, where `to` is the app page to open, if it has one
 
 export const NEWS = Object.freeze([{
-    id: 12,
-    date: '2027-01-02',
-    title: 'Loop a part or a few bars',
-    items: [
-        { name: 'Loop', text: 'Loop under a score repeats the whole tune. Choose A or B to repeat that part, or tap the first and last bar in the score to repeat only those.' },
-        { name: 'Count-in', text: 'Under Sound: one bar of clicks before each time round.' },
-        { name: 'New controls', text: 'The controls of a tune are now in one row at the bottom of the screen. Volumes, transposing and your instrument are under Sound, and the speed is under Speed.' },
-    ],
-}, {
     id: 11,
     date: '2027-01-02',
     title: 'Play-along, tuner and metronome',
     items: [
+        { name: 'Loop', text: 'Loop under a score repeats the whole tune. Choose A or B to repeat that part, or tap the first and last bar in the score to repeat only those.' },
+        { name: 'Count-in', text: 'Under Sound: one bar of clicks before each time round.' },
+        { name: 'New controls', text: 'The controls of a tune are now in one row at the bottom of the screen. Volumes, transposing and your instrument are under Sound, and the speed is under Speed.' },
+        { name: 'Other libraries', text: 'On a tune\'s page, find it in the other tune databases you use, by name and by melody in any key. Search results now show which database each tune is from.' },
         { name: 'Play-along', text: 'When the app plays a tune as MIDI and the tune has chords, you can turn down the melody and practise it over the chords.' },
         { name: 'Follow', text: 'Follow under a score now also works when the app plays the tune as MIDI: it marks the line as well as the note.' },
         { name: 'Tuner', to: '/tuner', text: 'In the menu. Equal temperament, pure fifths, just intonation or quarter-comma meantone.' },
         { name: 'Metronome', text: 'Tap its icon at the top of any page. It knows the meters in the tune databases, and can speed up by itself while you practise.' },
+        { name: 'Filter by source and chords', to: '/favourites', text: 'Show only the favourites from one tune database, or only those with chords. A chord symbol marks them in the list.' },
+        { name: 'Preferred source', to: '/settings', text: 'With more than one tune database turned on, choose which one comes first when two tunes match almost equally well.' },
     ],
 }, {
     id: 10,

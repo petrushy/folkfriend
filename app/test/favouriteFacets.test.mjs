@@ -1,4 +1,4 @@
-// Tune-type and key filters for Favourites (src/js/favouriteFacets.mjs).
+// Tune-type, key, source and chord filters for Favourites (src/js/favouriteFacets.mjs).
 //
 // The rule worth pinning is the combination: OR within a facet (a setting has
 // one type and one key, so AND there filters to nothing on the second chip),
@@ -18,6 +18,9 @@ import {
     matchesFacets,
     scopedOptions,
     shuffleKey,
+    tuneSourceOf,
+    tuneHasChords,
+    sourceOptions,
 } from '../src/js/favouriteFacets.mjs';
 
 const fav = (dance, mode) => ({ result: { settingID: Math.random(), setting: { dance, mode } } });
@@ -109,5 +112,38 @@ test('shuffleKey is stable per seed, varies across seeds, stays in [0,1)', () =>
     for (let i = 0; i < 200; i++) { const k = shuffleKey(i, 3); assert.ok(k >= 0 && k < 1); }
     const order = seed => [...Array(20).keys()].sort((a, b) => shuffleKey(a, seed) - shuffleKey(b, seed)).join();
     assert.notEqual(order(1), order(2));
+});
+
+const from = setting => ({ result: { settingID: '1', setting } });
+
+test('source comes from the label, and from the tune id for an old favourite', () => {
+    assert.equal(tuneSourceOf(from({ tune_id: '12', dataset: 'folkwiki' })), 'folkwiki');
+    assert.equal(tuneSourceOf(from({ tune_id: '12' })), 'thesession');
+    assert.equal(tuneSourceOf(from({ tune_id: '3000000001' })), 'norbeck');
+    assert.equal(tuneSourceOf(from({ dataset: 'mine', tune_id: '12' })), 'mine');
+    assert.equal(tuneSourceOf(from({})), null);
+    assert.equal(tuneSourceOf(null), null);
+});
+
+test('source options are named and counted', () => {
+    const items = [from({ tune_id: '1' }), from({ tune_id: '2' }), from({ tune_id: '9', dataset: 'folkwiki' })];
+    assert.deepEqual(sourceOptions(items), [
+        { value: 'thesession', label: 'The Session', count: 2 },
+        { value: 'folkwiki', label: 'Folkwiki', count: 1 },
+    ]);
+});
+
+test('OR within sources, AND with chords; annotations are not chords', () => {
+    const chorded = from({ tune_id: '1', abc: '"G"GAB "D7"d2d' });
+    const plain = from({ tune_id: '2000000', abc: '"^slide"GAB d2d' });
+    assert.equal(tuneHasChords(chorded), true);
+    assert.equal(tuneHasChords(plain), false);
+    assert.equal(tuneHasChords(from({ tune_id: '1' })), false);
+    const keep = (sources, chordsOnly) => [chorded, plain].filter(i => matchesFacets(i, [], [], sources, chordsOnly));
+    assert.deepEqual(keep([], false), [chorded, plain]);
+    assert.deepEqual(keep(['thesession', 'folkwiki'], false), [chorded, plain]);
+    assert.deepEqual(keep(['folkwiki'], false), [plain]);
+    assert.deepEqual(keep([], true), [chorded]);
+    assert.deepEqual(keep(['folkwiki'], true), []);
 });
 console.log(`favouriteFacets: ${passed} passed`);

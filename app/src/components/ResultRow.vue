@@ -28,7 +28,7 @@
                 </v-row>
                 <v-row class="pb-0 pt-0">
                     <v-col class="py-0 descriptor">
-                        {{ descriptor }}
+                        {{ descriptor }}<span class="source"> · {{ source }}</span>
                     </v-col>
                     <v-col
                         v-show="score !== null"
@@ -120,6 +120,7 @@ import { mdiStar, mdiStarOutline, mdiPlaylistPlus } from '@mdi/js';
 import eventBus from '@/eventBus.js';
 import ABCJS from 'abcjs';
 import utils from '@/js/utils.js';
+import { datasetDisplayName, datasetForTuneID } from '@/js/source.mjs';
 import store from '@/services/store.js';
 import ffBackend from '@/services/backend.js';
 import geoService from '@/services/geo.js';
@@ -170,6 +171,10 @@ export default {
     computed: {
         descriptor: function () {
             return utils.parseDisplayableDescription(this.setting);
+        },
+        // Two databases often hold a tune of the same name.
+        source() {
+            return datasetDisplayName(datasetForTuneID(this.setting.tune_id, this.setting.dataset));
         },
         name: function () {
             return utils.parseDisplayableName(this.displayName);
@@ -382,6 +387,11 @@ export default {
 
 .descriptor {
   font-style: italic;
+}
+
+.source {
+  font-style: normal;
+  opacity: 0.75;
 }
 
 .descriptor::first-letter {

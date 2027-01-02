@@ -3,6 +3,7 @@ import store from '@/services/store.js';
 import router from '@/router/index.js';
 import eventBus from '@/eventBus';
 import ffConfig from '@/ffConfig.js';
+import { biasResultsTowardSource, preferSourceAmongSameNames } from '@/js/biasResults.mjs';
 import {
     HistoryItem
 } from '@/js/schema';
@@ -375,7 +376,8 @@ class FFBackend {
                 return;
             }
 
-            store.state.lastResults = queryResults;
+            store.state.lastResults = biasResultsTowardSource(
+                queryResults, store.userSettings.preferredDataset);
 
             router.push({
                 name: 'results'
@@ -403,7 +405,7 @@ class FFBackend {
     async runNameQuery(query) {
         return new Promise(resolve => {
             this.folkfriendWorker.runNameQuery(query, Comlink.proxy(response => {
-                resolve(response);
+                resolve(preferSourceAmongSameNames(response, store.userSettings.preferredDataset));
             })).catch(e => {
                 console.error('runNameQuery failed in the worker', e);
                 resolve([]);
@@ -535,6 +537,13 @@ class FFBackend {
     async setPartnersFromTuneID(tuneID) {
         return new Promise((resolve, reject) => {
             this.folkfriendWorker.setPartnersFromTuneID(tuneID, Comlink.proxy(resolve))
+                .catch(reject);
+        });
+    }
+
+    async otherLibraryMatches(tune) {
+        return new Promise((resolve, reject) => {
+            this.folkfriendWorker.otherLibraryMatches(tune, Comlink.proxy(resolve))
                 .catch(reject);
         });
     }

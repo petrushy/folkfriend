@@ -60,8 +60,14 @@
             <v-text-field
                 v-model="filter"
                 label="Find a set by name, tune or tag"
-                clearable
-            />
+            >
+                <template
+                    v-if="filter"
+                    #append
+                >
+                    <ClearTextButton @clear="filter = ''" />
+                </template>
+            </v-text-field>
             <div
                 v-if="allTags.length"
                 class="d-flex flex-wrap align-center mb-3"
@@ -365,6 +371,7 @@ import eventBus from '@/eventBus';
 import { keyLabel, typeLabel } from '@/js/favouriteFacets.mjs';
 import utils from '@/js/utils';
 import AbcDisplay from '@/components/AbcDisplay';
+import ClearTextButton from '@/components/ClearTextButton.vue';
 import SetScoreView from '@/components/SetScoreView.vue';
 import SetRow from '@/components/SetRow.vue';
 import SetPartnersButton from '@/components/SetPartnersButton';
@@ -372,7 +379,7 @@ import { mdiArrowUp, mdiArrowDown, mdiClose, mdiStar, mdiDotsVertical } from '@m
 
 export default {
     name: 'SetsView',
-    components: { AbcDisplay, SetPartnersButton, SetRow, SetScoreView },
+    components: { AbcDisplay, ClearTextButton, SetPartnersButton, SetRow, SetScoreView },
     beforeRouteLeave(to, from, next) {
         next(!this.busy && (!this.dirty || window.confirm('Discard unsaved changes to this set?')));
     },

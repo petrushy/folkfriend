@@ -59,7 +59,7 @@ export default {
     ensureRecording() { return Promise.resolve(false); },
 };`;
 
-const FAKE_STORE = `export default { userSettings: {}, state: { indexLoaded: true }, async addSighting() {} };`;
+const FAKE_STORE = `export default globalThis.__ffStore = { userSettings: {}, state: { indexLoaded: true }, async addSighting() {} };`;
 const FAKE_EVENTBUS = `
 export const __emits = [];
 export default { $emit(name, payload) { __emits.push({ name, payload }); }, $on() {}, $off() {} };
@@ -215,6 +215,31 @@ await test('a fast step holds a new tune back until its windows span enough audi
     service._windowMatches.push(match(3, 20, 0.5));
     service._recluster();
     assert.deepEqual(service.detections.map(d => d.tuneId), [1, 3]);
+});
+
+console.log('\nthe preferred source');
+
+await test('wins a near tie, but not over the tune already heard, and the early-release rule sees the raw ranking', async () => {
+    const { service } = await loadService();
+    const row = (id, score, dataset) => ({
+        setting: { tune_id: id, dataset }, setting_id: id * 10, score, display_name: `tune-${id}` });
+    const heard = (...results) => service._matchFrom(
+        { contour: 'abcdefgh'.repeat(4), results }, results, Date.now(), service.options);
+    const nearTie = [row(1, 0.70, 'thesession'), row(2, 0.67, 'folkwiki')];
+
+    assert.equal(heard(...nearTie).tuneId, 1, 'no preference: the best score');
+    globalThis.__ffStore.userSettings.preferredDataset = 'folkwiki';
+    const won = heard(...nearTie);
+    assert.equal(won.tuneId, 2);
+    assert.equal(won.score, 0.67, 'the real score');
+    assert.equal(won.releaseLiveTitle, false, 'a near tie is not a clear win');
+    assert.equal(heard(row(1, 0.42, 'thesession'), row(2, 0.39, 'folkwiki')).tuneId, 1,
+        'a result too weak to count must not hide one that does');
+
+    play(service, 1, 0, 6);
+    service.isListening = false;
+    assert.equal(service._biasTargetTuneId(), 1);
+    assert.equal(heard(...nearTie).tuneId, 1, 'the tune being played is kept');
 });
 
 console.log('\nrejecting the tune on screen');
