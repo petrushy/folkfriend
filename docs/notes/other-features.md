@@ -256,3 +256,37 @@ Users can star individual settings to save them to a persistent Favourites list.
 **Data model:** Favourites are stored in IndexedDB under the key `'favouriteItems'` as an array of `FavouriteItem` objects: `{ result: { settingID, setting, displayName }, timestamp }`.
 
 **Type convention:** `setting_id` / `settingID` is consistently an integer throughout. Prop types in `ResultRow`, `FavouriteRow`, and `Tune.vue` are all `Number`.
+
+### Metronome (January 2027)
+
+The metronome icon in the app bar (`MetronomeButton.vue`) opens a small panel:
+start/stop, tempo, meter and **Speed up**. It ticks on across pages until stopped. The metronome
+icon beside a score's speed slider opens the same panel, set to that tune's meter
+and the speed the score plays at.
+
+- **It plays a file, not a timer.** `js/metronome.mjs` writes an hour of
+  clicks at their exact samples and `services/metronome.js` loops it in an
+  `<audio>` element. Page load, a search or a throttled tab cannot move a
+  click. Do not replace it with `setInterval`, or with Web Audio, which iOS
+  stops when the screen locks.
+- Click times are rounded from the exact time, never added up.
+- Where the file starts again there is a gap: 11 ms in Chrome, 1.4 s in the
+  iOS 18.5 simulator. Hence an hour, in 8-bit samples at 11 kHz (40 MB).
+- A new tempo or meter makes a new file, which starts on beat one.
+- **Speed up** starts at the main tempo, goes `step` faster after every `bars`
+  bars, and stays at the top. The rise is written into the file too. A slow
+  rise can last hours, so it is split into files of about an hour that
+  end where the tempo changes, each started by the `ended` event of the one
+  before. Stopping and starting, or changing a setting, begins it again.
+- 6/8, 9/8 and 12/8 count dotted quarters. Additive meters (`2+2+3/16`) click
+  each group, and the tempo counts the short one. Other odd meters click every
+  note, because the data does not say how they divide.
+- The lock-screen card is left to a session recording that is playing. The
+  recording player sets its title and buttons again on every play, since the
+  metronome may have taken them.
+- The app crashes in the iOS 26.3 simulator while the WASM detector loads, with
+  or without the metronome; 18.5 works.
+- The settings are this device's own (`localStorage` `'metronome'`).
+
+Tests: `metronome.test.mjs`, and `npm run test:metronome` on the built app,
+which records what Chrome really plays and measures the clicks.

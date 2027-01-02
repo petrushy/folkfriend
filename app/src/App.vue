@@ -186,6 +186,7 @@
                     title="A fork of FolkFriend by Tom Wyllie"
                 >fork</span>
             </div>
+            <MetronomeButton class="mr-4" />
             <!-- The live view, one tap from any page. Opening it only listens;
                  it never starts or resumes a session (services/liveView.js). -->
             <v-progress-circular
@@ -328,12 +329,13 @@ import liveAnalysisService from '@/services/liveAnalysis.js';
 import LiveViewHost from '@/components/LiveViewHost.vue';
 import { liveView, openLiveView } from '@/services/liveView.js';
 import { installState } from '@/services/installPrompt.js';
+import MetronomeButton from '@/components/MetronomeButton.vue';
 import SessionAudioPlayer from '@/components/SessionAudioPlayer.vue';
 import { playerHost, registerPlayer } from '@/services/sessionPlayerHost.js';
 
 export default {
     name: 'App',
-    components: { TuneBackgroundDialog, SetPartnersDialog, AddToSetDialog, AddToSessionDialog, SessionStatusBar, SessionAudioPlayer, LiveViewHost },
+    components: { TuneBackgroundDialog, SetPartnersDialog, AddToSetDialog, AddToSessionDialog, SessionStatusBar, SessionAudioPlayer, LiveViewHost, MetronomeButton },
     data: () => ({
         drawer: null,
         menu: null,

@@ -97,12 +97,16 @@
             </v-btn>
             <slot name="controls" />
             <div class="ml-auto d-flex align-center tempoControl">
-                <v-icon
+                <v-btn
+                    icon
                     small
                     class="mr-1"
+                    title="Metronome at this tune's beat and speed"
+                    aria-label="Metronome at this tune's beat and speed"
+                    @click.stop="openMetronome"
                 >
-                    {{ icons.metronome }}
-                </v-icon>
+                    <v-icon small>{{ icons.metronome }}</v-icon>
+                </v-btn>
                 <v-slider
                     v-model="tempoPercent"
                     min="25"
@@ -709,6 +713,10 @@ export default {
                     console.error('AudioContext error', error);
                 });
             });
+        },
+        // The panel is in the app bar (MetronomeButton.vue).
+        openMetronome() {
+            eventBus.$emit('showMetronome', { meter: this.meter, msPerMeasure: this._msPerMeasure() });
         },
         tempoChanged: function () {
             if (this.settingID != null) {
