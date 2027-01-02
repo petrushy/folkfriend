@@ -35,6 +35,11 @@ export const dropboxState = Vue.observable({ configured: !!APP_KEY, enabled: sto
     // the user can actually do something about, and the view needs to know
     // which one to offer that something for.
     conflicts: {},
+    // When each session's audio was last confirmed in Dropbox, piece by piece.
+    verified: {},
+    // What the pass under way is doing: { id, name, kind, percent }, where kind
+    // is 'upload', 'check', 'details' or 'file'. Null between sessions.
+    activity: null,
     wholeRecordings: stored(WHOLE_KEY) === 'true' });
 
 // Turning it ON re-runs the backup so finished sessions already in Dropbox get
@@ -81,6 +86,79 @@ const key = (kind, id) => `dropbox:${account}:${kind}:${id}`;
 // One event, one meaning.
 function changed(id) { dropboxState.revision++; eventBus.$emit('dropboxStateChanged', { sessionId: id }); }
 function status(id, label) { Vue.set(dropboxState.sessions, id, label); }
+// A finished recording does not change, so confirming every piece of it again
+// every few minutes only kept phones busy, and the status with them.
+const RECHECK_MS = 24 * 60 * 60 * 1000;
+const FORCED_RECHECK_MS = 5 * 60 * 1000;
+const isBackedUp = label => /^Backed up/.test(label || '');
+// Someone is waiting to delete: the pass stops after the session it is on.
+let urgent = 0;
+function activity(session, kind) {
+    dropboxState.activity = { id: session.id, name: session.name || '', startedAt: session.startedAt || 0, kind, percent: 0 };
+    return (done, total) => {
+        if (dropboxState.activity) dropboxState.activity.percent = total > 0 ? Math.min(99, Math.floor(100 * done / total)) : 0;
+    };
+}
+function confirmed(id, at) { Vue.set(dropboxState.verified, id, at); }
+const spans = m => json((m.segments || []).map(s => [s.index, s.trackIndex, s.startSeconds, s.durationSeconds, s.bytes]));
+
+// What the receipt of an earlier pass says about a local recording as it is
+// now. Reads only this device, so it answers at once and offline.
+async function assess(snapshot, session) {
+    const id = session.id;
+    const local = sealedRecording(snapshot);
+    // Timing and retention evidence change on each checkpoint. Actual pruning
+    // still changes the segment list. Include all metadata again when
+    // publishing the finished recording.
+    const stable = local.finalizedAt === null
+        ? { ...local, updatedAt: undefined, analysedRanges: undefined, keepRanges: undefined }
+        : local;
+    const fingerprint = json({ local: stable, session, wholeRecordings: dropboxState.wholeRecordings });
+    const receipt = await get(key('receipt', id));
+    const matches = !!receipt?.verifiedAt && receipt.fingerprint === fingerprint;
+    // Whether the audio itself is what was confirmed: then only the tune list
+    // or other details are new. Finishing a recording is not such a change.
+    let sameAudio = matches, sameState = matches;
+    if (!matches && receipt?.verifiedAt && receipt.fingerprint) {
+        try {
+            const before = JSON.parse(receipt.fingerprint).local;
+            sameState = json(before.finalizedAt) === json(local.finalizedAt);
+            sameAudio = sameState && spans(before) === spans(local);
+        } catch (_) { /* an unreadable receipt confirms nothing */ }
+    }
+    const growing = local !== snapshot || (recorder.sessionId === id && recorder.isRecording);
+    const done = growing ? 'Backed up so far' : 'Backed up';
+    return { local, fingerprint, receipt, matches, sameAudio, sameState, done,
+        label: matches ? done : sameAudio ? 'Backed up, updating details' : 'Waiting to back up' };
+}
+
+// The labels were kept in memory only, and set as the pass reached each
+// session. After every start of the app each recording said "Local only" until
+// its turn came, which offline or after an error was never.
+async function showKnownStatuses(sessions, manifests) {
+    const requestedAccount = account;
+    if (!dropboxState.enabled || !account) return;
+    for (const session of sessions) {
+        const id = session.id;
+        let label = '', at = 0;
+        const snapshot = manifests.find(m => m.sessionId === id);
+        if (await get(key('excluded', id))) label = 'Local only';
+        else if (snapshot && sealedRecording(snapshot).segments.length) {
+            const known = await assess(snapshot, session);
+            label = known.label; at = known.receipt?.verifiedAt || 0;
+        } else if (!snapshot && await get(key('manifest', id))) {
+            at = (await get(key('receipt', id)))?.verifiedAt || 0;
+            label = at ? 'Backed up' : 'Checking';
+        }
+        if (account !== requestedAccount || !dropboxState.enabled) return;
+        const shown = dropboxState.sessions[id];
+        // A failure stays on screen until the session has been tried again.
+        if (!label || (shown && !isBackedUp(shown) && !isBackedUp(label) && label !== 'Local only')) continue;
+        if (at) confirmed(id, at);
+        if (shown !== label) status(id, label);
+    }
+    dropboxState.revision++;
+}
 function noteConflict(id, message) { if (id) Vue.set(dropboxState.conflicts, id, message || ''); }
 export function sessionConflictMessage(id) {
     void dropboxState.revision;
@@ -94,9 +172,13 @@ function report(e, id) {
     // ever against a state it could not change.
     const label = e.code === 'auth' ? 'Reconnect required' : e.code === 'full' ? 'Dropbox full'
         : e.code === 'conflict' ? 'Needs review' : 'Backup pending';
-    if (id) status(id, label);
-    if (id) noteConflict(id, e.code === 'conflict' ? e.message : '');
-    dropboxState.error = e.message || 'Dropbox is unavailable. Backup will retry.';
+    // A lost connection says nothing about a copy already confirmed: playing a
+    // recording on a bad line used to turn "Backed up" into "Backup pending".
+    const transient = !e.code || ['network', 'rate'].includes(e.code);
+    if (id && !(transient && isBackedUp(dropboxState.sessions[id]))) status(id, label);
+    if (id && !transient) noteConflict(id, e.code === 'conflict' ? e.message : '');
+    // Without a code it is the browser's own wording, such as "Load failed".
+    dropboxState.error = (e.code && e.message) || 'The connection to Dropbox was interrupted. Backup continues by itself.';
 }
 export async function refreshDropboxStorage(force = false) {
     const storage = dropboxState.storage;
@@ -121,7 +203,13 @@ export function backupStatus(id) {
     void dropboxState.revision;
     if (!dropboxState.enabled) return 'Local only';
     if (!dropboxState.connected) return 'Reconnect required';
-    return dropboxState.sessions[id] || 'Local only';
+    const label = dropboxState.sessions[id];
+    const now = dropboxState.activity;
+    if (label === 'Backing up' && now && now.id === id) {
+        return now.kind === 'file' ? 'Backed up, saving playable file' : `Backing up ${now.percent}%`;
+    }
+    // Not known yet is not "Local only": that is a claim about Dropbox.
+    return label || 'Checking';
 }
 
 // OAuth uses a popup so connecting cannot unload an ongoing recording. The
@@ -187,10 +275,12 @@ export async function connectDropbox({ includeSpaceUsage = stored(SPACE_KEY) ===
             localStorage.setItem(SPACE_KEY, String(includeSpaceUsage));
             auth = granted;
             localStorage.setItem(AUTH_KEY, json(auth)); localStorage.setItem(ACCOUNT_KEY, account); localStorage.setItem(ENABLED_KEY, 'true');
-            dropboxState.enabled = true; dropboxState.connected = true; dropboxState.sessions = {}; dropboxState.error = ''; retryAt = 0;
+            dropboxState.enabled = true; dropboxState.connected = true; dropboxState.sessions = {}; dropboxState.verified = {}; dropboxState.error = ''; retryAt = 0;
         });
         eventBus.$emit('dropboxConnected');
-        await syncDropbox();
+        // Not awaited: signing in is finished here, and the first backup can
+        // take an hour. Waiting for it kept the sign-in button spinning.
+        syncDropbox();
     } finally { if (popup && !popup.closed) popup.close(); }
 }
 export async function disconnectDropbox() {
@@ -212,19 +302,28 @@ export async function disconnectDropbox() {
             Promise.resolve(client.request('auth/token/revoke', null, undefined, { token: revokeWith })).catch(() => {});
         }
         dropboxState.storage = emptyStorage(); localStorage.removeItem(SPACE_KEY);
-        dropboxState.connected = false; dropboxState.sessions = {}; dropboxState.error = ''; changed();
+        dropboxState.connected = false; dropboxState.sessions = {}; dropboxState.verified = {}; dropboxState.error = ''; changed();
     });
 }
-export function syncDropbox(force = false) {
+// `recheck` names one session whose audio must be confirmed piece by piece now.
+export function syncDropbox(force = false, recheck = '') {
     if (dropboxState.busy || !dropboxState.enabled) return Promise.resolve();
     if (!force && Date.now() < retryAt) return Promise.resolve();
     dropboxState.busy = true;
     return serialize(async () => {
         try {
-            if (!credentialsUsable(auth)) throw new DropboxError('Reconnect Dropbox to continue.', 'auth');
-            dropboxState.error = '';
             const sessions = await store.getLiveSessionsStrict();
             const manifests = await listManifests();
+            await showKnownStatuses(sessions, manifests);
+            if (!credentialsUsable(auth)) throw new DropboxError('Reconnect Dropbox to continue.', 'auth');
+            dropboxState.error = '';
+            const recent = receipt => receipt.verifiedAt > Date.now() - (force ? FORCED_RECHECK_MS : RECHECK_MS);
+            // What is not in Dropbox yet goes before what is only checked again,
+            // and the newest first: a pass is often cut short by a locked phone.
+            const startedAt = new Map(sessions.map(s => [s.id, s.startedAt || 0]));
+            const settled = id => (isBackedUp(dropboxState.sessions[id]) ? 1 : 0);
+            manifests.sort((a, b) => settled(a.sessionId) - settled(b.sessionId) ||
+                (startedAt.get(b.sessionId) || 0) - (startedAt.get(a.sessionId) || 0));
             // A crashed uploader may leave files behind AFTER another device
             // deleted them. Reconcile tombstones even for locally excluded or
             // missing sessions. Ordinary timer passes poll at most every 5 min.
@@ -234,26 +333,20 @@ export function syncDropbox(force = false) {
                 deletionCheckAt = Date.now() + 300000;
             }
             for (const snapshot of manifests) {
-                const local = sealedRecording(snapshot);
-                const pending = local !== snapshot;
-                if (!dropboxState.enabled) break;
-                const id = local.sessionId;
+                if (!dropboxState.enabled || urgent) break;
+                const id = snapshot.sessionId;
                 const session = sessions.find(s => s.id === id);
-                if (!session || !local.segments.length || isBackupHeld(id) || await get(key('excluded', id))) continue;
+                if (!session || !sealedRecording(snapshot).segments.length || isBackupHeld(id) || await get(key('excluded', id))) continue;
                 try {
-                    // Timing and retention evidence change on each checkpoint.
-                    // Actual pruning still changes the segment list. Include all
-                    // metadata again when publishing the finished recording.
-                    const stable = local.finalizedAt === null
-                        ? { ...local, updatedAt: undefined, analysedRanges: undefined, keepRanges: undefined }
-                        : local;
-                    const fingerprint = json({ local: stable, session, wholeRecordings: dropboxState.wholeRecordings });
-                    const receipt = await get(key('receipt', id));
-                    if (receipt?.fingerprint === fingerprint && receipt.verifiedAt > Date.now() - 300000) {
-                        status(id, pending || (recorder.sessionId === id && recorder.isRecording) ? 'Syncing' : 'Backed up'); continue;
+                    const { local, fingerprint, receipt, matches, sameAudio, sameState, done, label } = await assess(snapshot, session);
+                    if (matches && recheck !== id && recent(receipt)) {
+                        status(id, done); confirmed(id, receipt.verifiedAt); continue;
                     }
                     if (await reconcileDeletedSession(id)) continue;
-                    status(id, 'Syncing');
+                    // A copy confirmed earlier stays "Backed up" while it is
+                    // checked again.
+                    status(id, sameAudio ? label : 'Backing up');
+                    const progress = activity(session, matches ? 'check' : sameAudio ? 'details' : 'upload');
                     // A NEWER cloud session must never be overwritten by a
                     // stale local editor, including after a crash/reconnect.
                     // Newer, not merely different — see mayReplaceRemoteSession.
@@ -265,14 +358,20 @@ export function syncDropbox(force = false) {
                         }
                     }
                     await set(key('receipt', id), { ...receipt, pendingSession: json(session) });
-                    const cloud = await backupSession(client, session, local, readSegment, fileExtensionFor, remoteSession?.rev || null);
+                    // Pieces the list in Dropbox already names were confirmed
+                    // when it was written. They are read and compared again
+                    // once a day, when a recording is finished, and on request.
+                    const trustRemote = sameState && !!receipt?.verifiedAt && recheck !== id && recent(receipt);
+                    const cloud = await backupSession(client, session, local, readSegment, fileExtensionFor, remoteSession?.rev || null,
+                        { trustRemote, progress });
+                    const verifiedAt = trustRemote ? receipt.verifiedAt : Date.now();
                     await set(key('manifest', id), cloud);
                     // endedAt belongs to the tune list. The recorder can still
                     // be committing its tail after that record is saved.
                     if (dropboxState.wholeRecordings && session.endedAt &&
                         (local.finalizedAt === null || (recorder.sessionId === id && recorder.isActive))) {
                         if (await reconcileDeletedSession(id)) continue;
-                        status(id, 'Syncing');
+                        status(id, 'Backed up so far');
                         continue; // No receipt: retry after the final write.
                     }
                     if (dropboxState.wholeRecordings) {
@@ -280,13 +379,14 @@ export function syncDropbox(force = false) {
                         // lives outside the session folder, which is the price
                         // of it being somewhere a person would look.
                         const paths = await backupWholeRecordings(client, session, cloud, buildClip,
-                            fileExtensionFor, await get(key('whole', id)) || []);
+                            fileExtensionFor, await get(key('whole', id)) || [], activity(session, 'file'));
                         if (paths.length) await set(key('whole', id), paths);
                     }
                     if (await reconcileDeletedSession(id)) continue;
-                    await set(key('receipt', id), { fingerprint, session: json(session), verifiedAt: Date.now() });
+                    await set(key('receipt', id), { fingerprint, session: json(session), verifiedAt });
                     noteConflict(id, '');
-                    status(id, pending || (recorder.sessionId === id && recorder.isRecording) ? 'Syncing' : 'Backed up'); changed(id);
+                    confirmed(id, verifiedAt);
+                    status(id, done); changed(id);
                 } catch (e) {
                     let error = e;
                     try { if (await reconcileDeletedSession(id)) continue; }
@@ -297,14 +397,19 @@ export function syncDropbox(force = false) {
             }
             for (const session of sessions) {
                 const id = session.id;
+                if (urgent) break;
                 if (!dropboxState.enabled || manifests.some(m => m.sessionId === id) || await get(key('excluded', id))) continue;
                 const cached = await get(key('manifest', id));
                 if (!cached) continue;
                 try {
                     const receipt = await get(key('receipt', id));
-                    if (receipt?.session === json(session) && receipt.verifiedAt > Date.now() - 300000) continue;
+                    if (receipt?.session === json(session) && recheck !== id && recent(receipt)) {
+                        status(id, 'Backed up'); confirmed(id, receipt.verifiedAt); continue;
+                    }
                     if (await reconcileDeletedSession(id)) continue;
-                    status(id, 'Syncing');
+                    if (!receipt?.verifiedAt) status(id, 'Checking');
+                    const progress = activity(session, 'check');
+                    let checked = 0;
                     const root = sessionPath(id);
                     const audio = await client.json(`${root}/audio-manifest.json`);
                     const remote = await client.json(`${root}/session.json`);
@@ -315,12 +420,14 @@ export function syncDropbox(force = false) {
                     for (const segment of audio.value.segments) {
                         const metadata = await client.metadata(`${root}/${segment.file}`);
                         if (!metadata || metadata.content_hash !== segment.contentHash || metadata.size !== segment.bytes) throw new DropboxError('Dropbox audio is missing or changed.', 'integrity');
+                        progress(++checked, audio.value.segments.length);
                     }
                     await client.upload(`${root}/session.json`, new Blob([json({ schema: 1, session })]), remote);
                     await set(key('manifest', id), audio.value);
                     if (await reconcileDeletedSession(id)) continue;
                     await set(key('receipt', id), { session: json(session), verifiedAt: Date.now() });
                     noteConflict(id, '');
+                    confirmed(id, Date.now());
                     status(id, 'Backed up'); changed(id);
                     // Only a transient, WHOLE-ACCOUNT fault is worth stopping
                     // the pass for. Breaking on anything — which is what this
@@ -336,7 +443,7 @@ export function syncDropbox(force = false) {
                 }
             }
         } catch (e) { report(e); }
-        finally { dropboxState.busy = false; }
+        finally { dropboxState.busy = false; dropboxState.activity = null; }
     });
 }
 const connectionChanged = () => new DropboxError('Dropbox connection changed. Open the session again.', 'changed');
@@ -484,7 +591,7 @@ export async function restoreDropboxSessions() {
     });
 }
 // Called within the coordinator queue, never by entering it again. A marker
-// remains until explicit Retry backup; it is also the durable cleanup job for
+// remains until an explicit Check again; it is also the durable cleanup job for
 // an uploader that crashes after recreating bytes. Recheck it after the LAST
 // remote write, including whole-file uploads, before reporting Backed up.
 async function reconcileDeletedSession(id) {
@@ -538,40 +645,91 @@ async function reconcileDeletedSession(id) {
     return true;
 }
 
-export async function deleteDropboxCopy(id) {
-    return serialize(async () => {
-        if (recorder.sessionId === id && recorder.isActive) throw new Error('Close this recording session before deleting its Dropbox copy.');
-        const path = sessionPath(id);
-        const pending = await get(key('deletion', id));
-        const manifest = await client.json(`${path}/audio-manifest.json`);
-        const session = await client.json(`${path}/session.json`);
-        // A durable, previously validated job can finish after the final
-        // folder delete succeeded but its response was lost.
-        if ((!manifest || !session) && !pending) throw new Error('The cloud copy is incomplete or missing. No files were deleted.');
-        if (manifest) validateManifest(manifest.value, id);
-        if (session) validateSession(session.value, id);
-        const inventory = await client.json(`${path}/whole-recordings.json`);
-        const wholePaths = [...new Set([
-            ...(inventory ? validateWholeRecordings(inventory.value, id) : []),
-            ...(pending ? validateWholeRecordings(pending, id) : []),
-        ])];
-        await set(key('deletion', id), { schema: 1, sessionId: id, paths: wholePaths });
-        await set(key('excluded', id), true);
-        // BEFORE any file is removed, and outside the folder being removed.
-        //
-        // The exclusion above is local to this device, and that was the whole
-        // of the record: another device still holding this session's audio saw
-        // a session with local audio and no cloud copy, did what it is for,
-        // and put the recording straight back. The deletion has to be a fact
-        // both devices can read, so it is written into Dropbox — and written
-        // first, so an interrupted delete still leaves the marker rather than
-        // a half-removed folder nothing explains.
-        const marker = deletionPath(id);
-        await client.upload(marker, new Blob([json({ ...deletionRecord(id), paths: wholePaths })]), await client.metadata(marker));
-        if (!await reconcileDeletedSession(id)) {
-            throw new DropboxError('Dropbox deletion changed on another device. Please retry.', 'conflict');
+// What takes the space in Dropbox: one entry per session, with its whole
+// recordings. Reads only. `inSessions` is false for a session this device does
+// not list, which is what deleting a session leaves behind: its Dropbox copy is
+// kept, and there was no longer any page from which to delete it.
+export async function listDropboxRecordings() {
+    const requestedAccount = account;
+    const sessions = await store.getLiveSessionsStrict();
+    const onDevice = new Set((await listManifests()).map(m => m.sessionId));
+    const entries = await client.list('', { recursive: true });
+    const found = new Map();
+    const entryFor = id => {
+        if (!found.has(id.toLowerCase())) found.set(id.toLowerCase(), { id, bytes: 0, names: new Set() });
+        return found.get(id.toLowerCase());
+    };
+    // Paths are only reliable in lower case; a folder's own name is exact.
+    for (const e of entries) {
+        if (e['.tag'] === 'folder' && /^\/sessions\/[a-z0-9_-]{1,200}$/.test(e.path_lower)) entryFor(e.name);
+    }
+    for (const e of entries) {
+        if (e['.tag'] !== 'file') continue;
+        const inFolder = /^\/sessions\/([a-z0-9_-]{1,200})\/(.+)$/.exec(e.path_lower);
+        const whole = /^\/recordings\/[^/]+$/.test(e.path_lower) && /\[([a-zA-Z0-9_-]{1,200})-track-[0-9]+\]\.[a-z0-9]+$/.exec(e.name);
+        if (!inFolder && !whole) continue;
+        const entry = entryFor((inFolder || whole)[1]);
+        entry.bytes += e.size || 0;
+        if (inFolder) entry.names.add(inFolder[2]);
+    }
+    const result = [];
+    for (const { id, bytes, names } of found.values()) {
+        if (!bytes) continue;
+        let session = sessions.find(s => s.id === id);
+        const inSessions = !!session;
+        if (!session && names.has('session.json')) {
+            // The name only helps to recognise it: an unreadable one is listed
+            // without.
+            try { session = validateSession((await client.json(`${sessionPath(id)}/session.json`))?.value, id); }
+            catch (e) { if (!['unsupported', 'missing'].includes(e.code)) throw e; }
         }
-    });
+        result.push({ id, bytes, inSessions, onDevice: onDevice.has(id), name: session?.name || '',
+            startedAt: session?.startedAt || 0, tunes: session?.tunes?.length || 0,
+            complete: names.has('session.json') && names.has('audio-manifest.json') });
+    }
+    if (account !== requestedAccount || !dropboxState.enabled) throw connectionChanged();
+    return result.sort((a, b) => a.inSessions - b.inSessions || b.startedAt - a.startedAt);
+}
+
+// `incomplete` allows a copy whose upload never finished, which has no list of
+// its audio. Only for one the user picked by size in the list above.
+export async function deleteDropboxCopy(id, { incomplete = false } = {}) {
+    urgent++;
+    try { return await serialize(() => removeDropboxCopy(id, incomplete)); }
+    finally { urgent--; if (!urgent) changed(id); }
+}
+async function removeDropboxCopy(id, incomplete) {
+    if (recorder.sessionId === id && recorder.isActive) throw new Error('Close this recording session before deleting its Dropbox copy.');
+    const path = sessionPath(id);
+    const pending = await get(key('deletion', id));
+    const manifest = await client.json(`${path}/audio-manifest.json`);
+    const session = await client.json(`${path}/session.json`);
+    // A durable, previously validated job can finish after the final
+    // folder delete succeeded but its response was lost.
+    if ((!manifest || !session) && !pending && !incomplete) throw new Error('The cloud copy is incomplete or missing. No files were deleted.');
+    if (manifest) validateManifest(manifest.value, id);
+    if (session) validateSession(session.value, id);
+    const inventory = await client.json(`${path}/whole-recordings.json`);
+    const wholePaths = [...new Set([
+        ...(inventory ? validateWholeRecordings(inventory.value, id) : []),
+        ...(pending ? validateWholeRecordings(pending, id) : []),
+    ])];
+    await set(key('deletion', id), { schema: 1, sessionId: id, paths: wholePaths });
+    await set(key('excluded', id), true);
+    // BEFORE any file is removed, and outside the folder being removed.
+    //
+    // The exclusion above is local to this device, and that was the whole
+    // of the record: another device still holding this session's audio saw
+    // a session with local audio and no cloud copy, did what it is for,
+    // and put the recording straight back. The deletion has to be a fact
+    // both devices can read, so it is written into Dropbox — and written
+    // first, so an interrupted delete still leaves the marker rather than
+    // a half-removed folder nothing explains.
+    const marker = deletionPath(id);
+    await client.upload(marker, new Blob([json({ ...deletionRecord(id), paths: wholePaths })]), await client.metadata(marker));
+    if (!await reconcileDeletedSession(id)) {
+        throw new DropboxError('Dropbox deletion changed on another device. Please retry.', 'conflict');
+    }
 }
 // Deleting a SESSION takes its Dropbox copy with it.
 //
@@ -606,7 +764,7 @@ export async function enableSessionBackup(id) {
         catch (e) { if (e.code !== 'missing') throw e; }
     });
     retryAt = 0;
-    return syncDropbox(true);
+    return syncDropbox(true, id);
 }
 
 // ---- Conflicts: a newer copy in Dropbox -----------------------------------
@@ -652,7 +810,7 @@ export async function resolveSessionConflict(id, keep = 'local') {
         const chosen = keep === 'remote' ? { ...(local || {}), ...cloud } : local;
         await store.upsertLiveSession({ ...chosen, id, updatedAt: base });
         noteConflict(id, '');
-        status(id, 'Syncing');
+        status(id, 'Waiting to back up');
     });
     retryAt = 0;
     return syncDropbox(true);
@@ -675,6 +833,10 @@ export function startDropbox() {
     configureCloudAudio({ manifest: remoteManifest, segment: remoteSegment, remove: removeDropboxCopyIfPresent,
         cached: cachedSegmentPayload });
     const schedule = () => syncDropbox();
+    // Outside the queue, which another tab can hold: what is known is shown at
+    // once.
+    Promise.all([store.getLiveSessionsStrict(), listManifests()])
+        .then(([sessions, manifests]) => showKnownStatuses(sessions, manifests)).catch(() => {});
     // Listens to the recorder's event (a segment landed, so there is something
     // new to back up) but announces itself on its own — see changed().
     eventBus.$on('sessionAudioState', schedule);
@@ -701,7 +863,7 @@ export function startDropbox() {
             account = stored(ACCOUNT_KEY) || '';
             dropboxState.enabled = stored(ENABLED_KEY) === 'true';
             dropboxState.connected = credentialsUsable(auth);
-            dropboxState.sessions = {}; changed();
+            dropboxState.sessions = {}; dropboxState.verified = {}; changed();
         }).then(schedule);
     });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(); });

@@ -2371,7 +2371,7 @@ export default {
         },
         async deleteSelectedSession() {
             if (this.workspaceBusy) return;
-            if (!this.activeSession || !window.confirm('Delete this session, its tune list and local audio? Dropbox copies are kept and can be restored from Settings.')) return;
+            if (!this.activeSession || !window.confirm('Delete this session, its tune list and local audio? A Dropbox copy is kept: restore it, or delete it to free the space, in Settings.')) return;
             this.workspaceBusy = true;
             try {
                 if (this.viewMode === 'history') await store.deleteLiveSession(this.selectedSession.id);
