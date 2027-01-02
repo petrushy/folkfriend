@@ -15,7 +15,8 @@ export const NEWS = Object.freeze([{
     items: [
         { name: 'Loop', text: 'Loop under a score repeats the whole tune. Choose A or B to repeat that part, or tap the first and last bar in the score to repeat only those.' },
         { name: 'Loop in a recording', text: 'If a saved session has a recording of the tune, choose Recording on the tune\'s page. Tap Start here and End here while it plays to repeat what is between them.' },
-        { name: 'Count-in', text: 'Under Sound: one bar of clicks before each time round.' },
+        { name: 'Count-in', text: 'Under Sound: one bar of clicks before a tune or set starts. It is not repeated in a loop.' },
+        { name: 'Sound is remembered', text: 'The volumes of melody, chords and metronome, and the count-in, now apply to all tunes and sets and are kept until you change them. Speed is still set for each tune, and kept for favourites.' },
         { name: 'New controls', text: 'The controls of a tune are now in one row at the bottom of the screen. Volumes, transposing and your instrument are under Sound, and the speed is under Speed.' },
         { name: 'Play a whole set', to: '/sets', text: 'A set now has the same controls as a tune: play, restart, loop the set or one of its tunes, follow, speed, sound and full screen. Speed applies to the whole set. Play it from the score or, if a saved session has a recording of all its tunes, from that recording.' },
         { name: 'Play a set in a session', to: '/session-analysis', text: 'In a recorded session, the play button on a set\'s heading plays the recording of that set and stops after its last tune.' },

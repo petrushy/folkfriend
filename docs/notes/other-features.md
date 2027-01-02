@@ -410,8 +410,12 @@ last bar ends, always one time ahead. Do not go back to starting it from `onEnde
 popup): melody, chords and a metronome, from off to full. Full is abcjs's own level,
 and the scale is squared, or the upper half would sound alike. The chords' slider is
 there only when abcjs has a chord track for the tune: about 6,000 of 63,000 settings.
-The volumes belong to the open score, like Loop, and a set plays each tune as its own
-sliders say. A change takes effect in the middle of the tune (`_replaceSynth`, which
+They and the count-in are one setting for every tune and set (Petrus, January 2027;
+`js/playSound.mjs`, `services/playSound.js`), kept per device. Speed is not: it belongs
+to the tune, is kept on a favourite, and starts at 100 % for other tunes and for sets.
+One exception: when the saved setting would leave a tune silent (the melody off, and
+no chords in this tune), the melody opens at full there, without changing the setting.
+In a set that goes for the whole set. A change takes effect in the middle of the tune (`_replaceSynth`, which
 the speed slider uses too), or on the next ▶ after a pause.
 - The level is set in abcjs's `sequenceCallback`, and a part at zero is left out.
   abcjs cuts a note's volume down to a whole number, which would silence the lowest
@@ -454,6 +458,13 @@ So `TuneLoop`, the metronome and the highlight work as before. It sets
 `synth.flattened.totalDuration`, which is internal to abcjs: `tuneSynth.test.mjs`
 fails if that moves. A change of mark while playing goes through `_replaceSynth`, as
 a change of speed does, and goes on from the same note when it is inside.
+
+**The count-in** comes before the start only. At first it came before each time round of a
+loop, for no recorded reason; Petrus did not see the need. It is not part of the tune's
+sound: `startAfterCountIn` plays the clicks as a sound of their own, a bar less the pickup, and has the audio clock start the tune after them, so neither a loop nor a
+repeat in a set plays them again. Meanwhile the synth's position is negative; a pause
+or a change of sound then counts in again. Going on after any other pause does not. In
+a set, Play, Restart and Next count in, and the change to the next tune does not.
 
 **The controls** are one row of seven buttons, with one panel above it at a time.
 

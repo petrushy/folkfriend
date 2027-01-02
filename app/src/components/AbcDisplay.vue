@@ -180,7 +180,7 @@
                         step="5"
                         hide-details
                         class="partSlider"
-                        @input="volumes[part] = $event"
+                        @input="setVolume(part, $event)"
                         @change="_soundChanged"
                     >
                         <template #append>
@@ -189,11 +189,12 @@
                     </v-slider>
                     <v-switch
                         v-if="canClick"
-                        v-model="countIn"
+                        :input-value="countIn"
                         dense
                         hide-details
                         class="mt-1 mb-2"
-                        label="While looping, count in one bar before each time"
+                        label="Count-in: one bar before the start"
+                        @change="setCountIn"
                     />
                     <slot name="sound" />
                 </div>
@@ -289,10 +290,13 @@ import ABCJS from 'abcjs';
 import eventBus from '@/eventBus';
 import { layoutOptionsFor } from '@/js/abcLayout.mjs';
 import { parseMeter } from '@/js/metronome.mjs';
+import { BEFORE_START } from '@/js/setMidiPlayer.mjs';
 import { tuneClicks } from '@/js/tuneClicks.mjs';
-import { barsOf, cutTimings, makePass, markLength, moveMark, partsOf, playedBars, samePlace, tapBar } from '@/js/tuneParts.mjs';
-import { declarePlayback, prepareSynth, resumeContext, TuneLoop } from '@/js/tuneSynth.mjs';
+import { barsOf, countInLength, cutTimings, makePass, markLength, moveMark, partsOf, playedBars, samePlace, tapBar } from '@/js/tuneParts.mjs';
+import { FULL_VOLUMES, wouldBeSilent } from '@/js/playSound.mjs';
+import { declarePlayback, prepareSynth, resumeContext, startAfterCountIn, TuneLoop } from '@/js/tuneSynth.mjs';
 import micService from '@/services/mic.js';
+import { playSound, setPlaySound } from '@/services/playSound.js';
 import practiceFollow from '@/services/practiceFollow.js';
 
 // How far ahead of the audio (in ms) the score highlight is shown. A small
@@ -303,8 +307,6 @@ const HIGHLIGHT_LEAD_MS = 100;
 // How long a touch or scroll holds the auto-scroll of a playing score, as in the
 // live view; the band keeps moving meanwhile.
 const MANUAL_SCROLL_HOLD_MS = 8000;
-
-const FULL_VOLUMES = Object.freeze({ melody: 100, chords: 100, metronome: 0 });
 
 export default {
     name: 'AbcDisplay',
@@ -401,7 +403,6 @@ export default {
             // What Loop repeats, { from, to } in written bars. Null is the whole tune.
             mark: null,
             markAnchor: null,
-            countIn: false,
             tuneParts: [],
             partsGuessed: false,
             barBoxes: [],
@@ -410,9 +411,8 @@ export default {
             // Most tunes have no chord symbols, and some no regular meter.
             hasChords: false,
             canClick: false,
-            // Percent. The metronome is one in the tune's own sound, not the
-            // app's metronome.
-            volumes: { ...FULL_VOLUMES },
+            // The melody's volume here while the setting would leave this tune silent.
+            ownMelody: null,
             partNames: { melody: 'Melody', chords: 'Chords', metronome: 'Metronome' },
             highlightedNoteEls: [],
             followBand: null,
@@ -494,8 +494,15 @@ export default {
         // Changes when something else is to be played.
         passKey() {
             if (!this.looping) return '';
-            return `${this.mark ? `${this.mark.from}-${this.mark.to}` : ''}${this.countIn && this.canClick ? ' count' : ''}`;
+            return this.mark ? `${this.mark.from}-${this.mark.to}` : '';
         },
+        // Percent. The metronome is one in the tune's own sound, not the
+        // app's metronome.
+        volumes() {
+            const { melody, chords, metronome } = playSound;
+            return { melody: this.ownMelody === null ? melody : this.ownMelody, chords, metronome };
+        },
+        countIn() { return playSound.countIn; },
         volumesChanged() {
             return this.parts.some(part => this.volumes[part] !== FULL_VOLUMES[part]);
         },
@@ -533,7 +540,14 @@ export default {
         passKey() {
             this._soundChanged();
         },
-        docked() { this._placeControls(); },
+        // Changed under another score while this one was paused.
+        volumes() {
+            if (this.midiBuffer && this.paused) this._synthStale = true;
+        },
+        docked(on) {
+            this._placeControls();
+            if (on) this._keepAudible();
+        },
         otherSource() {
             this.stopPlaying();
             this._releasePlayScroll();
@@ -564,6 +578,7 @@ export default {
 
         this._placeControls();
         this.drawScore();
+        this._keepAudible();
         this.$emit('abcRendered');
 
         this._onStopSynthPlayback = () => {
@@ -600,6 +615,16 @@ export default {
             this.panel = null;
             this.setMark(null);
         },
+        _keepAudible() {
+            this.ownMelody = wouldBeSilent(playSound, [this]) ? FULL_VOLUMES.melody : null;
+        },
+        setVolume(part, percent) {
+            // A slider also reports a value it was given.
+            if (percent === this.volumes[part]) return;
+            if (part === 'melody') this.ownMelody = null;
+            setPlaySound({ [part]: percent });
+        },
+        setCountIn(on) { setPlaySound({ countIn: !!on }); },
         togglePanel(name) { this.panel = this.panel === name ? null : name; },
         setMark(mark) {
             this.markAnchor = null;
@@ -649,8 +674,7 @@ export default {
         },
         // What is played now: the whole tune, or what Loop repeats.
         _currentPass() {
-            return makePass(this._played, this._barLength, this.looping ? this.mark : null,
-                            this.looping && this.countIn && this.canClick);
+            return makePass(this._played, this._barLength, this.looping ? this.mark : null);
         },
         // Everything prepareSynth() needs, at the tempo and for the pass given.
         _soundOf(millisecondsPerMeasure, pass) {
@@ -661,7 +685,6 @@ export default {
                 millisecondsPerMeasure,
                 pass: cut,
                 clicks: this._clicks(millisecondsPerMeasure, cut),
-                countIn: cut ? this._countInClicks(millisecondsPerMeasure, cut) : [],
                 volumes: this.volumes,
                 hasChords: this.hasChords,
                 // onEnded must be nested under options.options: ABCJS reads it as
@@ -672,10 +695,13 @@ export default {
                 options: this._synthOptions(() => this._handlePlaybackEnded()),
             };
         },
-        _countInClicks(millisecondsPerMeasure, { leadIn }) {
+        // What is counted in before the start of a pass, or null.
+        _startCountIn(millisecondsPerMeasure, pass) {
+            if (!this.countIn || !this.canClick || !pass.bars.length) return null;
             const second = millisecondsPerMeasure / 1000 / this._barLength; // a whole note
-            return tuneClicks(this._clickMeter(), [0], this._barLength * second, second)
-                .filter(click => click.seconds < leadIn * second - 0.005);
+            const seconds = countInLength(pass.bars[0].length, this._barLength) * second;
+            return { seconds, clicks: tuneClicks(this._clickMeter(), [0], this._barLength * second, second)
+                .filter(click => click.seconds < seconds - 0.005) };
         },
         _readMarkLine() {
             this.markLine = !!(store.userSettings && store.userSettings.liveAutoCenter);
@@ -1031,25 +1057,35 @@ export default {
                 hasChords: this.hasChords,
             });
             const timer = this._createPlaybackTimer(millisecondsPerMeasure);
+            const start = fromTop => {
+                const countIn = fromTop && this._startCountIn(millisecondsPerMeasure, makePass(this._played, this._barLength));
+                if (countIn) startAfterCountIn(synth, audioContext, countIn);
+                else synth.start();
+            };
             let disposed = false;
             let lastEvent = null;
             let ownsHighlight = false;
             const silenceEnd = () => { synth.onEnded = () => {}; (synth.directSource || []).forEach(source => { source.onended = null; }); };
             const bindEnd = onEnded => { synth.onEnded = () => { synth.finished(); onEnded(); }; };
             return {
-                // `place` is how far into the tune, 0 to 1.
+                // `place` is how far into the tune, 0 to 1, or BEFORE_START.
                 start: (onEnded, place = 0) => {
                     if (disposed) return;
                     bindEnd(onEnded); lastEvent = null;
                     if (place > 0) synth.seek(Math.min(place, 0.999) * synth.duration, 'seconds');
-                    synth.start();
+                    start(place < 0);
                 },
                 place: () => {
                     const seconds = synth.isRunning ? audioContext.currentTime - synth.startTimeSec : synth.pausedTimeSec || 0;
-                    return Math.min(1, Math.max(0, seconds / synth.duration));
+                    return seconds < 0 ? BEFORE_START : Math.min(1, seconds / synth.duration);
                 },
                 pause: () => { silenceEnd(); synth.pause(); },
-                resume: onEnded => { bindEnd(onEnded); synth.resume(); },
+                resume: onEnded => {
+                    bindEnd(onEnded);
+                    const fromTop = synth.pausedTimeSec < 0;
+                    if (fromTop) synth.pausedTimeSec = 0;
+                    start(fromTop);
+                },
                 progress: () => {
                     if (disposed || typeof synth.startTimeSec !== 'number') return null;
                     const latency = audioContext.outputLatency || audioContext.baseLatency || 0;
@@ -1070,13 +1106,16 @@ export default {
                 },
             };
         },
-        // Starts or resumes `synth`, and queues its repeat.
-        _startSynth(synth) {
+        // Starts or resumes `synth`, and queues its repeat. `fromTop`: the user starts
+        // the music, which is when it is counted in.
+        _startSynth(synth, { millisecondsPerMeasure, pass, fromTop }) {
             if (this.midiBuffer !== synth || !this._tuneLoop) {
                 this.midiBuffer = synth;
                 this._tuneLoop = new TuneLoop(synth, this.audioContext);
             }
-            synth.start();
+            const countIn = fromTop && this._startCountIn(millisecondsPerMeasure, pass);
+            if (countIn) startAfterCountIn(synth, this.audioContext, countIn);
+            else synth.start();
             if (this.looping) this._tuneLoop.queue();
         },
         _handlePlaybackEnded() {
@@ -1089,7 +1128,7 @@ export default {
             this.midiBuffer = null;
             this._stopPlaybackTimer();
             if (this.looping) {
-                this.startPlaying();
+                this.startPlaying({ again: true });
                 return;
             }
             this.paused = true;
@@ -1110,7 +1149,10 @@ export default {
                 // Restore onEnded that pause cleared so natural-end loop restart works.
                 this.midiBuffer.onEnded = () => this._handlePlaybackEnded();
                 this._resumePlaybackTimer();
-                this._startSynth(this.midiBuffer);
+                // Paused while it was counted in: counted in again.
+                const fromTop = this.midiBuffer.pausedTimeSec < 0;
+                if (fromTop) this.midiBuffer.pausedTimeSec = 0;
+                this._startSynth(this.midiBuffer, { millisecondsPerMeasure: this._msPerMeasure(), pass: this._soundPass, fromTop });
             } else {
                 this.paused = true;
                 // ABCJS fires the source end-callback when pause() stops audio,
@@ -1121,7 +1163,7 @@ export default {
                 this._pausePlaybackTimer();
             }
         },
-        startPlaying: async function () {
+        startPlaying: async function ({ again = false } = {}) {
             // Also ends a start of our own that is still being prepared.
             eventBus.$emit('stopSynthPlayback');
             const request = this._playRequest;
@@ -1164,7 +1206,7 @@ export default {
                 if (request !== this._playRequest) return;
                 this.preparing = false;
                 this._soundPass = pass;
-                this._startSynth(synth);
+                this._startSynth(synth, { millisecondsPerMeasure, pass, fromTop: !again });
                 this._startPlaybackTimer(millisecondsPerMeasure, this.passKey ? pass : null);
             } catch (error) {
                 if (request !== this._playRequest) return;
@@ -1222,13 +1264,13 @@ export default {
                 // By the place in the music, not by seconds: the speed may be
                 // another one, and so may what is played. From the top when the
                 // place is not in it.
-                const place = seconds * 1000 / old.millisecondsPerMeasure * this._barLength;
+                const place = Math.max(0, seconds) * 1000 / old.millisecondsPerMeasure * this._barLength;
                 const there = samePlace(this._soundPass, place, pass);
                 if (there) newBuffer.seek(there / this._barLength * msPerMeasure / 1000, 'seconds');
                 this._soundPass = pass;
                 this._synthStale = false;
                 this._tuneLoop = null;
-                this._startSynth(newBuffer);
+                this._startSynth(newBuffer, { millisecondsPerMeasure: msPerMeasure, pass, fromTop: seconds < 0 });
                 this._startPlaybackTimer(msPerMeasure, sound.pass);
             } catch (error) {
                 if (!current()) return;

@@ -141,18 +141,16 @@ function withoutSparePickup(run, barLength) {
     return run.length > 1 && pickup < barLength - SAME && Math.abs(over - pickup) < SAME ? run.slice(1) : run;
 }
 
-// { bars: [{ bar, from, length, at, end }], length, leadIn }: `from` is the place in
+// How much is counted in before a first bar of this length: a bar, less a pickup.
+export function countInLength(first, barLength) { return first < barLength - SAME ? barLength - first : barLength; }
+
+// { bars: [{ bar, from, length, at, end }], length }: `from` is the place in
 // the whole tune, `at` in the pass, `end` where the music around it breaks off.
-// `countIn` leaves a bar free in front, less the pickup.
-export function makePass(played, barLength, mark = null, countIn = false) {
-    const pass = { bars: [], length: 0, leadIn: 0 };
-    const evened = mark || countIn ? run => withoutSparePickup(run, barLength) : run => run;
+export function makePass(played, barLength, mark = null) {
+    const pass = { bars: [], length: 0 };
+    const evened = mark ? run => withoutSparePickup(run, barLength) : run => run;
     const runs = stretches(played, mark).filter(r => r.length).map(evened);
     if (!runs.length) return pass;
-    if (countIn) {
-        const first = runs[0][0].length;
-        pass.leadIn = pass.length = first < barLength - SAME ? barLength - first : barLength;
-    }
     for (const run of runs) {
         const start = pass.length;
         const last = run[run.length - 1];
@@ -162,7 +160,7 @@ export function makePass(played, barLength, mark = null, countIn = false) {
         }
         // What is short of a whole bar at the end is a rest, so that the beat goes
         // on evenly into the next time round.
-        if (mark || countIn) pass.length = start + Math.ceil((pass.length - start) / barLength - 0.01) * barLength;
+        if (mark) pass.length = start + Math.ceil((pass.length - start) / barLength - 0.01) * barLength;
     }
     return pass;
 }

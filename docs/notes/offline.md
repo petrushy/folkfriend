@@ -408,7 +408,8 @@ Not IndexedDB, but worth listing alongside — localStorage keys: `'userSettings
 `userSettings` so it stays out of exported backups), `'aiSummaryUsage'` and
 `'aiSummariesClearedAt'` (the local, never-synced watermark that stops a stale
 device resurrecting cleared notes), `'metronome'` (its tempo and meter) and
-`'tuner'` (instrument, temperament, key, A), and `'newsSeen'` (the number of the
+`'tuner'` (instrument, temperament, key, A), `'playSound'` (the volumes and
+count-in under Sound), and `'newsSeen'` (the number of the
 last News post this device has shown).
 
 ### Offline guard in Settings (April 2026) — superseded July 2026

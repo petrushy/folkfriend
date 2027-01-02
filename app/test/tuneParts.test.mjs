@@ -1,7 +1,7 @@
 // The bars and parts of a tune, and playing only some of them (js/tuneParts.mjs).
 import assert from 'node:assert/strict';
 import abcjs from 'abcjs';
-import { barsOf, cutNotes, cutTimings, makePass, markLength, moveMark, partsOf, playedBars, samePlace, tapBar } from '../src/js/tuneParts.mjs';
+import { barsOf, countInLength, cutNotes, cutTimings, makePass, markLength, moveMark, partsOf, playedBars, samePlace, tapBar } from '../src/js/tuneParts.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -106,8 +106,8 @@ test('a pickup that no short bar makes up for is left out', () => {
 
 test('the count-in is one bar, less the pickup', () => {
     const t = load('3/4', SLANGPOLSKA);
-    near(makePass(t.played, t.barLength, { from: 1, to: 1 }, true).bars[0].at, 0.75);
-    near(makePass(t.played, t.barLength, t.parts[0], true).leadIn, 5 / 8);
+    near(countInLength(makePass(t.played, t.barLength, { from: 1, to: 1 }).bars[0].length, t.barLength), 0.75);
+    near(countInLength(makePass(t.played, t.barLength, t.parts[0]).bars[0].length, t.barLength), 5 / 8);
 });
 
 test('the notes keep their places in the bar and end with the stretch', () => {
@@ -128,8 +128,8 @@ test('the timings follow the notes, and give the played order back', () => {
     const played = playedBars(timings, t.bars, perMs);
     assert.deepEqual(played.map(p => p.bar), t.played.map(p => p.bar));
     near(played[played.length - 1].length, 0.75);
-    const cut = cutTimings(timings, makePass(played, t.barLength, { from: 9, to: 10 }, true), perMs);
-    assert.deepEqual(cut.map(e => [e.type, Math.round(e.milliseconds)]), [['event', 750], ['event', 1500], ['end', 2250]]);
+    const cut = cutTimings(timings, makePass(played, t.barLength, { from: 9, to: 10 }), perMs);
+    assert.deepEqual(cut.map(e => [e.type, Math.round(e.milliseconds)]), [['event', 0], ['event', 750], ['end', 1500]]);
 });
 
 test('going over to another mark keeps the place in the music', () => {
@@ -141,7 +141,6 @@ test('going over to another mark keeps the place in the music', () => {
     assert.equal(samePlace(whole, 20 * 0.75, few), null);
     near(samePlace(whole, 11 * 0.75 + 0.25, whole), 11 * 0.75 + 0.25); // and stays there at another speed
     near(samePlace(few, 0.8, whole), 3 * 0.75 + 0.05);
-    assert.equal(samePlace(makePass(t.played, t.barLength, { from: 2, to: 4 }, true), 0.3, whole), null, 'still counting in');
 });
 
 test('one tap marks a bar, a second as far as that, a third starts again', () => {

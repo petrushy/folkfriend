@@ -65,6 +65,15 @@
                 </router-link>
                 <template v-if="!recording">
                     <v-switch
+                        v-if="parts.includes('metronome')"
+                        :input-value="countIn"
+                        dense
+                        hide-details
+                        class="mt-1"
+                        label="Count-in: one bar before the start"
+                        @change="setCountIn"
+                    />
+                    <v-switch
                         v-model="autoScroll"
                         dense
                         hide-details
@@ -147,6 +156,8 @@ import { declarePlayback } from '@/js/tuneSynth.mjs';
 import practiceFollow from '@/services/practiceFollow.js';
 import { playerHost, sessionPlayer } from '@/services/sessionPlayerHost.js';
 import eventBus from '@/eventBus';
+import { FULL_VOLUMES, wouldBeSilent } from '@/js/playSound.mjs';
+import { playSound, setPlaySound } from '@/services/playSound.js';
 import { SetMidiPlayer, repetitionsFor } from '@/js/setMidiPlayer.mjs';
 import { setPulse } from '@/js/setTempo.mjs';
 import { SetScoreFollower, SET_SWITCH_SCORE, SET_SWITCH_MARGIN, SET_SWITCH_WINDOWS } from '@/js/setScoreFollower.mjs';
@@ -163,7 +174,6 @@ function readCaptureSetting() { try { return localStorage.getItem(CAPTURE_SETTIN
 
 const MANUAL_HOLD_MS = 8000;
 const RECORDING_TICK_MS = 500;
-const FULL_VOLUMES = Object.freeze({ melody: 100, chords: 100, metronome: 0 });
 const PART_NAMES = Object.freeze({ melody: 'Melody', chords: 'Chords', metronome: 'Metronome' });
 function readMarkLine() { return !!(store.userSettings && store.userSettings.liveAutoCenter); }
 export default {
@@ -177,7 +187,7 @@ export default {
         // Loads and plays one of them; resolves whether it plays.
         startRecording: { type: Function, required: true },
     },
-    data: () => ({ host: playerHost, liveView, chosen: null, loopWanted: null, volumes: { ...FULL_VOLUMES }, parts: ['melody'], markLine: readMarkLine(), recordingNote: '', fullscreen: false, playIcon: mdiPlay, captureEnabled: readCaptureSetting(), captureSummary: '', sharingCapture: false, midiStatus: 'idle', midiIndex: 0, midiRepetition: 1, midiTempo: 100, running: false, starting: false, activeIndex: 0, line: null, readout: '', autoScroll: true, held: false, error: '' }),
+    data: () => ({ host: playerHost, liveView, chosen: null, loopWanted: null, ownMelody: null, soundTouched: false, parts: ['melody'], markLine: readMarkLine(), recordingNote: '', fullscreen: false, playIcon: mdiPlay, captureEnabled: readCaptureSetting(), captureSummary: '', sharingCapture: false, midiStatus: 'idle', midiIndex: 0, midiRepetition: 1, midiTempo: 100, running: false, starting: false, activeIndex: 0, line: null, readout: '', autoScroll: true, held: false, error: '' }),
     computed: {
         midiActive() { return ['preparing', 'playing', 'paused'].includes(this.midiStatus); },
         // A recording of this set, started here or on its session's page. The
@@ -212,6 +222,12 @@ export default {
             return { percent: player.speedPercent, min: player.PLAYBACK_RATE_MIN * 100, max: player.PLAYBACK_RATE_MAX * 100, key: 'recording-' + player.speedSliderKey };
         },
         recordingSound() { return { normalize: !!this.player && this.player.normalize }; },
+        // The same setting as under a single tune, with the same exception.
+        volumes() {
+            const { melody, chords, metronome } = playSound;
+            return { melody: this.ownMelody === null ? melody : this.ownMelody, chords, metronome };
+        },
+        countIn() { return playSound.countIn; },
         shownVolumes() {
             const player = this.player;
             if (!this.recording) return this.parts.map(id => ({ id, name: PART_NAMES[id], percent: this.volumes[id] }));
@@ -219,7 +235,7 @@ export default {
         },
         soundAdjusted() {
             if (this.recording) return !!this.player && (this.player.volume !== 1 || this.player.normalize);
-            return this.parts.some(part => this.volumes[part] !== FULL_VOLUMES[part]);
+            return this.countIn || this.parts.some(part => this.volumes[part] !== FULL_VOLUMES[part]);
         },
         shownError() { return this.error || (this.recordingActive && this.player && this.player.error) || ''; },
         followTitle() {
@@ -486,14 +502,21 @@ export default {
             if (this.recording) { if (this.player) this.player.setPlaybackRate(percent / 100); } else this.midiTempo = percent;
         },
         setVolume(part, percent) {
-            if (this.recording) { if (this.player) this.player.setVolume(percent / 100); } else this.volumes[part] = percent;
+            if (this.recording) { if (this.player) this.player.setVolume(percent / 100); return; }
+            // A slider also reports a value it was given.
+            if (percent === this.volumes[part]) return;
+            this.soundTouched = true;
+            if (part === 'melody') this.ownMelody = null;
+            setPlaySound({ [part]: percent });
         },
+        setCountIn(on) { setPlaySound({ countIn: !!on }); },
         setNormalize(on) { if (this.player) this.player.setNormalize(!!on); },
         // The slider was let go: what is prepared is out of date.
         soundChanged() { if (!this.recording && this._midiPlayer) this._midiPlayer.refresh(); },
         scoreDrawn() {
             const displays = this.set.entries.map(entry => this.$refs['score-' + entry.id]).flat().filter(Boolean);
             this.parts = ['melody', ...(displays.some(d => d.hasChords) ? ['chords'] : []), ...(displays.some(d => d.canClick) ? ['metronome'] : [])];
+            if (!this.soundTouched) this.ownMelody = wouldBeSilent(playSound, displays) ? FULL_VOLUMES.melody : null;
             this.updateFollow();
         },
         // ---- the line a recording is on, as on a tune's page ----
