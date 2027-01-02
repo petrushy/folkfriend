@@ -1634,9 +1634,12 @@ class FolkFriendWASMWrapper {
                 const settingID = String(result.setting_id);
                 result.setting.abc = this.abcStringBySetting[settingID] || '';
                 result.setting.source_url = this.sourceUrlBySetting[settingID] || '';
-                // Which dataset this tune came from. Keyed by TUNE id, not
-                // setting id, because every consumer (the source chip, the
-                // AI-summary guards) works off the tune id.
+            }
+            // Which dataset this tune came from. Keyed by TUNE id, not
+            // setting id, because every consumer (the source chip, the
+            // AI-summary guards) works off the tune id — and because a name
+            // search returns no setting id.
+            if (result.setting) {
                 result.setting.dataset =
                     this.datasetByTune[String(result.setting.tune_id)] || '';
             }

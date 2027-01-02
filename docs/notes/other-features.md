@@ -446,6 +446,9 @@ chords, or what it is called there. Looked up only when tapped.
 - Only datasets in use are searched. The list says which ones, so an empty answer
   is not read as "nobody has it".
 - It compares the setting that is open, so another setting can find more.
+- **Search results name each tune's database** (`ResultRow.vue`), after its type
+  and key. A name search returns no setting id, so the worker must label those
+  results by tune id, or an imported database would be shown as Folkwiki.
 
 ### News page (January 2027)
 

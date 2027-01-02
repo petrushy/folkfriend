@@ -168,7 +168,7 @@ export class FolkFriendWASM {
     set_sample_rate() { return true; }
     async run_name_query() {
         return JSON.stringify(Object.keys((__wasm.loaded || {}).aliases || {})
-            .slice(0, 3).map(id => ({ tune_id: id })));
+            .slice(0, 3).map(id => ({ display_name: 'x', setting: { tune_id: id } })));
     }
     async run_transcription_query() {
         // What lib.rs returns for a failed query: an object, not an array.
@@ -1187,6 +1187,20 @@ async function run() {
 
         const results = await new Promise(
             r => wrapper.runTranscriptionQuery('vtvtvtvt', r));
+        assert.ok(results.length > 0, 'expected some results');
+        for (const result of results) {
+            assert.ok(['thesession', 'folkwiki', 'norbeck'].includes(result.setting.dataset),
+                `result carries no dataset label: ${JSON.stringify(result.setting.dataset)}`);
+        }
+    });
+
+    // The Rust side returns no setting_id for these, and the preferred source
+    // needs the label.
+    await test('name results carry the dataset too', async () => {
+        resetFakes();
+        const wrapper = await newWorker();
+        await new Promise(r => wrapper.setupTuneIndex(r));
+        const results = await new Promise(r => wrapper.runNameQuery('kesh', r));
         assert.ok(results.length > 0, 'expected some results');
         for (const result of results) {
             assert.ok(['thesession', 'folkwiki', 'norbeck'].includes(result.setting.dataset),
