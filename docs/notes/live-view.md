@@ -65,6 +65,24 @@ against the truth; not in `test:e2e`). First run: right 30 of 36 half-seconds, t
 rest within a second of a line change. ⚠️ Synthesised audio only; not tried on
 an iPhone, where decoding a piece from mid-recording is the open question.
 
+### The app's own playback marks the line too (January 2027)
+
+When `AbcDisplay` plays its score, it marks the line as well as the note: the same
+band and the same setting (`liveAutoCenter`) as the live view's crosshairs. It was
+possible only from a recording or the microphone, which looked like two features.
+
+- The line comes from the note event already being highlighted (`playLine`), so it
+  needs no follower and is exact. `followLine` (practice follow, a set) wins over it.
+- The button is under the score, with a highlighter icon: on a tune's page the
+  crosshairs already mean "listen to me". `markLineChanged` tells every score on
+  the page, since `userSettings` is not reactive.
+- The page scrolls to the line only while playing, not when paused and not for 8 s
+  after a touch or wheel (`scrollsToLine`).
+- **A set played whole always marks its line**, as before, whatever the setting.
+
+Tests: `abcPlayLine.test.mjs`, and `npm run test:play-line` on the built app
+(the marked note inside the marked line throughout a tune; not in `test:e2e`).
+
 ### Prefer versions with chords, and a link out of the live view (December 2026)
 
 Settings → *Prefer versions with chords* (`userSettings.preferChords`, off by

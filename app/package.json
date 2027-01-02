@@ -21,7 +21,8 @@
         "test:convert-recording": "node test/e2e/convert-recording.mjs",
         "test:recording-line": "node test/e2e/recording-line.mjs",
         "test:metronome": "node test/e2e/metronome.mjs",
-        "test:tuner": "node test/e2e/tuner.mjs"
+        "test:tuner": "node test/e2e/tuner.mjs",
+        "test:play-line": "node test/e2e/play-line.mjs"
     },
     "dependencies": {
         "@breezystack/lamejs": "^1.2.7",

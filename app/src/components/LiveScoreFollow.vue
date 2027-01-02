@@ -695,6 +695,9 @@ export default {
             if (store.userSettings) {
                 store.userSettings.liveAutoCenter = this.autoCenter;
                 store.updateUserSettings(store.userSettings);
+                // The scores the app plays use the same setting, and a tune's
+                // page may be open underneath.
+                eventBus.$emit('markLineChanged');
             }
             this._follower.reset();
             this.followBand = null;
