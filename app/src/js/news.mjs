@@ -13,7 +13,6 @@ export const NEWS = Object.freeze([{
     date: '2027-01-02',
     title: 'Play-along, tuner and metronome',
     items: [
-        { name: 'Introduction', to: '/settings', text: 'The main features in six short steps. Shown on a new device, and opened from Settings.' },
         { name: 'Other libraries', text: 'On a tune\'s page, find it in the other tune databases you use, by name and by melody in any key. Search results now show which database each tune is from.' },
         { name: 'Play-along', text: 'When the app plays a tune as MIDI and the tune has chords, you can turn down the melody and practise it over the chords.' },
         { name: 'Follow', text: 'Follow under a score now also works when the app plays the tune as MIDI: it marks the line as well as the note.' },
@@ -23,6 +22,7 @@ export const NEWS = Object.freeze([{
         { name: 'Preferred source', to: '/settings', text: 'With more than one tune database turned on, choose which one comes first when two tunes match almost equally well.' },
         { name: 'Back arrow', text: 'Goes to the page you came from, and never out of the app. The menu is now on every page.' },
         { name: 'Favourites', to: '/favourites', text: 'A favourite opens with its own version at the top of the screen, and going back returns to the same place in the list.' },
+        { name: 'Introduction', to: '/settings', text: 'The main features in six short steps. Shown on a new device, and opened from Settings.' },
     ],
 }, {
     id: 10,
