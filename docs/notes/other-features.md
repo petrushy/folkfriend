@@ -467,8 +467,9 @@ chords, or what it is called there. Looked up only when tapped.
 
 ### Introduction on the first launch (January 2027)
 
-`components/IntroDialog.vue`: eight steps (find a tune, live view, playback,
-favourites, tags, sessions, recordings, tune databases), shown once on a new device and again from Settings →
+`components/IntroDialog.vue`: nine steps (find a tune, live view, playback,
+favourites, tags, sessions, recordings, sync, tune
+databases), shown once on a new device and again from Settings →
 Introduction. The texts are in `js/intro.mjs`.
 
 - **Only a device never used before gets it unasked.** `checkIntro`

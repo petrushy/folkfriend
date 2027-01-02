@@ -329,7 +329,7 @@
             </h1>
             <p>
                 Sign into the same FolkFriend account on each device. Firebase keeps your sessions,
-                tune lists, favorite tunes, sets, history and places in sync.
+                tune lists, favorite tunes, sets and places in sync.
                 For recordings, connect the same Dropbox account on each device using Dropbox audio storage above.
                 Audio uses your own Dropbox storage; FolkFriend account sync continues through Firebase.
             </p>

@@ -32,6 +32,10 @@ export const INTRO_STEPS = Object.freeze([{
     title: 'Recordings',
     text: 'Turn on Record audio to keep the sound of a session. To keep only one tune, tap the record button in the live view during the session. Play it later from the tune or from Favourites.',
 }, {
+    id: 'sync',
+    title: 'Several devices',
+    text: 'Sign in with Google in Settings to have the same favourites, tags, sets and sessions on every device. Recordings are not included: for those, connect your own Dropbox on each device. Both are optional.',
+}, {
     id: 'databases',
     title: 'Tune databases',
     text: 'The app starts with tunes from The Session. For Swedish tunes, turn on Folkwiki in Settings. Downloaded databases work without a connection.',

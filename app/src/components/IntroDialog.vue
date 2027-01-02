@@ -82,6 +82,17 @@
                             </div>
                         </div>
 
+                        <div v-else-if="s.id === 'sync'" class="introSheet">
+                            <div class="introRow">
+                                <v-icon color="primary">{{ icons.google }}</v-icon>
+                                <span class="introTune">Favourites, sets, sessions</span>
+                            </div>
+                            <div class="introRow">
+                                <v-icon color="primary">{{ icons.dropbox }}</v-icon>
+                                <span class="introTune">Recordings</span>
+                            </div>
+                        </div>
+
                         <div v-else class="introSheet">
                             <div v-for="(name, i) in ['The Session', 'Folkwiki']" :key="name" class="introRow">
                                 <v-icon :color="i ? 'grey' : 'primary'">{{ i ? icons.unchecked : icons.checked }}</v-icon>
@@ -113,7 +124,7 @@
 
 <script>
 import {
-    mdiCheckboxBlankOutline, mdiCheckboxMarked, mdiMenu, mdiMicrophone, mdiMusicClefTreble,
+    mdiCheckboxBlankOutline, mdiCheckboxMarked, mdiDropbox, mdiGoogle, mdiMenu, mdiMicrophone, mdiMusicClefTreble,
     mdiPlay, mdiRecordCircleOutline, mdiStar, mdiStarOutline, mdiTagPlusOutline,
 } from '@mdi/js';
 import { INTRO_STEPS } from '@/js/intro.mjs';
@@ -138,6 +149,8 @@ export default {
         icons: {
             checked: mdiCheckboxMarked,
             unchecked: mdiCheckboxBlankOutline,
+            google: mdiGoogle,
+            dropbox: mdiDropbox,
             menu: mdiMenu,
             microphone: mdiMicrophone,
             clef: mdiMusicClefTreble,
