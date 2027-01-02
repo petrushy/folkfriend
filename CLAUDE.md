@@ -44,7 +44,8 @@ cd ../rust && cargo test --release
 ## News
 
 A change users will notice gets a post in `app/src/js/news.mjs`, in the same pull
-request: what they can do now, in plain words. Several changes on one day share one.
+request: what they can do now, short and factual,
+not cheerful, and without explaining what everyone knows. Several changes on one day share one.
 
 ## Rules for every change
 

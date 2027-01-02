@@ -11,16 +11,16 @@
 export const NEWS = Object.freeze([{
     id: 11,
     date: '2027-01-02',
-    title: 'Play along, keep time, stay in tune',
+    title: 'Play-along, tuner and metronome',
     items: [
-        { name: 'Play-along', text: 'When the app plays a tune, turn the melody down to nothing and play it yourself over the metronome, and over the chords where the tune has them. Each part has its own volume.' },
-        { name: 'Tuner', to: '/tuner', text: 'Shows how far off you are, and plays the note of each string. It knows fiddle, nyckelharpa, mandolin, bouzouki and more, and offers four temperaments.' },
+        { name: 'Play-along', text: 'When the app plays a tune as MIDI and the tune has chords, you can turn down the melody and practise it over the chords.' },
+        { name: 'Tuner', to: '/tuner', text: 'In the menu. Equal temperament, pure fifths, just intonation or quarter-comma meantone.' },
         { name: 'Metronome', text: 'Tap its icon at the top of any page. It knows the meters in the tune databases, and can speed up by itself while you practise.' },
     ],
 }, {
     id: 10,
     date: '2026-12-31',
-    title: 'Learn from your session recordings',
+    title: 'Session recordings in the live view',
     items: [
         { name: 'Follow a recording in the score', text: 'Play a recorded session and the live view marks the line being played. Loop a tune or slow it down from there.' },
         { name: 'Long recordings as MP3', text: 'Import a long recording as MP3 to save space and make it possible to follow in the score.' },
@@ -30,17 +30,17 @@ export const NEWS = Object.freeze([{
 }, {
     id: 9,
     date: '2026-11-30',
-    title: 'Plan a session, and play in the dark',
+    title: 'Session plans and colour themes',
     items: [
         { name: 'Plan ahead', to: '/session-analysis', text: 'Make a list of tunes and sets before the session. Each one is crossed off once it has been played. You can also continue a session you closed.' },
-        { name: 'Colour themes', to: '/settings', text: 'Warm, Dim and Dark join the original Light look.' },
+        { name: 'Colour themes', to: '/settings', text: 'Light, Warm, Dim and Dark, chosen in Settings.' },
         { name: 'Live view from anywhere', text: 'Tap the clef at the top of any page.' },
-        { name: 'Your own tune names', text: 'Tap the pencil beside a tune\'s title to call it what you call it.' },
+        { name: 'Your own tune names', text: 'Tap the pencil beside a tune\'s title to give it your own name.' },
     ],
 }, {
     id: 8,
     date: '2026-11-15',
-    title: 'Sets, and a score that follows you',
+    title: 'Sets, and following the score',
     items: [
         { name: 'Sets', to: '/sets', text: 'Put tunes together in order, with the key and version you play, and see all the scores on one page.' },
         { name: 'Played in sets with', text: 'On a tune from The Session, see which tunes others often play with it.' },
@@ -50,18 +50,18 @@ export const NEWS = Object.freeze([{
 }, {
     id: 7,
     date: '2026-10-17',
-    title: 'More from your favourites',
+    title: 'Favourites: filters, recordings and transposing',
     items: [
-        { name: 'Filter by type and key', to: '/favourites', text: 'Show only your jigs in D major, for example, or sort at random to choose what to practise.' },
+        { name: 'Filter by type and key', to: '/favourites', text: 'For example, only jigs in D major. Favourites can also be sorted at random.' },
         { name: 'Hear it from the session', text: 'Play a favourite from the session where you recorded it.' },
         { name: 'Transpose', text: 'Move a tune up or down by up to 12 semitones. Both the score and the sound change.' },
     ],
 }, {
     id: 6,
     date: '2026-09-25',
-    title: 'Record your sessions',
+    title: 'Session recording',
     items: [
-        { name: 'Recording', to: '/session-analysis', text: 'Keep the sound of a session and jump straight to any tune the app recognised. It is off until you turn it on in Settings.' },
+        { name: 'Recording', to: '/session-analysis', text: 'Record the sound of a session and play it from any tune the app recognised. Off by default; turn it on in Settings.' },
         { name: 'Slow it down', text: 'Play a recording slower without changing its pitch.' },
         { name: 'Import a recording', text: 'Open a recording made elsewhere and get its list of tunes.' },
         { name: 'Dropbox', to: '/settings', text: 'Back up your recordings to your own Dropbox.' },
@@ -69,9 +69,9 @@ export const NEWS = Object.freeze([{
 }, {
     id: 5,
     date: '2026-08-22',
-    title: 'Where you heard it, and the story behind it',
+    title: 'Places, background notes and tune databases',
     items: [
-        { name: 'Places', to: '/places', text: 'Remember where each tune was heard, and see it on a map. It is off until you turn it on in Settings.' },
+        { name: 'Places', to: '/places', text: 'Saves where each tune was heard and shows it on a map. Off by default; turn it on in Settings.' },
         { name: 'Background notes', text: 'A short AI-written note on a tune\'s origin and history. This needs your own Anthropic API key, added in Settings.' },
         { name: 'Choose your databases', to: '/settings', text: 'Decide which tune databases are saved on your device and searched.' },
     ],
@@ -79,7 +79,7 @@ export const NEWS = Object.freeze([{
     id: 4,
     date: '2026-07-26',
     title: 'The live view',
-    intro: 'Put the phone on the table and see the score of the tune being played. When the music moves on to another tune, so does the score.',
+    intro: 'Shows the score of the tune being played, and changes when the music moves on to another tune.',
     items: [],
 }, {
     id: 3,
@@ -90,9 +90,9 @@ export const NEWS = Object.freeze([{
 }, {
     id: 2,
     date: '2026-04-14',
-    title: 'Your tunes on every device',
+    title: 'Sign-in, tags and playback',
     items: [
-        { name: 'Sign in with Google', to: '/settings', text: 'Your favourites follow you between phone, tablet and computer. Signing in is optional.' },
+        { name: 'Sign in with Google', to: '/settings', text: 'Keeps your favourites the same on phone, tablet and computer. Optional.' },
         { name: 'Tags', to: '/favourites', text: 'Sort your favourites with your own tags.' },
         { name: 'See the note being played', text: 'The score marks each note as the app plays it, and you can change the tempo as it plays.' },
         { name: 'Playback without a connection', text: 'The instrument sounds are now part of the app.' },
@@ -103,7 +103,7 @@ export const NEWS = Object.freeze([{
     title: 'A new branch of FolkFriend',
     intro: 'FolkFriend was created by Tom Wyllie: play a tune, and it finds the name and the score. This version builds on that and is developed separately, by Petrus Hyvönen. These were the first additions.',
     items: [
-        { name: 'Favourites', to: '/favourites', text: 'Star a tune, in the version you like, and share your list.' },
+        { name: 'Favourites', to: '/favourites', text: 'Star a tune in a particular version, and share the list.' },
         { name: 'Tempo', text: 'Play a tune slower or faster with a slider.' },
         { name: 'Backup', to: '/settings', text: 'Export your data to a file and import it again.' },
     ],
