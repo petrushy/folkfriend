@@ -62,23 +62,10 @@ test('the synth is told the transposition (the half abcjs omits)', () => {
     assert.equal(synthOptions.call({ transpose: 0 }, () => {}).midiTranspose, 0);
 });
 
-// Muting the chords or the melody: what abcjs would play of each.
 const WITH_CHORDS = 'X:1\nM:4/4\nL:1/8\nK:G\nD|"G"GABc d2BG|"D"A2F2 D4|\n';
 const lifted = sfc.match(/_scoreHasChords\(\)\s*\{([\s\S]*?)\n {8}\},/);
 assert.ok(lifted, 'could not find _scoreHasChords in AbcDisplay.vue');
 const hasChords = abc => new Function(lifted[1]).call({ abcVisual: abcjs.parseOnly(abc)[0] });
-function heard(muted) {
-    const flat = abcjs.parseOnly(WITH_CHORDS)[0].setUpAudio(synthOptions.call({ muted }, () => {}));
-    const [melody, chords = []] = flat.tracks.map(t => t.filter(e => e.cmd === 'note' && e.volume > 0).length);
-    return { melody: melody > 0, chords: chords > 0, duration: flat.totalDuration };
-}
-
-test('either part can be muted, and the tune keeps its length', () => {
-    const { duration } = heard(null);
-    assert.deepEqual(heard(null), { melody: true, chords: true, duration });
-    assert.deepEqual(heard('chords'), { melody: true, chords: false, duration });
-    assert.deepEqual(heard('melody'), { melody: false, chords: true, duration });
-});
 
 test('only a score with chord symbols has chords to mute', () => {
     assert.equal(hasChords(WITH_CHORDS), true);

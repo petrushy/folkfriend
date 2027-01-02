@@ -96,7 +96,7 @@
                 </v-icon>
             </v-btn>
             <v-menu
-                v-if="hasChords || canClick"
+                v-if="parts.length > 1"
                 :close-on-content-click="false"
                 offset-y
                 top
@@ -105,37 +105,36 @@
                     <v-btn
                         small
                         class="mx-1 px-2 abcControls"
-                        :color="muted || clicking ? 'primary' : ''"
-                        title="What is played"
-                        aria-label="What is played"
+                        :color="volumesChanged ? 'primary' : ''"
+                        title="Volume of each part"
+                        aria-label="Volume of each part"
                         v-bind="attrs"
                         v-on="on"
                     >
                         <v-icon small>
-                            {{ muted ? icons.soundOff : icons.soundOn }}
+                            {{ icons.volumes }}
                         </v-icon>
                     </v-btn>
                 </template>
-                <v-card class="partsMenu px-4 py-3">
-                    <v-switch
-                        v-for="part in hasChords ? ['melody', 'chords'] : []"
+                <v-card class="partsMenu px-4 py-2">
+                    <v-slider
+                        v-for="part in parts"
                         :key="part"
-                        :input-value="muted !== part"
-                        :label="part === 'melody' ? 'Melody' : 'Chords'"
-                        dense
+                        :value="volumes[part]"
+                        :label="partNames[part]"
+                        :aria-label="`${partNames[part]} volume`"
+                        min="0"
+                        max="100"
+                        step="5"
                         hide-details
-                        class="mt-0 pt-0 my-2"
-                        @change="toggleMuted(part)"
-                    />
-                    <v-switch
-                        v-if="canClick"
-                        :input-value="clicking"
-                        label="Metronome"
-                        dense
-                        hide-details
-                        class="mt-0 pt-0 my-2"
-                        @change="toggleClicking"
-                    />
+                        class="my-2"
+                        @input="volumes[part] = $event"
+                        @change="_soundChanged"
+                    >
+                        <template #append>
+                            <span class="partVolume">{{ volumes[part] ? `${volumes[part]}%` : 'Off' }}</span>
+                        </template>
+                    </v-slider>
                 </v-card>
             </v-menu>
             <slot name="controls" />
@@ -176,7 +175,7 @@
 </template>
 
 <script>
-import { mdiArrowExpand, mdiArrowCollapse, mdiPause, mdiPlay, mdiStop, mdiMetronome, mdiRepeat, mdiVolumeHigh, mdiVolumeOff } from '@mdi/js';
+import { mdiArrowExpand, mdiArrowCollapse, mdiPause, mdiPlay, mdiStop, mdiMetronome, mdiRepeat, mdiTuneVertical } from '@mdi/js';
 import store from '@/services/store.js';
 import ABCJS from 'abcjs';
 import eventBus from '@/eventBus';
@@ -190,6 +189,8 @@ import micService from '@/services/mic.js';
 // lead makes the highlight feel like it anticipates the note rather than
 // reacting to it, which is easier to follow when reading along.
 const HIGHLIGHT_LEAD_MS = 100;
+
+const FULL_VOLUMES = Object.freeze({ melody: 100, chords: 100, metronome: 0 });
 
 export default {
     name: 'AbcDisplay',
@@ -269,13 +270,13 @@ export default {
             fullscreen: false,
             tempoPercent: 100,
             looping: false,
-            // Most tunes have no chord symbols, and then there is nothing to mute.
+            // Most tunes have no chord symbols, and some no regular meter.
             hasChords: false,
-            // 'melody', 'chords' or null. Never both: that would be silence.
-            muted: null,
-            // A metronome in the tune's own sound. Not the app's metronome.
-            clicking: false,
             canClick: false,
+            // Percent. The metronome is one in the tune's own sound, not the
+            // app's metronome.
+            volumes: { ...FULL_VOLUMES },
+            partNames: { melody: 'Melody', chords: 'Chords', metronome: 'Metronome' },
             highlightedNoteEls: [],
             followBand: null,
 
@@ -287,8 +288,7 @@ export default {
                 play: mdiPlay,
                 stop: mdiStop,
                 repeat: mdiRepeat,
-                soundOn: mdiVolumeHigh,
-                soundOff: mdiVolumeOff,
+                volumes: mdiTuneVertical,
             },
         };
     },
@@ -316,6 +316,12 @@ export default {
         },
         showAbcText: function () {
             return store.userSettings.showAbcText;
+        },
+        parts() {
+            return ['melody', ...(this.hasChords ? ['chords'] : []), ...(this.canClick ? ['metronome'] : [])];
+        },
+        volumesChanged() {
+            return this.parts.some(part => this.volumes[part] !== FULL_VOLUMES[part]);
         },
         // Quarter notes per minute — an absolute note value, NOT musical beats.
         // A reel bar holds four quarters, so 180 here is 45 bars/min; a 6/8 jig
@@ -479,7 +485,7 @@ export default {
             return `${num}/${den}`;
         },
         _clicks(millisecondsPerMeasure) {
-            if (!this.clicking) return [];
+            if (!this.volumes.metronome) return [];
             const timings = this._createPlaybackTimer(millisecondsPerMeasure).noteTimings || [];
             const starts = timings.filter(t => t.measureStart).map(t => t.milliseconds / 1000);
             const end = timings.length ? timings[timings.length - 1].milliseconds / 1000 : 0;
@@ -550,8 +556,6 @@ export default {
                 // Net sounding pitch = written pitch + midiTranspose, so
                 // passing the same value as visualTranspose plays what is shown.
                 midiTranspose: this.transpose || 0,
-                chordsOff: this.muted === 'chords',
-                voicesOff: this.muted === 'melody',
             };
         },
         // PIN THE PULSE TO THE QUARTER NOTE.
@@ -716,6 +720,8 @@ export default {
                 visualObj: this.abcVisual, audioContext, millisecondsPerMeasure,
                 options: { ...this._synthOptions(() => {}), fadeLength: 0 },
                 clicks: this._clicks(millisecondsPerMeasure),
+                volumes: this.volumes,
+                hasChords: this.hasChords,
             });
             const timer = this._createPlaybackTimer(millisecondsPerMeasure);
             let disposed = false;
@@ -779,7 +785,7 @@ export default {
                 this.startPlaying();
             } else if(this.paused) {
                 this.paused = false;
-                // The speed or the muting changed during the pause.
+                // The speed or a volume changed during the pause.
                 if (this._synthStale) {
                     this._replaceSynth();
                     return;
@@ -828,6 +834,8 @@ export default {
                     audioContext,
                     millisecondsPerMeasure,
                     clicks: this._clicks(millisecondsPerMeasure),
+                    volumes: this.volumes,
+                    hasChords: this.hasChords,
                     // onEnded must be nested under options.options — ABCJS reads it as
                     // params = options.options and then params.onEnded.
                     // soundFontUrl points to the locally bundled FluidR3_GM subset;
@@ -864,15 +872,7 @@ export default {
             }
             this._soundChanged();
         },
-        toggleMuted(part) {
-            this.muted = this.muted === part ? null : part;
-            this._soundChanged();
-        },
-        toggleClicking() {
-            this.clicking = !this.clicking;
-            this._soundChanged();
-        },
-        // The speed, the muting or the clicks changed: what was prepared is out of date.
+        // The speed or a volume changed: what was prepared is out of date.
         _soundChanged() {
             if (this.preparing) {
                 this.startPlaying();
@@ -895,6 +895,8 @@ export default {
                     audioContext: this.audioContext,
                     millisecondsPerMeasure: msPerMeasure,
                     clicks: this._clicks(msPerMeasure),
+                    volumes: this.volumes,
+                    hasChords: this.hasChords,
                     options: this._synthOptions(() => this._handlePlaybackEnded()),
                 });
                 // Stopped, paused or changed again meanwhile. After a pause the
@@ -1059,6 +1061,24 @@ export default {
 
 .abcControls {
     min-width: 0 !important;
+}
+
+.partsMenu {
+    width: 320px;
+    max-width: 92vw;
+}
+
+.partsMenu ::v-deep .v-label {
+    min-width: 5.5em;
+}
+
+.partVolume {
+    display: inline-block;
+    min-width: 3em;
+    text-align: right;
+    font-size: 0.85em;
+    line-height: 32px;
+    margin-top: -4px;
 }
 
 

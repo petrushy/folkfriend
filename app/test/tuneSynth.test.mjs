@@ -8,10 +8,11 @@ const failing = new Map(); // note name -> how many more times it fails
 const requested = [];
 let okStatus = 200, emptyBody = false;
 class FakeBuffer {
-    constructor(channels, length, rate) { this.length = length; this.duration = length / rate; this.data = [new Float32Array(length), new Float32Array(length)]; }
+    constructor(channels, length, rate) { this.numberOfChannels = 2; this.sampleRate = rate; this.length = length; this.duration = length / rate; this.data = [new Float32Array(length), new Float32Array(length)]; }
     getChannelData(i) { return this.data[i]; }
 }
-const node = () => ({ connect() {}, start() {}, stop() {}, gain: { linearRampToValueAtTime() {} }, playbackRate: {} });
+const gains = []; // of every note made
+const node = () => ({ connect() {}, start() {}, stop() {}, gain: { set value(v) { gains.push(v); }, linearRampToValueAtTime() {} }, playbackRate: {} });
 class FakeContext {
     constructor() { this.state = 'running'; this.sampleRate = 8000; this.currentTime = 0; }
     resume() { return Promise.resolve(); }
@@ -42,10 +43,12 @@ globalThis.XMLHttpRequest = class {
 };
 const { declarePlayback, prepareSynth, resumeContext, TuneLoop } = await import('../src/js/tuneSynth.mjs');
 
-const prepare = abc => prepareSynth({
+const FULL = { melody: 100, chords: 100, metronome: 0 };
+const prepare = (abc, more = {}) => prepareSynth({
+    volumes: FULL, ...more,
     visualObj: ABCJS.parseOnly(`X:1\nM:4/4\nL:1/8\nK:C\n${abc}|\n`)[0],
     audioContext: new FakeContext(), millisecondsPerMeasure: 100,
-    options: { soundFontUrl: '/soundfont/', fadeLength: 0 },
+    options: { soundFontUrl: '/soundfont/', soundFontVolumeMultiplier: 3, fadeLength: 0 },
 });
 const audible = synth => synth.getAudioBuffer().getChannelData(0).some(x => x !== 0);
 
@@ -78,6 +81,39 @@ await test('notes that arrive with status 0, as in the iPhone app, play', async 
 });
 
 await test('a score without notes says so', () => assert.rejects(prepare(''), /no playable notes/));
+
+// The loudest note of each part, by its pitch: the melody's are all the same.
+async function loudest(volumes) {
+    gains.length = 0;
+    const synth = await prepare('"C"C2C2 C2C2', { volumes, hasChords: true });
+    return { gain: Math.max(0, ...gains), notes: gains.length, audible: audible(synth) };
+}
+
+await test('each part has its own volume, and zero leaves it out', async () => {
+    const melody = await loudest({ ...FULL, chords: 0 });
+    const chords = await loudest({ ...FULL, melody: 0 });
+    assert.ok(Math.abs(melody.gain - 105 / 96 * 3) < 1e-9, `${melody.gain}`); // abcjs's own level
+    assert.equal((await loudest(FULL)).notes, melody.notes + chords.notes);
+    assert.ok(Math.abs((await loudest({ ...FULL, melody: 50, chords: 0 })).gain - melody.gain / 4) < 0.02);
+    const silent = await loudest({ melody: 0, chords: 0, metronome: 0 });
+    assert.deepEqual(silent, { gain: 0, notes: 0, audible: false });
+});
+
+await test('the quietest step is still heard', async () => {
+    assert.ok((await loudest({ ...FULL, melody: 5, chords: 0 })).gain > 0);
+    assert.ok((await loudest({ ...FULL, melody: 0, chords: 5 })).gain > 0);
+});
+
+await test('the metronome has a volume too, and plays alone', async () => {
+    const peak = async metronome => {
+        const synth = await prepare('CDEF', { volumes: { melody: 0, chords: 0, metronome }, clicks: [{ seconds: 0, accent: true }] });
+        return synth.getAudioBuffer().getChannelData(0).reduce((a, x) => Math.max(a, Math.abs(x)), 0);
+    };
+    const full = await peak(100);
+    assert.ok(full > 0.1);
+    assert.ok(Math.abs(await peak(50) - full / 4) < 1e-6);
+    assert.equal(await peak(0), 0);
+});
 
 await test('a context that never resumes is reported, not waited for', async () => {
     await assert.rejects(resumeContext({ state: 'interrupted', resume: () => new Promise(() => {}) }, 10), /could not start/);

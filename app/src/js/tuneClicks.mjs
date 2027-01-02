@@ -4,7 +4,7 @@
 // put every click off the beat.
 import { clickSound, parseMeter } from './metronome.mjs';
 
-// Under the piano, which peaks at about 0.4, so that the two together do not
+// At full volume. Under the piano, which peaks at about 0.4, so that the two together do not
 // clip.
 const CLICK_GAIN = 0.6;
 const SAME = 0.005; // seconds: abcjs rounds its times
@@ -52,14 +52,15 @@ export function tuneClicks(meterText, barStarts, end, wholeNoteSeconds) {
 
 // Adds the clicks to a tune's finished sound. Part of the same sound, they
 // cannot drift from it, and a loop repeats them with it.
-export function mixClicks(audioBuffer, clicks) {
+export function mixClicks(audioBuffer, clicks, gain = 1) {
+    if (!gain || !clicks.length) return;
     const sounds = { true: clickSound(true, audioBuffer.sampleRate), false: clickSound(false, audioBuffer.sampleRate) };
     for (let channel = 0; channel < audioBuffer.numberOfChannels; channel++) {
         const data = audioBuffer.getChannelData(channel);
         for (const { seconds, accent } of clicks) {
             const at = Math.round(seconds * audioBuffer.sampleRate);
             const sound = sounds[accent];
-            for (let i = 0; i < sound.length && at + i < data.length; i++) data[at + i] += sound[i] * CLICK_GAIN;
+            for (let i = 0; i < sound.length && at + i < data.length; i++) data[at + i] += sound[i] * CLICK_GAIN * gain;
         }
     }
 }

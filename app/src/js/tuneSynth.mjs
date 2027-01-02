@@ -58,9 +58,33 @@ function loadNotes({ visualObj, audioContext, options }) {
     }
 }
 
+// How loud a slider at `percent` is. Squared, because halfway on a straight
+// scale hardly sounds quieter.
+export function gainOf(percent) { return (percent / 100) ** 2; }
+
+// abcjs cuts a note's volume down to a whole number, too coarse for a quiet
+// part: so the notes are made louder by this and the whole as much quieter.
+const FINE = 100;
+
+// abcjs's options, with the volume of each part in them. It hands over the
+// notes as one list for each voice and, last, one for the chords.
+function withVolumes(options, { melody, chords }, hasChords) {
+    return {
+        ...options,
+        soundFontVolumeMultiplier: options.soundFontVolumeMultiplier / FINE,
+        sequenceCallback: tracks => tracks.forEach((notes, i) => {
+            const gain = gainOf(hasChords && i === tracks.length - 1 ? chords : melody);
+            if (!gain) notes.length = 0;
+            for (const note of notes) note.volume *= gain * FINE;
+        }),
+    };
+}
+
 // Resolves to a synth that can be started, or throws a message for the user.
-// `options` are abcjs's, and `clicks`: the metronome's, from tuneClicks().
-export async function prepareSynth(options) {
+// `options` are abcjs's. `volumes` are percentages for melody, chords and
+// metronome, and `clicks` are the metronome's, from tuneClicks().
+export async function prepareSynth({ clicks = [], volumes, hasChords, ...rest }) {
+    const options = { ...rest, options: withVolumes(rest.options, volumes, hasChords) };
     for (let attempt = 1; ; attempt++) {
         const synth = new ABCJS.synth.CreateSynth();
         try {
@@ -75,7 +99,7 @@ export async function prepareSynth(options) {
             throw new Error('Could not load the sounds for this tune. Tap play to try again.');
         }
         if (!synth.audioBuffers.length) throw new Error('This score has no playable notes.');
-        if (options.clicks && options.clicks.length) mixClicks(synth.audioBuffers[0], options.clicks);
+        mixClicks(synth.audioBuffers[0], clicks, gainOf(volumes.metronome));
         return synth;
     }
 }
