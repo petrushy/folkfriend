@@ -446,3 +446,21 @@ chords, or what it is called there. Looked up only when tapped.
 - Only datasets in use are searched. The list says which ones, so an empty answer
   is not read as "nobody has it".
 - It compares the setting that is open, so another setting can find more.
+
+### News page (January 2027)
+
+`/news` (`views/News.vue`) lists dated posts, newest first. Petrus wanted users to
+hear about new features without having to look in About, so an unseen post shows in
+three places: a dot on the menu button, a **New** chip on the menu's News entry, and
+one line on the Search page that can be closed. Opening News or closing the line
+clears all three.
+
+- The posts are in `js/news.mjs`, part of the build. They work offline, and a post
+  arrives together with its feature, in the web app and in the iPhone app alike.
+- "Seen" is the highest post `id` shown, kept per device (`services/news.js`).
+  Ids only go up. Dates would not do: two posts can share a day.
+- A device that has never opened the page gets only the newest post as new.
+- The posts before January 2027 were written afterwards from the merged pull
+  requests, dated by when the last feature in them went live.
+
+Tests: `news.test.mjs`.
