@@ -100,12 +100,13 @@ export const NEWS = Object.freeze([{
 }, {
     id: 1,
     date: '2026-03-22',
-    title: 'A new branch of FolkFriend',
-    intro: 'FolkFriend was created by Tom Wyllie: play a tune, and it finds the name and the score. This version builds on that and is developed separately, by Petrus Hyvönen. These were the first additions.',
+    title: 'FolkFriend, developed further',
+    intro: 'FolkFriend was created by Tom Wyllie: play a tune, and it finds the name and the score. He released it as open source, which is what makes this version possible. It builds on his work and is developed further by Petrus Hyvönen. These were the first additions.',
     items: [
         { name: 'Favourites', to: '/favourites', text: 'Star a tune in a particular version, and share the list.' },
         { name: 'Tempo', text: 'Play a tune slower or faster with a slider.' },
         { name: 'Backup', to: '/settings', text: 'Export your data to a file and import it again.' },
+        { name: 'Open source', to: '/help', text: 'This version is open source too, under the same licence (GPL-3.0). Both source codes are linked from About.' },
     ],
 }]);
 
