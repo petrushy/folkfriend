@@ -5,7 +5,7 @@
 // Needs `npm run build`. Serves its own copy of dist with a small tune index,
 // and a second "other site" the visit starts from.
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,6 @@ const APP_PORT = 3941;
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const OTHER = 'http://127.0.0.1:3942/';
 const work = mkdtempSync(path.join(tmpdir(), 'ff-nav-'));
-const root = path.join(work, 'dist');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // --- a small index: one tune with eight versions, and enough others for a
@@ -34,16 +33,18 @@ const indexBody = JSON.stringify(index);
 const manifest = JSON.stringify({ manifestVersion: 1, generated: '2026-01-01', datasets: [{
     id: 'thesession', filename: 'thesession.json', v: 1, date: '2026-01-01', size: indexBody.length, settings: 156, tunes: 149 }] });
 
-cpSync(DIST, root, { recursive: true });
-(function repoint(dir) {
+// Every file of the build by its address, so a request never becomes a path.
+const files = new Map();
+(function load(dir, address) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, e.name);
-        if (e.isDirectory()) { repoint(full); continue; }
-        if (!e.name.endsWith('.js')) continue;
-        const text = readFileSync(full, 'utf8');
-        if (text.includes(CDN)) writeFileSync(full, text.split(CDN).join(`${APP}/data/`));
+        if (e.isDirectory()) { load(full, `${address}${e.name}/`); continue; }
+        if (address === '/res/') continue; // tune data, not used here
+        let body = readFileSync(full);
+        if (e.name.endsWith('.js')) body = Buffer.from(body.toString('utf8').split(CDN).join(`${APP}/data/`));
+        files.set(address + e.name, body);
     }
-})(root);
+})(DIST, '/');
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
 const appServer = http.createServer((req, res) => {
@@ -53,10 +54,9 @@ const appServer = http.createServer((req, res) => {
         res.end(url.endsWith('datasets.json') ? manifest : indexBody);
         return;
     }
-    let file = path.join(root, url);
-    if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory()) file = path.join(root, 'index.html');
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
-    res.end(readFileSync(file));
+    const name = files.has(url) ? url : '/index.html';
+    res.writeHead(200, { 'content-type': MIME[path.extname(name)] || 'application/octet-stream', 'cache-control': 'no-store' });
+    res.end(files.get(name));
 }).listen(APP_PORT, '127.0.0.1');
 const otherServer = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' });
