@@ -1032,7 +1032,13 @@ export default {
             // Claimed on the first play, not at mount: a player that has never
             // played must not put a card on the lock screen, and while a live
             // session is listening nothing should look like media.
-            if (playing) this._mediaSessionActive = true;
+            // The metronome may have taken the card while this was paused, so
+            // the title and buttons are set again on every play.
+            if (playing) {
+                this._mediaSessionActive = true;
+                this._mediaMetadata = null;
+                this._mediaHandlersSet = false;
+            }
             if (this._mediaSessionActive) this._syncMediaSession();
             this._syncLevelMeter();
             this._syncGraphSilenceWatch();
