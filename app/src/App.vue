@@ -265,7 +265,7 @@
             <router-view :key="$route.name === 'tune' ? $route.fullPath : undefined" />
             <!-- The session recording keeps playing on other pages (e.g. a
                  tune's score), so it needs a way to be paused from them. -->
-            <div v-if="miniPlayerOpen && !playerHost.shown" class="sessionMiniPlayer">
+            <div v-if="miniPlayerShown" class="sessionMiniPlayer">
                 <v-btn icon small :aria-label="playerHost.playback.playing ? 'Pause recording' : 'Play recording'"
                        @click="toggleSessionPlayback">
                     <v-icon>{{ playerHost.playback.playing ? icons.pause : icons.play }}</v-icon>
@@ -427,7 +427,14 @@ export default {
         },
         isPWA: utils.checkStandalone(),
     }),
+    computed: {
+        miniPlayerShown() { return this.miniPlayerOpen && !this.playerHost.shown; },
+    },
     watch: {
+        // What stays at the bottom of a page keeps clear of it.
+        miniPlayerShown(shown) {
+            document.documentElement.style.setProperty('--ff-mini-player', shown ? '60px' : '0px');
+        },
         'playerHost.playback.playing'(playing) {
             if (!playing) return;
             this.miniPlayerOpen = true;

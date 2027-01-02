@@ -9,6 +9,15 @@
 //   items: { name, text, to }, where `to` is the app page to open, if it has one
 
 export const NEWS = Object.freeze([{
+    id: 12,
+    date: '2027-01-02',
+    title: 'Loop a part or a few bars',
+    items: [
+        { name: 'Loop', text: 'Loop under a score repeats the whole tune. Choose A or B to repeat that part, or tap the first and last bar in the score to repeat only those.' },
+        { name: 'Count-in', text: 'Under Sound: one bar of clicks before each time round.' },
+        { name: 'New controls', text: 'The controls of a tune are now in one row at the bottom of the screen. Volumes, transposing and your instrument are under Sound, and the speed is under Speed.' },
+    ],
+}, {
     id: 11,
     date: '2027-01-02',
     title: 'Play-along, tuner and metronome',

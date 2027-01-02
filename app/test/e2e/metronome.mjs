@@ -113,7 +113,9 @@ try {
     const exists = selector => inPage('function (selector) { return !!this.querySelector(selector); }', selector);
     const panel = () => evaluate(`(document.querySelector('.menuable__content__active .metronomePanel')?.textContent || '').replace(/\\s+/g, ' ')`);
     const fromScore = '[aria-label="Metronome at this tune\'s beat and speed"]';
-    await until(() => exists(fromScore), 'the score');
+    await until(() => exists('.playButtons [aria-label^="Speed"]'), 'the score');
+    await click('.playButtons [aria-label^="Speed"]');
+    await until(() => exists(fromScore), 'the speed panel');
 
     await click(fromScore);
     await until(async () => (await panel()).includes('6/8'), 'the panel');

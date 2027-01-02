@@ -1,5 +1,5 @@
 <template>
-    <v-container v-if="name" class="viewContainerWrapper">
+    <v-container v-if="name" class="viewContainerWrapper roomForControls">
         <h1 class="my-2 tuneTitle">
             {{ tuneCustomName || name }}
             <!-- Your own name for the tune. It used to be reachable only from
@@ -270,55 +270,49 @@
                                 :listening="followSettingId === settingData.setting_id"
                                 :listenStarting="followStarting && followSettingId === settingData.setting_id"
                                 :followReadout="followReadout"
+                                :soundAdjusted="scoreAdjusted(settingData)"
+                                docked
                                 @listen="toggleFollow(settingData)"
                                 :ref="`abcDisplay-${settingData.setting_id}`"
                                 @abcGoFullScreen="abcGoFullScreen" @abcExitFullScreen="abcExitFullScreen"
                                 @abcRendered="scrollIntoView">
-                        <!-- Session recording ▶ — only when a saved session recorded this tune -->
-                        <template #controls>
-                            <v-menu v-model="settingsMenus[settingData.setting_id]" :close-on-content-click="false"
-                                    offset-y top>
-                                <template #activator="{ on, attrs }">
-                                    <v-btn small class="mx-1 px-2 abcControls" aria-label="Score settings"
-                                           title="Transpose and instrument" v-bind="attrs" :color="scoreAdjusted(settingData) ? 'primary' : ''" v-on="on">
-                                        <v-icon small>{{ icons.cog }}</v-icon>
-                                    </v-btn>
-                                </template>
-                                <v-card class="scoreSettings pa-3" width="280">
-                                    <div class="settingMetaLabel">Transpose key</div>
-                                    <div class="text-caption">Changes the score and the sound.</div>
-                                    <div class="transposeRow">
-                                        <v-btn icon small :disabled="transposeFor(settingData) <= -12"
-                                               aria-label="Transpose down one semitone"
-                                               @click="changeTranspose(settingData, -1)">
-                                            <v-icon small>{{ icons.minus }}</v-icon>
-                                        </v-btn>
-                                        <span class="transposeValue" aria-live="polite">{{ transposeLabel(settingData) }}</span>
-                                        <v-btn icon small :disabled="transposeFor(settingData) >= 12"
-                                               aria-label="Transpose up one semitone"
-                                               @click="changeTranspose(settingData, 1)">
-                                            <v-icon small>{{ icons.plus }}</v-icon>
-                                        </v-btn>
-                                        <v-btn v-if="transposeFor(settingData) !== 0" text x-small class="px-1"
-                                               @click="setTranspose(settingData, 0)">Reset</v-btn>
-                                    </div>
-                                    <div class="settingMetaLabel mt-3">My instrument</div>
-                                    <div class="text-caption">Your instrument's key. Changes the written score only, for all tunes.</div>
-                                    <v-select :value="instrumentShift" :items="instrumentItems" dense hide-details
-                                              class="mt-1" @change="setInstrumentShift" />
-                                </v-card>
-                            </v-menu>
+                        <!-- Only when a saved session recorded this tune -->
+                        <template v-if="recordingEntries.length" #sources>
                             <v-btn
-                                v-if="recordingEntries.length"
                                 small
-                                class="mx-1 px-2 abcControls"
+                                class="ma-1 px-2"
                                 :aria-label="recordingPlaying ? `Pause ${name}` : `Play ${name} from a session recording`"
                                 :title="recordingEntries.length > 1 ? `Play from a session recording (${recordingEntries.length} sessions)` : 'Play from the session recording, looped'"
                                 @click.stop="playRecording"
                             >
                                 <v-icon small color="primary" class="mr-1">{{ recordingPlaying ? icons.pause : icons.play }}</v-icon>
-                                <span class="recordingBtnLabel">{{ recordingPlaying ? 'Pause' : 'Recording' }}</span>
+                                <span class="recordingBtnLabel">{{ recordingPlaying ? 'Pause the recording' : 'Play a session recording' }}</span>
                             </v-btn>
+                        </template>
+                        <template #sound>
+                            <div class="scoreSettings">
+                                <div class="settingMetaLabel">Transpose key</div>
+                                <div class="text-caption">Changes the score and the sound.</div>
+                                <div class="transposeRow">
+                                    <v-btn icon small :disabled="transposeFor(settingData) <= -12"
+                                           aria-label="Transpose down one semitone"
+                                           @click="changeTranspose(settingData, -1)">
+                                        <v-icon small>{{ icons.minus }}</v-icon>
+                                    </v-btn>
+                                    <span class="transposeValue" aria-live="polite">{{ transposeLabel(settingData) }}</span>
+                                    <v-btn icon small :disabled="transposeFor(settingData) >= 12"
+                                           aria-label="Transpose up one semitone"
+                                           @click="changeTranspose(settingData, 1)">
+                                        <v-icon small>{{ icons.plus }}</v-icon>
+                                    </v-btn>
+                                    <v-btn v-if="transposeFor(settingData) !== 0" text x-small class="px-1"
+                                           @click="setTranspose(settingData, 0)">Reset</v-btn>
+                                </div>
+                                <div class="settingMetaLabel mt-3">My instrument</div>
+                                <div class="text-caption">Your instrument's key. Changes the written score only, for all tunes.</div>
+                                <v-select :value="instrumentShift" :items="instrumentItems" dense hide-details
+                                          class="mt-1" @change="setInstrumentShift" />
+                            </div>
                         </template>
                     </AbcDisplay>
                 </v-expansion-panel-content>
@@ -376,7 +370,6 @@ import {
     mdiMapMarker,
     mdiPlus,
     mdiMinus,
-    mdiCog,
     mdiTagPlusOutline,
     mdiPlay,
     mdiPause,
@@ -484,7 +477,6 @@ export default {
             // Global, not per tune: how this player's instrument is written
             // relative to concert pitch. Score only; never affects the sound.
             instrumentShift: clampTranspose(store.userSettings.instrumentShift),
-            settingsMenus: {},
             settingTags: {},
             allTags: [],
             addTagMenus: {},
@@ -511,7 +503,6 @@ export default {
                 close: mdiCloseCircle,
                 plus: mdiPlus,
                 minus: mdiMinus,
-                cog: mdiCog,
                 play: mdiPlay,
                 pause: mdiPause,
                 pencil: mdiPencilOutline,
@@ -645,7 +636,6 @@ export default {
             // Pre-declare per-setting menu/input keys so Vue 2 reactivity tracks them from the start.
             this.settings.forEach(s => {
                 this.$set(this.addTagMenus, s.setting_id, false);
-                this.$set(this.settingsMenus, s.setting_id, false);
                 this.$set(this.tagInputValues, s.setting_id, null);
             });
 
@@ -1221,6 +1211,11 @@ export default {
 </script>
 
 <style scoped>
+/* The controls of the open score cover the bottom of the screen. */
+.roomForControls {
+    padding-bottom: calc(220px + var(--ff-mini-player, 0px));
+}
+
 .recordingBtnLabel {
     text-transform: none;
     letter-spacing: normal;

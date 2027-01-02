@@ -414,6 +414,45 @@ bar. A meter without a regular bar has no clicks, and no slider.
 its times drift from the sound: the highlighted note lagged by the end of a tune.
 `_createPlaybackTimer` asks for 60 and scales the times.
 
+### Looping a part or a few bars, and the row of controls (January 2027)
+
+Loop repeats the whole tune until something is marked: a part (A, B, ...) or the bars
+between two taps in the score. Petrus tried it as a mockup on an iPhone first.
+
+**Bars and parts** (`js/tuneParts.mjs`, pure):
+
+- Parts come from repeat signs, double bars and `P:` lines: 94 % of thesession and
+  97 % of folkwiki settings have them. Norbeck was not measured.
+- Without them, eight-bar parts are guessed and shown as "A?". Where a tune has both
+  the signs and a whole number of eights, its parts change on an eight in 97 %.
+- Less than a bar between two signs is the pickup of what follows; a second ending
+  belongs to the first.
+- **A part is played with its repeat and both endings, a few bars only once**
+  (`stretches`): bars 7-8 with two endings are played one way, then the other.
+- **The beat goes on evenly from one time round to the next**: a mark that ends on a
+  short bar is filled with a rest, and a pickup that no short bar makes up for is
+  left out. Without that, every time round starts off the beat.
+
+**The sound is made from the marked notes only** (`pass` in `prepareSynth`), not cut
+out of the whole tune's, which would begin and end in the middle of ringing notes.
+So `TuneLoop`, the metronome and the highlight work as before. It sets
+`synth.flattened.totalDuration`, which is internal to abcjs: `tuneSynth.test.mjs`
+fails if that moves. A change of mark while playing goes through `_replaceSynth`, as
+a change of speed does, and goes on from the same note when it is inside.
+
+**The controls** are one row of seven buttons, with one panel above it at a time.
+
+- On a tune's page (`docked`) they are fixed to the bottom of the screen, so that a
+  panel opening does not move the buttons under the finger. In a set, with several
+  scores, they stick to the bottom while their score is there.
+- They keep clear of the mini player through `--ff-mini-player` (App.vue).
+- Restart took over from Stop; while paused it does what Stop did.
+- Bars can be tapped only while Loop is on, so a tap is never a surprise.
+
+Still to come: the same row for a session recording of the tune.
+
+Tests: `tuneParts.test.mjs`, and `npm run test:play-loop` on the built app.
+
 ### News page (January 2027)
 
 `/news` (`views/News.vue`) lists dated posts, newest first. Petrus wanted users to
