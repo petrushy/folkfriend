@@ -18,7 +18,9 @@
                 This is a further developed fork, maintained by Petrus Hyvönen. It
                 adds offline search across several tune databases, sessions with
                 plans, capture and recordings, sets, places, live session follow and
-                AI-written tune background notes.
+                AI-written tune background notes. The
+                <router-link to="/news">News page</router-link> tells what has
+                been added, and when.
             </p>
             <ul class="mb-0">
                 <li>
