@@ -3,14 +3,14 @@
         <v-chip
             small
             class="px-2"
-            title="Find this tune in your other tune databases"
+            title="Find this tune in other tune databases, or under another name"
             @click.stop="show"
         >
             <v-icon
                 small
                 left
             >{{ icons.library }}</v-icon>
-            Other libraries
+            Similar tunes
         </v-chip>
 
         <v-dialog
@@ -19,12 +19,12 @@
             scrollable
         >
             <v-card>
-                <v-card-title class="otherTitle">{{ title }} in other libraries</v-card-title>
+                <v-card-title class="otherTitle">Similar to {{ title }}</v-card-title>
                 <v-card-subtitle
                     v-if="!loading && searched.length"
                     class="pb-1"
                 >
-                    Searched {{ searchedNames }} by name and by melody, in any key.
+                    {{ searchedText }}
                 </v-card-subtitle>
                 <v-card-text class="px-2">
                     <div
@@ -49,14 +49,14 @@
                         v-else-if="!searched.length"
                         class="pa-3 mb-0"
                     >
-                        No other tune database is in use on this device.
-                        You can turn on more in Settings.
+                        No tune database is in use on this device.
+                        You can turn them on in Settings.
                     </p>
                     <p
                         v-else-if="!matches.length"
                         class="pa-3 mb-0"
                     >
-                        Nothing with this name or a similar melody.
+                        Nothing similar found.
                     </p>
                     <v-list
                         v-else
@@ -110,11 +110,12 @@
 </template>
 
 <script>
-// The tune on screen, as the other tune databases have it: another setting,
-// one with chords, or just its name there. The rules are js/otherLibraries.mjs.
+// "Similar tunes": the tune on screen, as the other tune databases have it
+// (another setting, one with chords, or just its name there), and under another
+// name in its own. The rules are js/otherLibraries.mjs.
 //
 // Looked up when asked, not when the tune opens: it compares the melody with
-// every tune in the other databases.
+// every tune in the databases.
 import ffBackend from '@/services/backend.js';
 import utils from '@/js/utils.js';
 import { hasChords } from '@/js/chordVersion.mjs';
@@ -127,7 +128,8 @@ export default {
     props: {
         title: { type: String, default: '' },
         names: { type: Array, default: () => [] },
-        // The setting on screen, and the database the tune is from.
+        // The tune and setting on screen, and the database the tune is from.
+        tuneID: { type: String, default: '' },
         contour: { type: String, default: '' },
         dataset: { type: String, default: '' },
     },
@@ -142,8 +144,16 @@ export default {
         icons: { library: mdiBookSearchOutline },
     }),
     computed: {
-        searchedNames() {
-            return this.searched.map(id => this.datasetName(id)).join(' and ');
+        // Says what was looked for where, so that an empty list is not read as
+        // "no database has it". The tune's own is held to a stricter rule.
+        searchedText() {
+            const others = this.searched.filter(id => id !== this.dataset).map(id => this.datasetName(id));
+            const parts = [];
+            if (others.length) parts.push(`Searched ${others.join(' and ')} by name and by melody, in any key.`);
+            if (this.searched.includes(this.dataset)) {
+                parts.push(`In ${this.datasetName(this.dataset)}, only other tunes with a very similar melody are listed.`);
+            }
+            return parts.join(' ');
         },
     },
     methods: {
@@ -166,6 +176,7 @@ export default {
             this.matches = [];
             try {
                 const { searched, matches } = await ffBackend.otherLibraryMatches({
+                    tuneID: this.tuneID,
                     dataset: this.dataset,
                     contour: this.contour || '',
                     names: this.names.filter(Boolean),

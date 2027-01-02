@@ -51,6 +51,7 @@
             <SetPartnersButton class="ma-1" chip :tuneID="tuneID" :title="name || displayName" />
             <OtherLibrariesButton
                 class="ma-1"
+                :tuneID="tuneID"
                 :title="name"
                 :names="[name, ...displayableAliases, tuneCustomName]"
                 :contour="currentSettingForSource ? currentSettingForSource.contour : ''"

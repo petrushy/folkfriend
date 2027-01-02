@@ -494,11 +494,12 @@ its own: it drives the app's one session player (`sessionPlayerHost.js`).
 Tests: `tuneParts.test.mjs`, `recordingLoop.test.mjs`, and on the built app
 `npm run test:play-loop` and `npm run test:recording-line -- row`.
 
-### Other libraries: a tune in the other databases (January 2027)
+### Similar tunes: a tune in the other databases, and in its own (January 2027)
 
-An **"Other libraries"** chip on the Tune view (`OtherLibrariesButton.vue`) lists
+A **"Similar tunes"** chip (first called "Other libraries") on the Tune view (`OtherLibrariesButton.vue`) lists
 the same tune as the OTHER loaded datasets have it: another setting, one with
-chords, or what it is called there. Looked up only when tapped.
+chords, or what it is called there. It also lists other tunes of its OWN dataset
+with a very similar melody. Looked up only when tapped.
 
 - **Names are not enough.** Of 7,235 folkwiki names, 123 also occur in
   thesession, and some of those are two tunes with one name. So it goes by
@@ -522,6 +523,19 @@ chords, or what it is called there. Looked up only when tapped.
 
   So "similar melody" is a suggestion to listen to, and a true match with very
   different ornaments can be missed.
+- **Its own dataset is held to a stricter rule** (`OWN_LIBRARY_MELODY` 0.75, by
+  melody only, never the open tune). It is for one tune entered twice under two
+  names: Muile Nam Mòr-bheann is also there as Mull of the Woods. Measured on about 400 tunes
+  of each dataset (`--example similar_tunes -- own`); chance is the same tunes
+  played backwards:
+
+  | score | thesession | chance | folkwiki | chance |
+  |---|---|---|---|---|
+  | 0.60 | 24.1 % | 7.0 % | 31.6 % | 2.2 % |
+  | 0.70 | 11.4 % | 1.5 % | 23.2 % | 0.2 % |
+  | 0.75 | 6.7 % | 0.5 % | 21.2 % | 0.2 % |
+  | 0.80 | 4.2 % | 0.2 % | 19.0 % | 0.0 % |
+
 - A name carried by more than five tunes there ("gan ainm") is not used.
 - Only datasets in use are searched. The list says which ones, so an empty answer
   is not read as "nobody has it".

@@ -3,6 +3,7 @@
 //!
 //!   cargo run --release --example similar_tunes            the measurement
 //!   cargo run --release --example similar_tunes 12345      one setting id
+//!   cargo run --release --example similar_tunes own        inside one dataset
 use folkfriend::query::similar::similar_tunes;
 use folkfriend::FolkFriend;
 use rayon::prelude::*;
@@ -29,7 +30,8 @@ fn main() {
         serde_json::json!({ "settings": settings, "aliases": aliases }).to_string(),
     );
 
-    if let Some(setting) = std::env::args().nth(1) {
+    let argument = std::env::args().nth(1);
+    if let Some(setting) = argument.clone().filter(|a| a != "own") {
         let from = if tune_of(&setting).len() < 7 { "folkwiki" } else { "thesession" };
         for r in ff.similar_tunes(settings[&setting]["contour"].as_str().unwrap(), &tunes[from], 0.0, 10).unwrap() {
             println!("{:.3} {:+} {} ({})", r.score, r.shift, name(&r.tune_id), r.tune_id);
@@ -42,6 +44,45 @@ fn main() {
     let mut ids: Vec<&String> = settings.keys().collect();
     ids.sort();
     let contour = |id: &str| folkfriend::query::dedup(settings[id]["contour"].as_str().unwrap());
+
+    // Other tunes of the same dataset with the same melody, and by chance.
+    if argument.is_some() {
+        for (dataset, tune_ids) in &tunes {
+            let tune_ids: std::collections::HashSet<&String> = tune_ids.iter().collect();
+            let own: Vec<(&String, String, String)> = ids
+                .iter()
+                .filter(|id| tune_ids.contains(&tune_of(id)))
+                .map(|id| (*id, tune_of(id), contour(id)))
+                .collect();
+            let best: Vec<[(f32, String); 2]> = own
+                .par_iter()
+                .step_by(own.len() / 400)
+                .map(|(_, tune, contour)| {
+                    let backwards: String = contour.chars().rev().collect();
+                    [contour, &backwards].map(|query| {
+                        let others = own.iter().filter(|o| o.1 != *tune);
+                        similar_tunes(query, others.map(|(s, t, c)| (*s, t, c)), 0.6, 1)
+                            .pop()
+                            .map_or((0.0, String::new()), |r| {
+                                (r.score, format!("{} = {}", name(tune), name(&r.tune_id)))
+                            })
+                    })
+                })
+                .collect();
+            println!("\n{}, {} tunes: score, has another tune like it, by chance", dataset, best.len());
+            for t in [0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9] {
+                let share = |i: usize| {
+                    100.0 * best.iter().filter(|b| b[i].0 >= t).count() as f32 / best.len() as f32
+                };
+                println!("{:.2} {:5.1} % {:5.1} %", t, share(0), share(1));
+            }
+            for (score, pair) in best.iter().map(|b| &b[0]).filter(|b| b.0 >= 0.7).take(25) {
+                println!("  {:.2} {}", score, pair);
+            }
+        }
+        return;
+    }
+
     let pool: Vec<(&String, String, String)> = ids
         .iter()
         .filter(|id| tune_of(id).len() < 7)

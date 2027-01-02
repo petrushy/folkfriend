@@ -1,4 +1,5 @@
-// "Other libraries": the tune on screen, as the other tune databases have it.
+// "Similar tunes": the tune on screen, as the other tune databases have it, and
+// under another name in its own.
 //
 // Two ways to know it again, because neither is enough alone. Names hardly
 // meet: folkwiki and thesession share 123 of 7,235 folkwiki names, and many of
@@ -12,6 +13,12 @@ import { matchableNames } from './tuneNames.mjs';
 // SIMILAR_MELODY 3 % of the time, and at SAME_MELODY 0.7 %.
 export const SAME_MELODY = 0.7;
 export const SIMILAR_MELODY = 0.6;
+
+// In the tune's own database only a very similar melody is listed: its other
+// settings are on the page already, so this is for the same tune entered twice
+// under two names. Chance reaches it 0.5 % of the time there. Names are not
+// used, since one database giving two melodies one name means two tunes.
+export const OWN_LIBRARY_MELODY = 0.75;
 
 export const MAX_MATCHES = 12;
 
