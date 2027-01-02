@@ -63,6 +63,9 @@ await step('introduction closed', async () => {
     for (let i = 0; i < 20 && all('.introNext').some(shown); i++) { all('.introNext').find(shown).click(); await sleep(400); }
 });
 
+await go('/news'); // or the menu has a red dot
+await sleep(1500);
+
 const found = {};
 await step('tunes found', async () => {
     await go('/sets');
@@ -112,7 +115,9 @@ await step('session recorded, with the live view', async () => {
     await until(() => view.activeDetections.length > 0, 'a tune', 90);
     (await until(() => all('[aria-label="Open live view"]').find(shown), 'the clef')).dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await until(() => document.querySelector('.liveScoreOverlay .liveScoreBody svg'), 'a score', 60);
-    await sleep(8000);
+    // A tune with a longer score than the slip jigs before it.
+    await until(() => has('Musical Priest')(document.querySelector('.liveScoreOverlay')), 'The Musical Priest', 180);
+    await sleep(3000);
     await shot('live');
     await press('.exitFollowBtn');
     await until(() => view.activeDetections.length > 3, 'four tunes', 260);
@@ -123,6 +128,9 @@ await step('session recorded, with the live view', async () => {
     await sleep(4000);
     await go({ name: 'session-analysis', query: { session: id } });
     await until(() => view.activeDetections.length > 3 && all('[aria-label="Open tune"]').find(shown), 'the saved session');
+    await sleep(1500);
+    const first = all('[aria-label="Tune start time"], [aria-label^="Select set "]').find(shown) || all('[aria-label="Open tune"]').find(shown);
+    window.scrollTo(0, first.getBoundingClientRect().top + window.scrollY - 260);
     await shot('session');
     return titles;
 });
