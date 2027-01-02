@@ -69,7 +69,13 @@ final class SessionCapturePlugin: CAPPlugin, CAPBridgedPlugin {
         try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
     }
 
-    @objc func status(_ call: CAPPluginCall) { run(call) { $0.status() } }
+    @objc func status(_ call: CAPPluginCall) {
+        let loaded = call.getBool("pageLoaded") ?? false
+        run(call) {
+            if loaded { $0.pageLoaded() }
+            return $0.status()
+        }
+    }
 
     @objc func start(_ call: CAPPluginCall) {
         let window = call.getDouble("windowSeconds") ?? 10, step = call.getDouble("stepSeconds") ?? 5

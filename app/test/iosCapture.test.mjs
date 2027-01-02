@@ -286,6 +286,17 @@ const titles = live => live.detections.map(d => d.tuneId);
 
 console.log('iOS capture');
 
+await test('each load of the page is announced once, for the log on the phone', async () => {
+    reset();
+    const announced = () => phone.calls.filter(([name, args]) => name === 'status' && args && args.pageLoaded).length;
+    const { native } = await load();
+    await native.status();
+    assert.equal(announced(), 1);
+    page.close();
+    await load();
+    assert.equal(announced(), 2);
+});
+
 await test('tunes heard while the page slept are all listed, at their own times', async () => {
     reset();
     const { live } = await load();

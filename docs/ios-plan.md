@@ -184,13 +184,32 @@ app/test/iosCapture.test.mjs.
 The engine writes `Captures/capture-log.txt` on the phone: every opening and
 loss of the microphone, every gap in the hardware's sample count, every time
 iOS stopped the app, and every five minutes the audio heard against the time
-passed, with battery and heat. It holds nothing that was heard. Read it with:
+passed, with the app's memory, battery and heat. It holds nothing that was heard.
+Read it with:
 
 ```sh
 xcrun devicectl device copy from --device <UDID> --domain-type appDataContainer \
   --domain-identifier io.github.petrushy.folkfriend \
   --source "Library/Application Support/Captures/capture-log.txt" --destination .
 ```
+
+How to tell from the log why listening ended:
+
+| The log has | What happened |
+|---|---|
+| `app started`, and the microphone was still open in the lines before it, without `the app was closed` | The app was killed, or crashed, while listening. The last line says when, to 5 minutes. |
+| `page loaded again (2), the app went on` | Only the page's process ended. The engine was not disturbed. |
+| `the app was closed` | It was closed in the ordinary way, such as swiped away while running. iOS does not always tell the app. |
+| `iOS reports for … app ended: …` | iOS's own count of exits by reason, from MetricKit, with peak memory and bytes written. |
+
+The iOS reports arrive at a later launch, usually once a day, so open the app the
+day after a long session before reading the log.
+
+⚠️ Do not rely on their numbers yet. The first one, for 2026-12-31, gave 2737 MB
+written and a peak memory of 24 MB, while the log shows about 110 MB in use. It is
+not known whether they include WebKit's processes, which do the page's database
+writes. The recorder and "Make smaller…" are not the cause: measured on a Mac, both
+write about as much as the audio takes.
 
 - The audio engine's Objective-C exceptions are caught (`FFCatching`). One is
   raised when the hardware changes format while it is opened, and it ended the app.
@@ -209,7 +228,8 @@ runs at low priority, on the efficient cores. Battery use is not yet measured.
 
 First real evening (iPhone 16, 2026-12-30, the build before the log): 4 h 36 min,
 6420 windows, 3.5 s of the time not heard, including 24 min locked. The app
-restarted twice, for an unknown reason; no crash report. Two faults, both fixed:
+restarted twice, for an unknown reason; no crash report, and no low-memory
+(Jetsam) report from that day on the phone either. Two faults, both fixed:
 
 - Sync broke and made a stored session look unsaved. See "A broken Firestore
   client is replaced" in docs/notes/sync.md.

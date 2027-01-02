@@ -99,6 +99,8 @@ final class SessionCapture: @unchecked Sendable {
 
     // ---- what went wrong, for the log on the phone
     private let log = CaptureLog()
+    private lazy var reports = SystemReports(log)
+    private var pageLoads = 0
     private var startedAt = Date()
     private var checkedAt = Date()
     private var reportedAt = Date()
@@ -174,6 +176,29 @@ final class SessionCapture: @unchecked Sendable {
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
             self?.queue.async { self?.movedToBackground(false) }
         }
+        center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.log.write("iOS is short of memory, the app has \(CaptureLog.memory())")
+        }
+        // Not sent when iOS or a fault ends the app. So a start in the log with
+        // neither this nor "microphone closed" before it means it was killed.
+        center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.log.write("the app was closed")
+            self?.log.flush()
+        }
+    }
+
+    // Once, when the app starts.
+    @MainActor func launched() {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?", build = info?["CFBundleVersion"] as? String ?? "?"
+        log.write("app started, version \(version) (\(build)), iOS \(UIDevice.current.systemVersion)", battery: true)
+        _ = reports
+    }
+
+    // The page has its own process, which iOS can end without ending the app.
+    func pageLoaded() {
+        pageLoads += 1
+        log.write(pageLoads == 1 ? "page loaded" : "page loaded again (\(pageLoads)), the app went on\(running ? " listening" : "")")
     }
 
     // MARK: - Files
@@ -435,8 +460,8 @@ final class SessionCapture: @unchecked Sendable {
     // One line saying whether anything is missing: audio heard against time passed.
     private func report(_ what: String) {
         reportedAt = Date()
-        log.write(String(format: "%@: %.1f s heard in %.1f s, %d gaps (%.3f s), %d windows, %.0f ms each%@%@",
-                         what, seconds, Date().timeIntervalSince(startedAt), gaps, gapSeconds, seq, (latency ?? 0) * 1000,
+        log.write(String(format: "%@: %.1f s heard in %.1f s, %d gaps (%.3f s), %d windows, %.0f ms each, %@%@%@",
+                         what, seconds, Date().timeIntervalSince(startedAt), gaps, gapSeconds, seq, (latency ?? 0) * 1000, CaptureLog.memory(),
                          writer == nil ? "" : ", recording", inBackground ? ", in the background" : ""), battery: true)
     }
 
@@ -451,6 +476,7 @@ final class SessionCapture: @unchecked Sendable {
         if Date().timeIntervalSince(reportedAt) >= 300 { report("listening") }
         if inBackground, sessionID == nil, Date().timeIntervalSince(lastTuneAt) > Self.dozeAfter {
             dozing = true
+            report("microphone closed until the app is opened, no tune for 30 min")
             close()
             endActivity()
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
@@ -462,10 +488,12 @@ final class SessionCapture: @unchecked Sendable {
         if Self.testFile != nil { return }
         #endif
         if problem != nil || Date().timeIntervalSince(lastBufferAt) > 3 {
+            if problem == nil, lostAt == nil { log.write("no audio is arriving") }
             reopen()
         } else if Double(silentFrames) / Self.rate > silenceLimit {
             // Exact zeroes: a live microphone in a silent room is not that.
             silenceLimit = min(60, silenceLimit * 2)
+            log.write("the microphone gives only zeroes")
             reopen()
         }
     }
