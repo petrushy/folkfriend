@@ -59,14 +59,16 @@ export class PracticeFollow {
     // Starts listening for `settingId`, replacing any setting being followed.
     // Rejects when the microphone cannot be opened, with nothing left running.
     async start(settingId) {
-        await this.stop({ quiet: true });
+        // Active from this moment, so that a stop() right after it is obeyed.
+        const stopped = this.stop({ quiet: true });
         const generation = ++this._generation;
         this.active = true;
         this.settingId = settingId;
         this.position = null;
         this.error = '';
         try {
-            await this._ensureMic();
+            this._opening = stopped.then(() => (generation === this._generation ? this._ensureMic() : undefined));
+            await this._opening;
         } catch (e) {
             if (generation === this._generation) {
                 this.active = false;
@@ -87,6 +89,8 @@ export class PracticeFollow {
         this.active = false;
         this.settingId = null;
         this.position = null;
+        // A microphone still being opened is closed too, not left behind.
+        try { await this._opening; } catch (_) { /* start() reports it */ }
         const owned = this._ownsMic;
         this._ownsMic = false;
         // A session that started while practising is using this microphone.
