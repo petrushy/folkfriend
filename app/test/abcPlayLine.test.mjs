@@ -30,6 +30,7 @@ export default { userSettings: {}, updateUserSettings(s) { this.saved = { ...s }
 await writeFile(path.join(tmpDir, 'bus.mjs'), `
 const handlers = [];
 export default { $on(n, f) { handlers.push([n, f]); }, $off() {}, $emit(n) { handlers.forEach(([m, f]) => m === n && f()); } };`);
+await writeFile(path.join(tmpDir, 'playSound.mjs'), 'export const playSound = {}; export function setPlaySound() {}');
 await writeFile(path.join(tmpDir, 'empty.mjs'), 'export default {};');
 
 const sfc = await readFile(path.join(srcDir, 'components', 'AbcDisplay.vue'), 'utf8');
@@ -39,6 +40,7 @@ for (const [from, to] of [
     ["from 'abcjs'", "from './empty.mjs'"],
     ["from '@/eventBus'", "from './bus.mjs'"],
     ["from '@/services/mic.js'", "from './empty.mjs'"],
+    ["from '@/services/playSound.js'", "from './playSound.mjs'"],
     ["from '@/services/practiceFollow.js'", "from './empty.mjs'"],
 ]) {
     assert.ok(source.includes(from), `expected ${from} in the SFC`);

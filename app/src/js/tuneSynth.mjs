@@ -85,8 +85,8 @@ function withVolumes(options, { melody, chords }, hasChords, pass) {
 // Resolves to a synth that can be started, or throws a message for the user.
 // `options` are abcjs's. `volumes` are percentages for melody, chords and
 // metronome, and `clicks` are the metronome's, from tuneClicks(). `pass` plays only
-// some of the tune (see tuneParts.mjs), and `countIn` are the clicks in front of it.
-export async function prepareSynth({ clicks = [], countIn = [], pass = null, volumes, hasChords, ...rest }) {
+// some of the tune (see tuneParts.mjs).
+export async function prepareSynth({ clicks = [], pass = null, volumes, hasChords, ...rest }) {
     const options = { ...rest, options: withVolumes(rest.options, volumes, hasChords, pass) };
     for (let attempt = 1; ; attempt++) {
         const synth = new ABCJS.synth.CreateSynth();
@@ -105,7 +105,6 @@ export async function prepareSynth({ clicks = [], countIn = [], pass = null, vol
         }
         if (!synth.audioBuffers.length) throw new Error('This score has no playable notes.');
         mixClicks(synth.audioBuffers[0], clicks, gainOf(volumes.metronome));
-        mixClicks(synth.audioBuffers[0], countIn);
         return synth;
     }
 }
@@ -128,6 +127,30 @@ export function declarePlayback(micInUse) {
         const session = navigator.audioSession;
         if (session && session.type !== 'playback') session.type = 'playback';
     } catch (e) { /* not settable here */ }
+}
+
+// Starts a synth after `seconds` of count-in. The clicks are a sound of their own, so
+// that a loop or a repeat does not play them again, and both are started by the audio
+// clock. Until the tune begins the synth's position is negative.
+export function startAfterCountIn(synth, context, { clicks, seconds }) {
+    const [sound] = synth.audioBuffers;
+    const counted = context.createBuffer(1, Math.ceil(seconds * sound.sampleRate), sound.sampleRate);
+    mixClicks(counted, clicks);
+    const now = context.currentTime;
+    const play = (buffer, at) => {
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(context.destination);
+        source.start(at);
+        return source;
+    };
+    const tune = play(sound, now + seconds);
+    tune.onended = () => synth.onEnded();
+    // As abcjs's own start() leaves it, so its stop() and pause() work.
+    synth.directSource = [tune, play(counted, now)];
+    synth.startTimeSec = now + seconds;
+    synth.pausedTimeSec = undefined;
+    synth.isRunning = true;
 }
 
 // Repeats a playing tune without a gap. The next time round is the same

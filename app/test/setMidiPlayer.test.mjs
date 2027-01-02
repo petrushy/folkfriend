@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { SetMidiPlayer, repetitionsFor } from '../src/js/setMidiPlayer.mjs';
+import { BEFORE_START, SetMidiPlayer, repetitionsFor } from '../src/js/setMidiPlayer.mjs';
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 function harness(counts, prepareOverride = null) {
     const events = [], handles = [], states = [];
@@ -104,7 +104,7 @@ function soundHarness(wait = () => null) {
 const sound = soundHarness();
 await sound.player.start(); await settle();
 await sound.player.refresh(); await settle();
-assert.deepEqual(sound.made.map(h => [h.index, h.disposed, h.startedAt]), [[0, 1, 0], [1, 1, null], [0, 0, 0.4], [1, 0, null]],
+assert.deepEqual(sound.made.map(h => [h.index, h.disposed, h.startedAt]), [[0, 1, BEFORE_START], [1, 1, null], [0, 0, 0.4], [1, 0, null]],
     'a new speed goes on from the same place, and the next tune is prepared again');
 sound.player.pause(); await sound.player.refresh();
 assert.equal(sound.made.at(-1).startedAt, null, 'silent while paused');
@@ -132,3 +132,17 @@ assert.equal(outdated.made[1].disposed, 1);
 outdated.player.stop();
 assert.ok(outdated.made.every(h => h.disposed === 1), 'nothing is left sounding');
 console.log('Looping, jumping and changing speed keep one sound at a time.');
+
+// What the user starts is counted in; what the sequence goes on to is not.
+const counted = soundHarness();
+counted.player.entries[0].repetitions = 2;
+await counted.player.start(); await settle();
+assert.equal(counted.made[0].startedAt, BEFORE_START);
+counted.made[0].cb(); await settle();
+assert.equal(counted.made[0].startedAt, 0, 'not before the second time');
+counted.made[0].cb(); await settle();
+assert.deepEqual([counted.player.index, counted.made[1].startedAt], [1, 0], 'nor before the next tune');
+await counted.player.jump(0); await settle();
+assert.equal(counted.made.at(-1).index === 0 ? counted.made.at(-1).startedAt : counted.made.at(-2).startedAt, BEFORE_START);
+counted.player.stop();
+console.log('Only the start the user asked for is counted in.');

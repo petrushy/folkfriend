@@ -41,7 +41,7 @@ globalThis.XMLHttpRequest = class {
         setTimeout(() => this.onload());
     }
 };
-const { declarePlayback, prepareSynth, resumeContext, TuneLoop } = await import('../src/js/tuneSynth.mjs');
+const { declarePlayback, prepareSynth, resumeContext, startAfterCountIn, TuneLoop } = await import('../src/js/tuneSynth.mjs');
 
 const FULL = { melody: 100, chords: 100, metronome: 0 };
 const prepare = (abc, more = {}) => prepareSynth({
@@ -115,14 +115,14 @@ await test('the metronome has a volume too, and plays alone', async () => {
     assert.equal(await peak(0), 0);
 });
 
-await test('only what is marked is made, as long as it is to last, with its count-in', async () => {
-    // Four bars of 100 ms; the second and a half-bar rest after a bar of counting.
-    const pass = { bars: [{ bar: 1, from: 1, length: 1, at: 1, end: 2 }], length: 2.5, leadIn: 1 };
-    const synth = await prepare('C8|D8|E8|F8', { pass, countIn: [{ seconds: 0.05, accent: true }] });
+await test('only what is marked is made, as long as it is to last', async () => {
+    // Four bars of 100 ms; the second and a half-bar rest after a bar of nothing.
+    const pass = { bars: [{ bar: 1, from: 1, length: 1, at: 1, end: 2 }], length: 2.5 };
+    const synth = await prepare('C8|D8|E8|F8', { pass });
     const data = synth.getAudioBuffer().getChannelData(0);
     assert.equal(data.length, 0.25 * 8000);
     const sounds = (from, to) => data.slice(from * 8, to * 8).some(x => x !== 0);
-    assert.deepEqual([sounds(0, 49), sounds(50, 99), sounds(100, 190), sounds(201, 250)], [false, true, true, false]);
+    assert.deepEqual([sounds(0, 99), sounds(100, 190), sounds(201, 250)], [false, true, false]);
 });
 
 await test('a context that never resumes is reported, not waited for', async () => {
@@ -194,6 +194,26 @@ await test('a pause just after the repeat began keeps its position and stops all
     near(loop.pause(), 0.1);
     assert.ok(first.stopped && sources[0].stopped);
     assert.equal(first.onended, null);
+});
+
+await test('a count-in comes before the first time round only, and a pause in it is before the start', () => {
+    const { context, synth, sources, loop } = playing();
+    const data = new Float32Array(44100);
+    context.createBuffer = (channels, length, sampleRate) => ({ length, sampleRate, numberOfChannels: channels, getChannelData: () => data });
+    synth.audioBuffers = [{ sampleRate: 44100 }];
+    context.currentTime = 20;
+    startAfterCountIn(synth, context, { clicks: [{ seconds: 0, accent: true }], seconds: 1 });
+    const [tune, clicks] = sources;
+    near(tune.at, 21); near(clicks.at, 20);
+    assert.ok(data.some(x => x !== 0));
+    assert.equal(tune.buffer, synth.audioBuffers[0]);
+    context.currentTime = 20.5;
+    near(loop.elapsed(), 0);
+    loop.queue();
+    near(sources[2].at, 25); // 4 s of music, and no clicks before it
+    assert.equal(sources[2].buffer, tune.buffer);
+    near(loop.pause(), -0.5);
+    assert.ok(tune.stopped && clicks.stopped);
 });
 
 process.exit(failed ? 1 : 0);

@@ -551,6 +551,19 @@ try {
     check('native synth plays complete tunes the configured number of times in order',
         !midi.error && midi.starts.join(',') === '0,0,0,1,1' && midi.ends.join(',') === midi.starts.join(',') && midi.reps.join(',') === '3,2', JSON.stringify(midi));
     check('written ABC repeats are included in each complete playback', midi.durations.length === 5 && Math.abs(midi.durations[0] - 2 * midi.durations[3]) < 0.04);
+    // A bar is 0.4 s here. The first tune opens with half a bar, so the other half is
+    // counted in, as a sound of its own after the tune's in this list.
+    const counted = await evaluate(`(async () => {
+        const vm = window.findVM('SetScoreView'), from = window.midiDurations.length;
+        vm.setCountIn(true); vm.setVolume('metronome', 50);
+        await vm.playSet();
+        const end = performance.now() + 20000;
+        while (vm.midiStatus !== 'complete' && !vm.error && performance.now() < end) await new Promise(r => setTimeout(r, 50));
+        vm.setCountIn(false); vm.setVolume('metronome', 0);
+        return { error: vm.error, status: vm.midiStatus, durations: window.midiDurations.slice(from) };
+    })()`);
+    check('a set is counted in once, before its first tune', !counted.error && counted.status === 'complete' 
+        && counted.durations.map(d => d.toFixed(1)).join() === '0.4,0.2,0.4,0.4,0.2,0.2', JSON.stringify(counted));
     await evaluate(`(async () => { const vm = window.findVM('SetScoreView'); vm.midiTempo = 25; if (!vm.markLine) { await vm.playSet(); vm.toggleFollow(); } })()`);
     await waitFor(`!!document.querySelector('.set-score-active .followBand') && !!document.querySelector('.set-score-active .abcjs-current-note')`, 10000, 'MIDI score position');
     check('synthesized set playback marks the current note and staff row', true);

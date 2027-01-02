@@ -4,6 +4,9 @@ export function repetitionsFor(entry) {
     return count;
 }
 
+// The place of a tune that is still being counted in.
+export const BEFORE_START = -1;
+
 // Native synth completion drives the sequence: no duration timers or index
 // search. Cache only the current and next tune; reuse each buffer for repeats.
 export class SetMidiPlayer {
@@ -17,8 +20,10 @@ export class SetMidiPlayer {
         this.status = 'idle'; this.index = 0; this.repetition = 1; this.current = null;
         // What goes round: 'set', 'tune' or null. Changed at any time with setLoop().
         this.loop = null;
-        // Where a handle prepared during a pause goes on from, 0 to 1.
+        // Where a handle prepared during a pause goes on from, 0 to 1 or BEFORE_START.
         this.resumeAt = null;
+        // The next start is the user's, not the sequence's: it may be counted in.
+        this.fromTop = false;
     }
     setLoop(loop) {
         this.loop = loop;
@@ -35,7 +40,7 @@ export class SetMidiPlayer {
     // To the start of a tune, playing, whatever was going on.
     async jump(index) {
         this.stop(false);
-        this.index = index; this.repetition = 1;
+        this.index = index; this.repetition = 1; this.fromTop = true;
         await this.play(this.generation);
     }
     // What `prepare` makes sounds different now (speed, volumes). The old sound
@@ -100,7 +105,7 @@ export class SetMidiPlayer {
         this.stop(false);
         this.entries.forEach(repetitionsFor);
         if (!this.entries.length) return;
-        this.index = index; this.repetition = 1;
+        this.index = index; this.repetition = 1; this.fromTop = true;
         const generation = this.generation;
         await this.play(generation);
     }
@@ -112,7 +117,8 @@ export class SetMidiPlayer {
             if (generation !== this.generation || !handle) return;
             this.current = handle;
             const turn = ++this.turn;
-            handle.start(() => this.ended(generation, turn));
+            handle.start(() => this.ended(generation, turn), this.fromTop ? BEFORE_START : 0);
+            this.fromTop = false;
             this.status = 'playing'; this.emit();
             this.prefetch(generation);
         } catch (e) {

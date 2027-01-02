@@ -208,10 +208,25 @@ try {
     await sleep(200);
     await choose('B');
     await sleep(600);
-    const pass = await evaluate('({ leadIn: score._soundPass.leadIn, length: score._soundPass.length, sound: score.midiBuffer.duration - 0.2 })');
-    assert.deepEqual([pass.leadIn, pass.length], [0.75, 3.75]);
-    assert.ok(Math.abs(pass.sound - 3.75 * 4 / 180 * 60 / 2) < 0.01, JSON.stringify(pass));
-    console.log('✓ The count-in is a bar in front of the part');
+    // Seconds until the music starts, negative once it has.
+    const ahead = () => evaluate('score.midiBuffer ? score.midiBuffer.startTimeSec - score.audioContext.currentTime : null');
+    assert.ok(await ahead() < 0, 'switched on while playing, it does not stop the music');
+    await press('Restart');
+    await until(async () => await ahead() > 0, 'the count-in');
+    const counted = await evaluate('score.midiBuffer.startTimeSec');
+    await press('Pause');
+    await sleep(300);
+    assert.equal(await evaluate('score._activeHighlightEvent === null || score.paused'), true);
+    await press('Play');
+    await until(async () => await ahead() > 0, 'counting in again after a pause in it');
+    assert.ok(await evaluate('score.midiBuffer.startTimeSec') > counted);
+    await until(async () => await ahead() < 0, 'the music');
+    const began = await evaluate('score.midiBuffer.startTimeSec');
+    await until(async () => await evaluate('score.midiBuffer.startTimeSec') > began, 'the second time round');
+    const round = await evaluate('score.midiBuffer.startTimeSec') - began;
+    const music = await evaluate('score._soundPass.length / score._barLength * score._msPerMeasure() / 1000');
+    assert.ok(Math.abs(round - music) < 0.01, `round ${round}, music ${music}`);
+    console.log('✓ The count-in comes before the start, also after a pause in it, and not before the repeat');
 
     await press('Loop');
     await sleep(500);
@@ -239,6 +254,28 @@ try {
         assert.deepEqual(await evaluate(`[...document.querySelectorAll('.loopChoices button')].map(b => b.textContent.trim())`), choices);
     }
     await shot('plain');
+    // No chords here: a melody turned off elsewhere must not leave silence.
+    const reopen = async () => {
+        await send('Page.navigate', { url: `${origin}/__seed` });
+        await until(() => evaluate(`location.pathname === '/__seed'`), 'seed origin');
+        await send('Page.navigate', { url: `${origin}/tune?tuneID=1&settingID=1001` });
+        await until(() => evaluate(`!!document.querySelector('.abcSheetMusic svg')`), 'the score');
+        await findScore();
+        return evaluate('({ ...score.volumes, countIn: score.countIn, speed: score.tempoPercent })');
+    };
+    await findScore();
+    assert.equal(await evaluate('score.countIn'), true, 'set on another tune');
+    await evaluate(`score.setVolume('metronome', 40); score.setVolume('melody', 30); score.tempoPercent = 50; score.tempoChanged()`);
+    assert.deepEqual(await reopen(), { melody: 30, chords: 100, metronome: 40, countIn: true, speed: 100 });
+    await evaluate(`score.setVolume('metronome', 0); score.setVolume('melody', 0)`);
+    assert.equal((await reopen()).melody, 100);
+    await press('Sound'); await sleep(300);
+    await shot('remembered');
+    assert.equal(await evaluate(`JSON.parse(localStorage.getItem('playSound')).melody`), 0, 'opening a tune changes no setting');
+    await evaluate(`score.setVolume('melody', 95)`);
+    assert.deepEqual(await reopen(), { melody: 95, chords: 100, metronome: 0, countIn: true, speed: 100 });
+    await press('Loop'); await sleep(200);
+    console.log('✓ Volumes and count-in go with the user to other tunes and the next start, the speed does not');
     console.log('✓ Without repeat signs the parts are a guess, or there are none');
     await press('Loop'); await sleep(200);
     await press('Speed'); await sleep(200);
